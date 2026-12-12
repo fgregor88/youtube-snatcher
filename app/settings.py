@@ -1,0 +1,92 @@
+"""User-editable settings, saved in /data/settings.json. Environment variables are the defaults."""
+
+import hashlib
+import json
+import os
+import secrets
+import threading
+from pathlib import Path
+
+QUALITY_CHOICES = [360, 480, 720, 1080, 1440, 2160]
+INTERVAL_CHOICES = [5, 15, 30, 60, 180, 360]
+FEED_SIZE_CHOICES = [50, 100, 200, 300]
+PARALLEL_CHOICES = [1, 2, 3]
+THEMES = ["system", "light", "dark"]
+TIMEZONES = [
+    "Europe/Ljubljana", "Europe/London", "Europe/Berlin", "Europe/Athens",
+    "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney", "UTC",
+]
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+DEFAULTS = {
+    "feed_size": _env_int("FEED_SIZE", 100),
+    "refresh_minutes": _env_int("CACHE_MINUTES", 15),
+    "show_shorts": False,
+    "max_height": _env_int("MAX_HEIGHT", 1080),
+    "parallel_downloads": max(1, min(3, _env_int("PARALLEL_DOWNLOADS", 1))),
+    "theme": "system",
+    "timezone": os.environ.get("TZ") or "Europe/Ljubljana",
+}
+
+
+class Settings:
+    def __init__(self, path: Path):
+        self.path = path
+        self._lock = threading.Lock()
+        self._data: dict = {}
+        try:
+            self._data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            self._data = {}
+
+    def __getitem__(self, key):
+        return self._data.get(key, DEFAULTS.get(key))
+
+    def all(self) -> dict:
+        return {k: self[k] for k in DEFAULTS}
+
+    def update(self, values: dict):
+        with self._lock:
+            self._data.update(values)
+            self._save()
+
+    def _save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._data, indent=1))
+        tmp.chmod(0o600)
+        tmp.replace(self.path)
+
+    # ---- app password (overrides APP_PASSWORD once set here) ----
+
+    def check_password(self, password: str, env_password: str) -> bool:
+        stored = self._data.get("password_hash")
+        if stored:
+            salt, digest = stored.split("$", 1)
+            return secrets.compare_digest(_hash(password, salt), digest)
+        return bool(env_password) and secrets.compare_digest(password.encode(), env_password.encode())
+
+    def set_password(self, password: str):
+        salt = secrets.token_hex(16)
+        with self._lock:
+            self._data["password_hash"] = f"{salt}${_hash(password, salt)}"
+            self._data["session_epoch"] = secrets.token_hex(8)  # logs out other devices
+            self._save()
+
+    @property
+    def password_set_here(self) -> bool:
+        return "password_hash" in self._data
+
+    @property
+    def session_epoch(self) -> str:
+        return self._data.get("session_epoch", "")
+
+
+def _hash(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()

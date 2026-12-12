@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% set section = "settings" %}
+{% macro select(name, value, options, labels={}) -%}
+<select name="{{ name }}" id="{{ name }}">
+  {% for o in options %}<option value="{{ o }}" {% if o == value %}selected{% endif %}>{{ labels.get(o, o) }}</option>{% endfor %}
+</select>
+{%- endmacro %}
+{% block content %}
+<div class="settings">
+  <div class="page-head"><div><h1>Settings</h1><div class="sub muted">Saved on your NAS and used on every device.</div></div></div>
+  {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
+  {% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+
+  <form method="post" action="/settings" id="settings-form">
+    <div class="panel">
+      <h3>Feed</h3>
+      <div class="setting">
+        <label class="label" for="feed_size"><strong>Videos to show</strong><span>Newest videos across all your channels.</span></label>
+        {{ select("feed_size", s.feed_size, choices.feed_size) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="refresh_minutes"><strong>Check for new videos</strong><span>The NAS does this by itself, even when the app is closed.</span></label>
+        {{ select("refresh_minutes", s.refresh_minutes, choices.refresh_minutes, {5: "Every 5 minutes", 15: "Every 15 minutes", 30: "Every 30 minutes", 60: "Every hour", 180: "Every 3 hours", 360: "Every 6 hours"}) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="show_shorts"><strong>Show Shorts</strong><span>You can still switch per visit at the top of the feed.</span></label>
+        <label class="switch"><input type="checkbox" name="show_shorts" id="show_shorts" {% if s.show_shorts %}checked{% endif %}><span></span></label>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h3>Downloads</h3>
+      <div class="setting">
+        <label class="label" for="max_height"><strong>Quality</strong><span id="quality-hint">{% if s.max_height > 1080 %}Above 1080p, videos may not play on iPhone or in Safari.{% else %}Plays on every device, including iPhone.{% endif %}</span></label>
+        {{ select("max_height", s.max_height, choices.max_height, {360: "360p (smallest)", 480: "480p", 720: "720p", 1080: "1080p (recommended)", 1440: "1440p", 2160: "4K"}) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="parallel_downloads"><strong>Download at the same time</strong><span>More is faster, but YouTube may slow you down.</span></label>
+        {{ select("parallel_downloads", s.parallel_downloads, choices.parallel_downloads, {1: "1 video", 2: "2 videos", 3: "3 videos"}) }}
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h3>Appearance</h3>
+      <div class="setting">
+        <label class="label" for="theme"><strong>Theme</strong><span>"Automatic" follows your device's light or dark mode.</span></label>
+        {{ select("theme", s.theme, ["system", "light", "dark"], {"system": "Automatic", "light": "Light", "dark": "Dark"}) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="timezone_name"><strong>Time zone</strong><span>Used for "Today" and "Yesterday" in the feed.</span></label>
+        {{ select("timezone_name", s.timezone, choices.timezone) }}
+      </div>
+    </div>
+
+    <div class="save-bar" style="margin-top:16px"><button class="btn-primary">Save settings</button></div>
+  </form>
+
+  <div class="panel" id="security">
+    <h3>Security</h3>
+    <form method="post" action="/settings/password" class="pw-form" style="padding:12px 0 16px">
+      <p class="muted small">Change the password you use to log in to this app. {% if not about.password_set_here %}Until you change it here, it's the one in the NAS's YAML file.{% endif %} Other devices will be logged out.</p>
+      <input type="password" name="current" placeholder="Current password" autocomplete="current-password" required>
+      <input type="password" name="new" placeholder="New password (8+ characters)" autocomplete="new-password" minlength="8" required>
+      <input type="password" name="confirm" placeholder="New password again" autocomplete="new-password" minlength="8" required>
+      <button class="btn">Change password</button>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h3>About</h3>
+    <dl class="about">
+      <dt>App version</dt><dd>{{ about.app_version }}</dd>
+      <dt>yt-dlp</dt><dd>{{ about.ytdlp_version }}</dd>
+      <dt>Channels</dt><dd>{{ about.channels }}</dd>
+      <dt>Downloaded videos</dt><dd>{{ about.downloads }}</dd>
+      {% if about.disk.total %}<dt>Free space on NAS</dt><dd>{{ about.disk.free|size }} of {{ about.disk.total|size }}</dd>{% endif %}
+    </dl>
+    <form method="post" action="/logout" style="padding-bottom:16px"><button class="btn-danger" style="padding-left:0"><svg><use href="#i-logout"/></svg>Log out on this device</button></form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Preview the theme straight away; it's saved when you press Save.
+document.getElementById('theme').addEventListener('change', e => {
+  const v = e.target.value;
+  if (v === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', v);
+});
+document.getElementById('max_height').addEventListener('change', e => {
+  document.getElementById('quality-hint').textContent = +e.target.value > 1080
+    ? 'Above 1080p, videos may not play on iPhone or in Safari.' : 'Plays on every device, including iPhone.';
+});
+</script>
+{% endblock %}

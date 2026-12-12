@@ -11,15 +11,20 @@ from pathlib import Path
 
 import yt_dlp
 
-MAX_HEIGHT = int(os.environ.get("MAX_HEIGHT", "1080"))
-PARALLEL = max(1, int(os.environ.get("PARALLEL_DOWNLOADS", "1")))
+MAX_WORKERS = 3
 
-# H.264 + AAC in MP4 plays in every browser; fall back to anything if that isn't offered.
-FORMAT = (
-    f"bv*[height<=?{MAX_HEIGHT}][vcodec^=avc1]+ba[ext=m4a]/"
-    f"b[height<=?{MAX_HEIGHT}][ext=mp4]/"
-    f"bv*[height<=?{MAX_HEIGHT}]+ba/b[height<=?{MAX_HEIGHT}]/b"
-)
+
+def format_for(max_height: int) -> str:
+    """Prefer H.264 + AAC in MP4, which plays in every browser (including iPhone).
+
+    Above 1080p YouTube usually only offers VP9/AV1, so those are used there.
+    """
+    h = max_height
+    return (
+        f"bv*[height<=?{h}][vcodec^=avc1]+ba[ext=m4a]/"
+        f"b[height<=?{h}][ext=mp4]/"
+        f"bv*[height<=?{h}]+ba/b[height<=?{h}]/b"
+    ) if h <= 1080 else f"bv*[height<=?{h}]+ba/b[height<=?{h}]/b"
 VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".m4v", ".mov"}
 
 
@@ -29,7 +34,8 @@ def _safe_name(text: str, limit: int = 80) -> str:
 
 
 class DownloadManager:
-    def __init__(self, data_dir: Path, download_dir: Path):
+    def __init__(self, data_dir: Path, download_dir: Path, settings=None):
+        self.settings = settings
         self.download_dir = download_dir
         self.download_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = data_dir / "downloads.json"
@@ -37,8 +43,8 @@ class DownloadManager:
         self._wake = threading.Event()
         self.jobs: dict[str, dict] = {}
         self._load()
-        for _ in range(PARALLEL):
-            threading.Thread(target=self._worker, daemon=True).start()
+        for n in range(MAX_WORKERS):
+            threading.Thread(target=self._worker, args=(n,), daemon=True).start()
 
     # ------------------------------------------------------------ storage
 
@@ -146,8 +152,14 @@ class DownloadManager:
             self._save()
             return job
 
-    def _worker(self):
+    def _setting(self, key, default):
+        return self.settings[key] if self.settings is not None else default
+
+    def _worker(self, n: int):
         while True:
+            if n >= self._setting("parallel_downloads", 1):
+                time.sleep(5)  # this worker is switched off in Settings
+                continue
             job = self._next_job()
             if job is None:
                 self._wake.wait(timeout=10)
@@ -170,7 +182,7 @@ class DownloadManager:
                 job["eta"] = (d.get("_eta_str") or "").strip()
 
         opts = {
-            "format": FORMAT,
+            "format": format_for(int(self._setting("max_height", 1080))),
             "merge_output_format": "mp4",
             "outtmpl": str(self.download_dir / folder / "%(title).150B [%(id)s].%(ext)s"),
             "windowsfilenames": True,

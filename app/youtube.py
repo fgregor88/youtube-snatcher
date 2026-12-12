@@ -16,7 +16,6 @@ from pathlib import Path
 
 import yt_dlp
 
-FEED_SIZE = int(os.environ.get("FEED_SIZE", "100"))
 RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
 CHANNEL_ID_RE = re.compile(r"\b(UC[0-9A-Za-z_-]{22})\b")
 NS = {
@@ -191,10 +190,15 @@ def merge_feed(per_channel: dict[str, list[dict]], channel_ids: set[str], includ
     return [{**v, "ago": _ago(v["published"], now), **_day(v["published"], now)} for v in videos]
 
 
-try:
-    LOCAL_TZ = ZoneInfo(os.environ.get("TZ") or "Europe/Ljubljana")
-except Exception:  # noqa: BLE001 - unknown zone name
-    LOCAL_TZ = timezone.utc
+LOCAL_TZ = timezone.utc
+
+
+def set_timezone(name: str):
+    global LOCAL_TZ
+    try:
+        LOCAL_TZ = ZoneInfo(name)
+    except Exception:  # noqa: BLE001 - unknown zone name
+        LOCAL_TZ = timezone.utc
 
 
 def _day(iso: str, now: datetime) -> dict:

@@ -28,7 +28,9 @@ jobs:
         run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
-          build-args: YTDLP_REFRESH=${{ steps.week.outputs.week }}
+          build-args: |
+            YTDLP_REFRESH=${{ steps.week.outputs.week }}
+            APP_VERSION=${{ github.sha }}
           context: .
           platforms: linux/amd64
           push: true

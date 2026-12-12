@@ -18,7 +18,11 @@ docker compose up -d
 
 Then open http://localhost:8080, log in with your `APP_PASSWORD`, and follow the instructions on the Channels page to import your subscriptions.
 
-## Settings (environment variables)
+## Settings
+
+Most behaviour is set on the app's **Settings** page (saved in `/data/settings.json`): videos shown, check interval, Shorts, download quality, parallel downloads, theme, time zone and the login password. The environment variables below are only the starting defaults.
+
+### Environment variables
 
 | Variable       | Default | What it does |
 |----------------|---------|--------------|

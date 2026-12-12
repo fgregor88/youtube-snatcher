@@ -16,15 +16,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import downloads, youtube
+from . import downloads, settings as settings_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
-if not APP_PASSWORD:
+settings = settings_mod.Settings(DATA_DIR / "settings.json")
+if not APP_PASSWORD and not settings.password_set_here:
     raise SystemExit("APP_PASSWORD environment variable must be set.")
+youtube.set_timezone(settings["timezone"])
+APP_VERSION = os.environ.get("APP_VERSION", "dev")[:7]
 
 
 def _secret_key() -> str:
@@ -73,14 +76,14 @@ templates.env.filters["compact"] = _compact
 
 channel_store = youtube.ChannelStore(DATA_DIR / "channels.json")
 download_manager = downloads.DownloadManager(
-    DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads")))
+    DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads"))), settings
 )
+templates.env.globals["theme"] = lambda: settings["theme"]
 templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 )
 
 # In-memory cache of the last feed fetch; refreshed when older than CACHE_SECONDS.
-CACHE_SECONDS = int(os.environ.get("CACHE_MINUTES", "15")) * 60
 _feed: dict = {
     "per_channel": {},  # channel id -> recent videos (kept from the last successful load)
     "failed": [],  # channel ids that failed in the last refresh
@@ -98,7 +101,7 @@ _failed_logins: list[float] = []
 
 
 def _logged_in(request: Request) -> bool:
-    return request.session.get("auth") is True
+    return request.session.get("auth") is True and request.session.get("epoch", "") == settings.session_epoch
 
 
 def _login_redirect() -> RedirectResponse:
@@ -123,8 +126,9 @@ async def login(request: Request, password: str = Form(...)):
         return templates.TemplateResponse(
             request, "login.html", {"error": "Too many attempts. Wait a few minutes."}, status_code=429
         )
-    if secrets.compare_digest(password.encode(), APP_PASSWORD.encode()):
+    if await asyncio.to_thread(settings.check_password, password, APP_PASSWORD):
         request.session["auth"] = True
+        request.session["epoch"] = settings.session_epoch
         return RedirectResponse("/", status_code=303)
     _failed_logins.append(now)
     await asyncio.sleep(1)
@@ -151,7 +155,7 @@ def _spawn(coro):
 async def _refresh_loop():
     """Keep the feed fresh in the background so pages never wait for YouTube."""
     while True:
-        stale = _feed["loaded_at"] is None or time.time() - _feed["loaded_at"] > CACHE_SECONDS
+        stale = _feed["loaded_at"] is None or time.time() - _feed["loaded_at"] > settings["refresh_minutes"] * 60
         if stale and channel_store.all():
             await _refresh_feed()
         await asyncio.sleep(30)
@@ -216,7 +220,7 @@ async def feed_status(request: Request):
 
 
 @app.get("/", response_class=HTMLResponse)
-async def feed_page(request: Request, shorts: bool = False):
+async def feed_page(request: Request, shorts: bool | None = None):
     if not _logged_in(request):
         return _login_redirect()
     channels = channel_store.all()
@@ -225,7 +229,9 @@ async def feed_page(request: Request, shorts: bool = False):
     if _feed["loaded_at"] is None and not _feed["running"]:
         _spawn(_refresh_feed())
     ids = {c["id"] for c in channels}
-    videos = youtube.merge_feed(_feed["per_channel"], ids, shorts, youtube.FEED_SIZE)
+    if shorts is None:
+        shorts = settings["show_shorts"]
+    videos = youtube.merge_feed(_feed["per_channel"], ids, shorts, settings["feed_size"])
     names = {c["id"]: c.get("title") or c["id"] for c in channels}
     failed = [names[cid] for cid in _feed["failed"] if cid in names]
     all_failed = _feed["loaded_at"] is not None and channels and len(failed) == len(channels)
@@ -415,3 +421,96 @@ async def media(request: Request, job_id: str, save: bool = False):
         filename=path.name,
         content_disposition_type="attachment" if save else "inline",
     )
+
+
+# ---------------------------------------------------------------- settings
+
+
+def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
+    import yt_dlp.version
+
+    return {
+        "s": settings.all(),
+        "msg": msg,
+        "err": err,
+        "choices": {
+            "feed_size": settings_mod.FEED_SIZE_CHOICES,
+            "refresh_minutes": settings_mod.INTERVAL_CHOICES,
+            "max_height": settings_mod.QUALITY_CHOICES,
+            "parallel_downloads": settings_mod.PARALLEL_CHOICES,
+            "timezone": settings_mod.TIMEZONES,
+        },
+        "about": {
+            "app_version": APP_VERSION,
+            "ytdlp_version": yt_dlp.version.__version__,
+            "channels": len(channel_store.all()),
+            "downloads": sum(1 for j in download_manager.list() if j["status"] == "done"),
+            "disk": download_manager.disk_usage(),
+            "password_set_here": settings.password_set_here,
+        },
+    }
+
+
+@app.get("/settings", response_class=HTMLResponse)
+async def settings_page(request: Request, msg: str = "", err: str = ""):
+    if not _logged_in(request):
+        return _login_redirect()
+    return templates.TemplateResponse(request, "settings.html", _settings_context(request, msg, err))
+
+
+def _pick(value, choices, default):
+    try:
+        v = type(choices[0])(value)
+    except (TypeError, ValueError):
+        return default
+    return v if v in choices else default
+
+
+@app.post("/settings")
+async def save_settings(
+    request: Request,
+    feed_size: str = Form("100"),
+    refresh_minutes: str = Form("15"),
+    show_shorts: str = Form(""),
+    max_height: str = Form("1080"),
+    parallel_downloads: str = Form("1"),
+    theme: str = Form("system"),
+    timezone_name: str = Form("Europe/Ljubljana"),
+):
+    if not _logged_in(request):
+        return _login_redirect()
+    cur = settings.all()
+    new = {
+        "feed_size": _pick(feed_size, settings_mod.FEED_SIZE_CHOICES, cur["feed_size"]),
+        "refresh_minutes": _pick(refresh_minutes, settings_mod.INTERVAL_CHOICES, cur["refresh_minutes"]),
+        "show_shorts": show_shorts == "on",
+        "max_height": _pick(max_height, settings_mod.QUALITY_CHOICES, cur["max_height"]),
+        "parallel_downloads": _pick(parallel_downloads, settings_mod.PARALLEL_CHOICES, cur["parallel_downloads"]),
+        "theme": theme if theme in settings_mod.THEMES else cur["theme"],
+        "timezone": timezone_name if timezone_name in settings_mod.TIMEZONES else cur["timezone"],
+    }
+    settings.update(new)
+    youtube.set_timezone(new["timezone"])
+    return RedirectResponse("/settings?" + urlencode({"msg": "Settings saved."}), status_code=303)
+
+
+@app.post("/settings/password")
+async def change_password(
+    request: Request, current: str = Form(...), new: str = Form(...), confirm: str = Form(...)
+):
+    if not _logged_in(request):
+        return _login_redirect()
+
+    def back(**kw):
+        return RedirectResponse("/settings?" + urlencode(kw) + "#security", status_code=303)
+
+    if not await asyncio.to_thread(settings.check_password, current, APP_PASSWORD):
+        await asyncio.sleep(1)
+        return back(err="Your current password isn't right.")
+    if len(new) < 8:
+        return back(err="Use at least 8 characters for the new password.")
+    if new != confirm:
+        return back(err="The two new passwords don't match.")
+    await asyncio.to_thread(settings.set_password, new)
+    request.session["epoch"] = settings.session_epoch  # stay logged in here
+    return back(msg="Password changed. Other devices will need to log in again.")
