@@ -497,3 +497,6 @@ dialog.sheet p { margin: 0 0 14px; line-height: 1.45; }
 .email-form label { margin: 0; }
 .email-form label input { margin-top: 6px; }
 .email-form details summary { cursor: pointer; }
+.email-pending li { align-items: center; }
+.tick-btn { min-height: 34px; padding: 0 10px; font-size: .85rem; }
+.tick-btn svg { width: 16px; height: 16px; }

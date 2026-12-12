@@ -55,12 +55,15 @@
     <h3>Email</h3>
     <p class="muted small" style="margin-top:0">When you unsubscribe from a channel here, the app emails you its YouTube link so you can unsubscribe there too. It waits a day and puts everything into one email, so you get at most one a day. Everything below is only stored on your NAS.</p>
     {% if email.pending %}
-      <p class="small" style="margin-bottom:4px"><strong>Waiting to be emailed</strong>{% if email.send_at %} <span class="muted">· goes out around {{ email.send_at|local_time }}</span>{% endif %}</p>
+      <p class="small" style="margin-bottom:4px"><strong>Still to unsubscribe on YouTube</strong>{% if email.configured and email.send_at %} <span class="muted">· emailed around {{ email.send_at|local_time }}</span>{% endif %}</p>
+      <p class="muted small" style="margin:0 0 4px">Open each one on YouTube, unsubscribe there, then tick it off here.</p>
       <ul class="email-pending">
-        {% for p in email.pending %}<li><a href="/channel/{{ p.id }}">{{ p.title }}</a><span class="muted">{{ p.at|local_time }}</span></li>{% endfor %}
+        {% for p in email.pending %}<li>
+          <a href="https://www.youtube.com/channel/{{ p.id }}" target="_blank" rel="noopener">{{ p.title }} <svg style="width:13px;height:13px;vertical-align:-1px"><use href="#i-external"/></svg></a>
+          <form method="post" action="/settings/unsubscribed-on-youtube" style="margin:0"><input type="hidden" name="channel_id" value="{{ p.id }}"><button class="btn-ghost tick-btn" title="Done on YouTube"><svg><use href="#i-check"/></svg>Done</button></form>
+        </li>{% endfor %}
       </ul>
-      {% if email.last_error == "no-email" %}<div class="notice error">It's time to send, but email isn't set up yet. Fill in the fields below.</div>
-      {% elif email.last_error %}<div class="notice error">The last try to send failed: {{ email.last_error }}. It will try again every few minutes.</div>{% endif %}
+      {% if email.configured and email.last_error and email.last_error != "no-email" %}<div class="notice error">The last try to send the email failed: {{ email.last_error }}. It will try again every few minutes.</div>{% endif %}
       <p class="muted small">Changed your mind? Open the channel and press “Add to my feed”; it's taken off this list.</p>
     {% endif %}
     <form method="post" action="/settings/email" class="email-form">

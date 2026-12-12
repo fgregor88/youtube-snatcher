@@ -73,6 +73,14 @@ class Unsubscribes:
             if before != (len(self.data["pending"]), len(self.data["removed"])):
                 self._save()
 
+    def done(self, cid: str):
+        """You've unsubscribed on YouTube already: drop it from the reminder (it stays removed)."""
+        with self._lock:
+            self.data["pending"] = [p for p in self.data["pending"] if p["id"] != cid]
+            if not self.data["pending"]:
+                self.data["first_at"] = None
+            self._save()
+
     def was_removed(self, cid: str) -> bool:
         return cid in self.data["removed"]
 

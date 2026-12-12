@@ -391,6 +391,7 @@ async def channel_page(request: Request, cid: str, msg: str = ""):
             "meta": meta,
             "subscribed": bool(subscribed),
             "msg": msg,
+            "email_on": unsubs.configured(),
             "local": _local_summary(cid, title),
             "videos": videos,
             "next_start": len(tab_videos) + 1,
@@ -485,7 +486,7 @@ async def unsubscribe_channel(request: Request, cid: str, delete_videos: str = F
             f" around {_local_time(when)}." if when else "."
         )
     else:
-        msg += "To get the YouTube link by email, set up email in Settings."
+        msg += "Its YouTube link is on the “Still to unsubscribe on YouTube” list in Settings."
     return RedirectResponse(f"/channel/{cid}?" + urlencode({"msg": msg}), status_code=303)
 
 
@@ -866,6 +867,14 @@ async def save_email(
         except Exception as e:  # noqa: BLE001
             return back(err=f"Couldn't send email: {e}. Check the address and app password.")
     return back(msg="Email settings saved.")
+
+
+@app.post("/settings/unsubscribed-on-youtube")
+async def unsub_done(request: Request, channel_id: str = Form(...)):
+    if not _logged_in(request):
+        return _login_redirect()
+    unsubs.done(channel_id)
+    return RedirectResponse("/settings?" + urlencode({"msg": "Ticked off."}) + "#email", status_code=303)
 
 
 @app.post("/settings/password")
