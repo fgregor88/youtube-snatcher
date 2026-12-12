@@ -164,7 +164,7 @@ def fetch_all(channels: list[dict], progress=None, workers: int = 12) -> tuple[d
     """Fetch every channel's recent videos.
 
     Returns ({channel_id: videos} for channels that loaded, [channel_ids that failed]).
-    progress(done, total) is called as channels finish.
+    progress(done, total, channel_id, videos_or_None) is called as each channel finishes.
     """
     results, failed = {}, []
     total = len(channels)
@@ -178,7 +178,7 @@ def fetch_all(channels: list[dict], progress=None, workers: int = 12) -> tuple[d
             else:
                 results[channel["id"]] = videos
             if progress:
-                progress(done, total)
+                progress(done, total, channel["id"], videos)
     return results, failed
 
 

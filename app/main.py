@@ -1,6 +1,7 @@
 """YouTube Snatcher: a personal web app for browsing YouTube subscriptions with yt-dlp."""
 
 import asyncio
+import json
 import re
 import os
 import secrets
@@ -86,6 +87,7 @@ _feed: dict = {
     "fetched_at": None,  # human-readable time of the last finished refresh
     "loaded_at": None,  # time.time() of the last finished refresh
     "running": False,
+    "version": 0,  # bumps whenever new videos arrive, so open pages know to reload
     "done": 0,
     "total": 0,
 }
@@ -155,24 +157,62 @@ async def _refresh_loop():
         await asyncio.sleep(30)
 
 
+FEED_CACHE_FILE = DATA_DIR / "feed_cache.json"
+
+
+def _load_feed_cache():
+    """Show the last known feed straight away after a restart."""
+    try:
+        data = json.loads(FEED_CACHE_FILE.read_text())
+        _feed.update(per_channel=data["per_channel"], fetched_at=data.get("fetched_at"))
+        # Treat it as loaded at the time it was saved, so a fresh one isn't fetched needlessly.
+        _feed["loaded_at"] = data.get("saved_at")
+    except (OSError, ValueError, KeyError):
+        pass
+
+
+def _save_feed_cache():
+    try:
+        tmp = FEED_CACHE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"per_channel": _feed["per_channel"], "fetched_at": _feed["fetched_at"], "saved_at": time.time()}))
+        tmp.replace(FEED_CACHE_FILE)
+    except OSError:
+        pass
+
+
+_load_feed_cache()
+
+
 async def _refresh_feed():
     if _feed["running"]:
         return
     channels = channel_store.all()
     _feed.update(running=True, done=0, total=len(channels))
 
-    def progress(done, total):
+    def progress(done, total, channel_id, videos):
         _feed["done"] = done
+        if videos is not None:
+            # Show each channel's videos as soon as they arrive.
+            old = _feed["per_channel"].get(channel_id)
+            _feed["per_channel"][channel_id] = videos
+            if old is None or {v["id"] for v in old} != {v["id"] for v in videos}:
+                _feed["version"] += 1
 
     try:
-        results, failed = await asyncio.to_thread(youtube.fetch_all, channels, progress)
-        # Keep old videos for channels that failed this time, drop removed channels.
+        _, failed = await asyncio.to_thread(youtube.fetch_all, channels, progress)
         ids = {c["id"] for c in channels}
-        merged = {cid: v for cid, v in _feed["per_channel"].items() if cid in ids}
-        merged.update(results)
-        _feed.update(per_channel=merged, failed=failed)
+        _feed["per_channel"] = {cid: v for cid, v in _feed["per_channel"].items() if cid in ids}
+        _feed["failed"] = failed
     finally:
         _feed.update(running=False, loaded_at=time.time(), fetched_at=time.strftime("%Y-%m-%d %H:%M"))
+        await asyncio.to_thread(_save_feed_cache)
+
+
+@app.get("/api/feed/status")
+async def feed_status(request: Request):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    return {"running": _feed["running"], "done": _feed["done"], "total": _feed["total"], "version": _feed["version"]}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -200,6 +240,7 @@ async def feed_page(request: Request, shorts: bool = False):
             "fetched_at": _feed["fetched_at"],
             "failed": failed,
             "running": _feed["running"] or _feed["loaded_at"] is None,
+            "version": _feed["version"],
             "done": _feed["done"],
             "total": _feed["total"] or len(channels),
             "error": "Couldn't reach YouTube for any channel. Check the NAS's internet connection." if all_failed else None,

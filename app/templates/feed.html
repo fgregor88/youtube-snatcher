@@ -6,7 +6,7 @@
   <div>
     <h1>Subscriptions</h1>
     <div class="sub muted">
-      {% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{{ channel_count }} channels · updated {{ fetched_at }}{% endif %}
+      <span id="feed-status">{% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{{ channel_count }} channels · updated {{ fetched_at }}{% endif %}</span>
     </div>
   </div>
   <div class="page-actions">
@@ -21,9 +21,9 @@
 </div>
 
 {% if running and not videos %}
-  <div class="notice"><span class="spinner"></span><span>Looking for new videos in your channels… {{ done }} of {{ total }}</span></div>
-  <meta http-equiv="refresh" content="4">
+  <div class="notice"><span class="spinner"></span><span>Looking for new videos in your channels… videos appear here as they're found.</span></div>
 {% endif %}
+<button id="new-videos" class="btn-primary new-videos" hidden onclick="location.reload()">New videos · tap to show</button>
 {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
 
 {% for group in videos|groupby("day_order") %}
@@ -75,6 +75,27 @@
 
 {% block scripts %}
 <script>
+// While channels are being checked, keep the page up to date: reload automatically when
+// you're at the top of the page, otherwise offer a "new videos" button instead of jumping.
+(function () {
+  const shownVersion = {{ version }};
+  let lastReload = Date.now();
+  async function poll() {
+    try {
+      const s = await (await fetch('/api/feed/status')).json();
+      if (s.running) document.getElementById('feed-status').textContent = `Checking ${s.done} of ${s.total} channels…`;
+      if (s.version !== shownVersion) {
+        const nearTop = window.scrollY < 150;
+        if (nearTop && (Date.now() - lastReload > 2500 || !s.running)) { location.reload(); return; }
+        if (!nearTop) document.getElementById('new-videos').hidden = false;
+      }
+      if (!s.running && s.version === shownVersion) return;
+    } catch {}
+    setTimeout(poll, 2500);
+  }
+  {% if running %}setTimeout(poll, 1500);{% endif %}
+})();
+
 document.querySelectorAll('.dl-form').forEach(f => f.addEventListener('submit', async e => {
   e.preventDefault();
   const b = f.querySelector('button');
