@@ -259,7 +259,7 @@ details.notice summary { cursor: pointer; }
 .panel h3 { margin: 0 0 4px; font-size: 1.02rem; }
 .panel p { margin: 0 0 12px; }
 label { display: block; font-size: .85rem; font-weight: 600; margin: 14px 0 6px; }
-input[type=text], input[type=password], input[type=search], textarea {
+input[type=text], input[type=password], input[type=search], input[type=email], .email-form input:not([type]), textarea {
   width: 100%; font: inherit; font-size: 16px; /* 16px stops iOS from zooming in */
   padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border);
   background: var(--surface-2); color: var(--text); outline: none; transition: border-color .15s, box-shadow .15s;
@@ -467,3 +467,33 @@ img.avatar { object-fit: cover; background: var(--surface-2); }
 .stack.open .card { animation: unfold .25s ease-out both; }
 @keyframes unfold { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .stack.open .card { animation: none; } .stack-thumb .layer { transition: none; } }
+/* ---------- unsubscribe ---------- */
+.subscribed-btn .when-hover { display: none; }
+@media (hover: hover) {
+  .subscribed-btn:hover { background: var(--danger); color: #fff; }
+  .subscribed-btn:hover .when-idle { display: none; }
+  .subscribed-btn:hover .when-hover { display: inline; }
+}
+dialog.sheet {
+  width: min(460px, calc(100vw - 32px)); border: 0; border-radius: 18px; padding: 22px 22px 18px;
+  background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0,0,0,.35);
+}
+dialog.sheet::backdrop { background: rgba(0,0,0,.45); }
+dialog.sheet h3 { margin: 0 0 8px; font-size: 1.15rem; }
+dialog.sheet p { margin: 0 0 14px; line-height: 1.45; }
+.check-row { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); margin-bottom: 14px; cursor: pointer; }
+.check-row input { width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0; accent-color: var(--danger); }
+.sheet-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.btn-danger-fill { background: var(--danger); color: #fff; }
+@media (max-width: 720px) {
+  dialog.sheet { margin: auto auto 0; width: 100%; max-width: 100%; border-radius: 18px 18px 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .sheet-actions button { flex: 1; }
+}
+.email-pending { margin: 4px 0 14px; padding: 0; list-style: none; }
+.email-pending li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border, rgba(127,127,127,.2)); font-size: .92rem; }
+.email-form { display: grid; gap: 10px; padding: 8px 0 16px; }
+.email-form .row2 { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+.email-form .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.email-form label { margin: 0; }
+.email-form label input { margin-top: 6px; }
+.email-form details summary { cursor: pointer; }

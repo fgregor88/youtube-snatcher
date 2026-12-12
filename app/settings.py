@@ -33,6 +33,11 @@ DEFAULTS = {
     "parallel_downloads": max(1, min(3, _env_int("PARALLEL_DOWNLOADS", 1))),
     "theme": "system",
     "timezone": os.environ.get("TZ") or "Europe/Ljubljana",
+    # Email for unsubscribe reminders. Entered in Settings and only stored on the NAS.
+    "smtp_host": "smtp.gmail.com",
+    "smtp_port": 587,
+    "smtp_user": "",
+    "mail_to": "",
 }
 
 
@@ -62,6 +67,20 @@ class Settings:
         tmp.write_text(json.dumps(self._data, indent=1))
         tmp.chmod(0o600)
         tmp.replace(self.path)
+
+    # ---- email password: write-only, never shown on any page ----
+
+    @property
+    def smtp_password(self) -> str:
+        return self._data.get("smtp_password", "")
+
+    def set_smtp_password(self, value: str):
+        with self._lock:
+            if value:
+                self._data["smtp_password"] = value
+            else:
+                self._data.pop("smtp_password", None)
+            self._save()
 
     # ---- app password (overrides APP_PASSWORD once set here) ----
 

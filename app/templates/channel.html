@@ -19,10 +19,7 @@
       </div>
       <div class="channel-actions">
         {% if subscribed %}
-          <form method="post" action="/channels/remove?from=channel" onsubmit='return confirm({{ ("Remove " ~ title ~ " from your feed?")|tojson }})'>
-            <input type="hidden" name="channel_id" value="{{ cid }}">
-            <button class="btn" title="In your feed"><svg><use href="#i-check"/></svg>In your feed</button>
-          </form>
+          <button type="button" class="btn subscribed-btn" id="unsub-open" title="Unsubscribe"><svg><use href="#i-check"/></svg><span class="when-idle">Subscribed</span><span class="when-hover">Unsubscribe</span></button>
         {% else %}
           <form method="post" action="/channel/{{ cid }}/subscribe"><button class="btn-primary">Add to my feed</button></form>
         {% endif %}
@@ -37,7 +34,27 @@
     {% endif %}
   </header>
 
+  {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
   {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+
+  {% if subscribed %}
+  <dialog class="sheet" id="unsub-dialog">
+    <form method="post" action="/channel/{{ cid }}/unsubscribe">
+      <h3>Unsubscribe from {{ title }}?</h3>
+      <p class="muted">It's removed from your feed and your channel list right away. Within a day you'll get one email with the YouTube link, so you can unsubscribe on YouTube too.</p>
+      {% if local.count %}
+      <label class="check-row">
+        <input type="checkbox" name="delete_videos">
+        <span><strong>Also delete my {{ local.count }} downloaded video{{ "s" if local.count != 1 }}</strong>{% if local.size %} <span class="muted">({{ local.size|size }})</span>{% endif %}<br><span class="muted small">Leave this off to keep them in Downloads.</span></span>
+      </label>
+      {% endif %}
+      <div class="sheet-actions">
+        <button type="button" class="btn" id="unsub-cancel">Cancel</button>
+        <button class="btn-primary btn-danger-fill">Unsubscribe</button>
+      </div>
+    </form>
+  </dialog>
+  {% endif %}
 
   <h2 class="section-title">Videos</h2>
   {% if videos %}
@@ -55,6 +72,13 @@
 
 {% block scripts %}
 <script>
+(function () {
+  const d = document.getElementById('unsub-dialog');
+  if (!d) return;
+  document.getElementById('unsub-open').onclick = () => d.showModal();
+  document.getElementById('unsub-cancel').onclick = () => d.close();
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });  // tap outside to cancel
+})();
 // Long descriptions: show a few lines, tap "More" for the rest.
 (function () {
   const d = document.getElementById('desc'), t = document.getElementById('desc-toggle');
