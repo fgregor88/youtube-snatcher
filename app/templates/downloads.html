@@ -15,6 +15,14 @@
   {% endif %}
 </div>
 
+<form method="post" action="/downloads/add" class="paste-box" id="paste-form">
+  <svg><use href="#i-link"/></svg>
+  <input type="url" name="links" id="links" placeholder="Paste a YouTube link" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+  <button class="btn-primary"><svg><use href="#i-download"/></svg><span>Download</span></button>
+</form>
+{% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+
 <section id="active" {% if not active %}hidden{% endif %}>
   <h2 class="section-title">Downloading</h2>
   <div class="jobs" id="active-list">
@@ -79,7 +87,7 @@
 <div class="empty">
   <svg><use href="#i-download"/></svg>
   <h3>Nothing downloaded yet</h3>
-  <p>Tap the download button on any video in your feed and it will appear here, ready to watch offline.</p>
+  <p>Tap the download button on any video in your feed, or paste a YouTube link above. Videos appear here, ready to watch offline.</p>
   <a class="btn btn-primary" href="/">Go to feed</a>
 </div>
 {% endif %}
@@ -87,6 +95,13 @@
 
 {% block scripts %}
 <script>
+// Accept several links at once (pasted with spaces or new lines) and use a plain text field so
+// that pasting more than one link isn't rejected as an invalid URL.
+document.getElementById('links').type = 'text';
+document.getElementById('paste-form').addEventListener('submit', e => {
+  e.submitter && (e.submitter.disabled = true);
+});
+
 // Live progress: poll while anything is queued or downloading; reload when something finishes.
 const activeIds = () => [...document.querySelectorAll('#active-list .job')].map(e => e.dataset.id);
 async function poll() {

@@ -28,6 +28,26 @@ def format_for(max_height: int) -> str:
 VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".m4v", ".mov"}
 
 
+_ID = r"([0-9A-Za-z_-]{11})"
+_URL_PATTERNS = [
+    re.compile(r"(?:youtube\.com|youtube-nocookie\.com)/.*?[?&]v=" + _ID),
+    re.compile(r"youtu\.be/" + _ID),
+    re.compile(r"youtube\.com/(?:shorts|live|embed|v|e)/" + _ID),
+]
+
+
+def video_id_from(text: str) -> str | None:
+    """Pull the video ID out of any common YouTube link (or a bare 11-character ID)."""
+    text = text.strip()
+    if re.fullmatch(_ID, text):
+        return text
+    for pat in _URL_PATTERNS:
+        m = pat.search(text)
+        if m:
+            return m.group(1)
+    return None
+
+
 def _safe_name(text: str, limit: int = 80) -> str:
     text = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", text).strip().strip(".")
     return (text[:limit].rstrip() or "untitled")
@@ -174,6 +194,11 @@ class DownloadManager:
         def hook(d):
             if job.get("cancel"):
                 raise yt_dlp.utils.DownloadCancelled("cancelled")
+            info = d.get("info_dict") or {}
+            if job["title"] == job["video_id"] and info.get("title"):
+                # Added from a pasted link: fill in the real title and channel as soon as we know them.
+                job["title"] = info["title"]
+                job["channel"] = info.get("channel") or info.get("uploader") or job["channel"]
             if d["status"] == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 if total:

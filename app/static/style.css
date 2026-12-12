@@ -346,3 +346,13 @@ select {
   .setting:has(select) { flex-direction: column; align-items: stretch; gap: 10px; }
   .setting select { max-width: none; width: 100%; }
 }
+.paste-box {
+  display: flex; align-items: center; gap: 8px; margin: 16px 0 4px;
+  background: var(--surface); border-radius: 999px; padding: 5px 5px 5px 16px; box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+}
+.paste-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.paste-box > svg { color: var(--muted); }
+.paste-box input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 10px 4px; box-shadow: none !important; }
+.paste-box button { min-height: 42px; }
+@media (max-width: 480px) { .paste-box button span { display: none; } .paste-box button { width: 42px; padding: 0; } }

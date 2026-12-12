@@ -354,6 +354,31 @@ async def add_download(
     return RedirectResponse("/downloads", status_code=303)
 
 
+@app.post("/downloads/add")
+async def add_from_links(request: Request, links: str = Form(...)):
+    """Download videos from pasted YouTube links (one or more, any common link format)."""
+    if not _logged_in(request):
+        return _login_redirect()
+    ids, bad = [], []
+    for part in re.split(r"[\s,]+", links.strip())[:50]:
+        if not part:
+            continue
+        vid = downloads.video_id_from(part)
+        (ids.append(vid) if vid and vid not in ids else None) if vid else bad.append(part)
+    known = download_manager.status_by_video()
+    for vid in ids:
+        download_manager.add(vid)
+    parts = {}
+    if ids:
+        already = sum(1 for v in ids if known.get(v) == "done")
+        parts["msg"] = f"Added {len(ids)} video{'s' if len(ids) != 1 else ''}." + (
+            f" ({already} already downloaded.)" if already else ""
+        )
+    if bad:
+        parts["err"] = "Not a YouTube video link: " + ", ".join(b[:60] for b in bad[:3])
+    return RedirectResponse("/downloads?" + urlencode(parts), status_code=303)
+
+
 @app.get("/api/downloads")
 async def api_downloads(request: Request):
     if not _logged_in(request):
@@ -362,7 +387,7 @@ async def api_downloads(request: Request):
 
 
 @app.get("/downloads", response_class=HTMLResponse)
-async def downloads_page(request: Request):
+async def downloads_page(request: Request, msg: str = "", err: str = ""):
     if not _logged_in(request):
         return _login_redirect()
     jobs = download_manager.list()
@@ -375,6 +400,8 @@ async def downloads_page(request: Request):
             "done": [j for j in jobs if j["status"] == "done"],
             "used": sum(j.get("size") or 0 for j in jobs if j["status"] == "done"),
             "disk": download_manager.disk_usage(),
+            "msg": msg,
+            "err": err,
         },
     )
 
