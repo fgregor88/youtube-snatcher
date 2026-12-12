@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>Your channels</h1>
+  {% if msg %}<p class="ok">{{ msg }} <a href="/">See latest videos</a></p>{% endif %}
+  {% if err %}<p class="error">{{ err }}</p>{% endif %}
+
+  <h2>Import all your subscriptions</h2>
+  <ol>
+    <li>Go to <a href="https://takeout.google.com/" target="_blank" rel="noopener">Google Takeout</a> and click <strong>Deselect all</strong>.</li>
+    <li>Scroll to <strong>YouTube and YouTube Music</strong> and tick it.</li>
+    <li>Click <strong>All YouTube data included</strong>, then <strong>Deselect all</strong> and tick only <strong>subscriptions</strong>. Click OK.</li>
+    <li>Click <strong>Next step</strong>, then <strong>Create export</strong>. Google emails you a download link, usually within minutes.</li>
+    <li>Unzip the download and find <code>subscriptions.csv</code> (in <em>Takeout / YouTube and YouTube Music / subscriptions</em>). Upload it here.</li>
+  </ol>
+  <form method="post" action="/channels/import" enctype="multipart/form-data">
+    <input type="file" name="file" accept=".csv,text/csv" required>
+    <button class="primary">Import</button>
+  </form>
+  <p class="muted">You can import again any time; channels already in the list are skipped.</p>
+
+  <h2>Add channels by link</h2>
+  <form method="post" action="/channels/add" onsubmit="this.querySelector('button').textContent='Adding…'">
+    <label for="links">One per line: a channel link or @handle</label>
+    <textarea id="links" name="links" rows="3" placeholder="https://www.youtube.com/@somechannel&#10;@anotherchannel" required></textarea>
+    <button class="primary">Add</button>
+  </form>
+
+  <h2>{{ channels|length }} channel{{ "" if channels|length == 1 else "s" }}</h2>
+  <ul class="channels">
+    {% for c in channels %}
+    <li>
+      <a href="https://www.youtube.com/channel/{{ c.id }}" target="_blank" rel="noopener">{{ c.title }}</a>
+      <form method="post" action="/channels/remove" onsubmit='return confirm({{ ("Remove " ~ c.title ~ "?")|tojson }})'>
+        <input type="hidden" name="channel_id" value="{{ c.id }}">
+        <button class="link">Remove</button>
+      </form>
+    </li>
+    {% else %}
+    <li class="muted">No channels yet.</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

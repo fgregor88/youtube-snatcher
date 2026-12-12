@@ -2,23 +2,27 @@
 {% block content %}
 <div class="toolbar">
   <h1>Latest from your subscriptions</h1>
-  <form method="post" action="/refresh" onsubmit="this.querySelector('button').textContent='Refreshing…'">
-    <button class="primary">Refresh</button>
-  </form>
+  <div class="actions">
+    {% if shorts %}<a class="button" href="/">Hide Shorts</a>{% else %}<a class="button" href="/?shorts=1">Show Shorts</a>{% endif %}
+    <form method="post" action="/refresh" onsubmit="this.querySelector('button').textContent='Refreshing…'">
+      <button class="primary">Refresh</button>
+    </form>
+  </div>
 </div>
-{% if fetched_at %}<p class="muted">Updated {{ fetched_at }} · {{ videos|length }} videos</p>{% endif %}
-{% if error %}<p class="error">{{ error }} <a href="/settings">Go to Settings</a></p>{% endif %}
+{% if fetched_at %}<p class="muted">Updated {{ fetched_at }} · {{ videos|length }} videos from {{ channel_count }} channels</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if failed %}<p class="muted">Couldn't load {{ failed|length }} channel(s): {{ failed[:5]|join(", ") }}{% if failed|length > 5 %}, …{% endif %}</p>{% endif %}
 <div class="grid">
   {% for v in videos %}
   <article class="video">
     <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
       <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
-      {% if v.live %}<span class="badge live">LIVE</span>{% elif v.duration %}<span class="badge">{{ v.duration }}</span>{% endif %}
+      {% if v.is_short %}<span class="badge">Short</span>{% endif %}
     </a>
     <h2><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h2>
     <p class="muted">
-      {% if v.channel_url %}<a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a>{% else %}{{ v.channel }}{% endif %}
-      {% if v.views %} · {{ "{:,}".format(v.views) }} views{% endif %}
+      <a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a>
+      {% if v.ago %} · {{ v.ago }}{% endif %}{% if v.views %} · {{ "{:,}".format(v.views) }} views{% endif %}
     </p>
   </article>
   {% else %}

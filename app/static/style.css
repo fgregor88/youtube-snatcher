@@ -34,3 +34,10 @@ form button.primary { margin-top:12px; }
 .spaced { margin-top:20px; }
 code { background:#111; padding:1px 5px; border-radius:4px; }
 li { margin:4px 0; }
+.actions { display:flex; gap:8px; align-items:center; }
+a.button { text-decoration:none; border-radius:6px; border:1px solid var(--border); padding:8px 14px; background:var(--card); }
+.channels { list-style:none; padding:0; }
+.channels li { display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); }
+.channels a { text-decoration:none; }
+input[type=file] { padding:8px; }
+h2 { font-size:1.1rem; margin-top:24px; }

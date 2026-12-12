@@ -1,87 +1,189 @@
-"""Thin wrapper around yt-dlp for reading the subscription feed."""
+"""Subscriptions without signing in: a stored channel list plus each channel's public feed."""
 
+import csv
+import io
+import json
 import os
+import re
+import threading
+import urllib.request
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yt_dlp
 
-FEED_URL = "https://www.youtube.com/feed/subscriptions"
-FEED_SIZE = int(os.environ.get("FEED_SIZE", "60"))
+FEED_SIZE = int(os.environ.get("FEED_SIZE", "100"))
+RSS_URL = "https://www.youtube.com/feeds/videos.xml?channel_id={}"
+CHANNEL_ID_RE = re.compile(r"\b(UC[0-9A-Za-z_-]{22})\b")
+NS = {
+    "a": "http://www.w3.org/2005/Atom",
+    "yt": "http://www.youtube.com/xml/schemas/2015",
+    "media": "http://search.yahoo.com/mrss/",
+}
+USER_AGENT = "Mozilla/5.0 (compatible; YouTubeSnatcher/1.0)"
 
 
 class FeedError(Exception):
     pass
 
 
-def check_cookies_text(text: str) -> str | None:
-    """Return a human-readable problem with a pasted cookies.txt, or None if it looks fine."""
+# ---------------------------------------------------------------- channel list
+
+
+class ChannelStore:
+    """Channels kept in a small JSON file: [{"id": "UC...", "title": "..."}]."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._lock = threading.Lock()
+
+    def all(self) -> list[dict]:
+        if not self.path.exists():
+            return []
+        try:
+            return json.loads(self.path.read_text())
+        except (json.JSONDecodeError, OSError):
+            return []
+
+    def _save(self, channels: list[dict]):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(channels, indent=1, ensure_ascii=False))
+        tmp.replace(self.path)
+
+    def add(self, new: list[dict]) -> int:
+        """Add channels, skipping ones already present. Returns how many were added."""
+        with self._lock:
+            channels = self.all()
+            known = {c["id"] for c in channels}
+            added = 0
+            for c in new:
+                if c["id"] not in known:
+                    channels.append(c)
+                    known.add(c["id"])
+                    added += 1
+            channels.sort(key=lambda c: c.get("title", "").lower())
+            self._save(channels)
+            return added
+
+    def remove(self, channel_id: str):
+        with self._lock:
+            self._save([c for c in self.all() if c["id"] != channel_id])
+
+
+def parse_takeout_csv(data: bytes) -> list[dict]:
+    """Read subscriptions.csv from Google Takeout (columns: Channel Id, Channel Url, Channel Title)."""
+    text = data.decode("utf-8-sig", errors="replace")
+    channels = []
+    for row in csv.reader(io.StringIO(text)):
+        if not row:
+            continue
+        m = CHANNEL_ID_RE.search(row[0]) or (len(row) > 1 and CHANNEL_ID_RE.search(row[1]))
+        if not m:
+            continue  # header or junk line
+        title = row[2].strip() if len(row) > 2 else m.group(1)
+        channels.append({"id": m.group(1), "title": title or m.group(1)})
+    return channels
+
+
+def resolve_channel(text: str) -> dict:
+    """Turn a channel link, @handle or channel ID into {"id", "title"}."""
+    text = text.strip()
     if not text:
-        return "The cookies box was empty."
-    lines = [l for l in text.splitlines() if l.strip() and not l.startswith("#")]
-    rows = [l.split("\t") for l in lines]
-    if not rows or any(len(r) < 7 for r in rows):
-        return (
-            "That doesn't look like a cookies.txt file (Netscape format). "
-            "Export it with a cookies.txt browser extension and paste the whole file."
-        )
-    if not any("youtube.com" in r[0] for r in rows):
-        return "No youtube.com cookies found. Make sure you export cookies while on youtube.com and signed in."
-    return None
-
-
-def _best_thumbnail(entry: dict) -> str:
-    thumbs = entry.get("thumbnails") or []
-    if thumbs:
-        return thumbs[-1].get("url", "")
-    return f"https://i.ytimg.com/vi/{entry.get('id')}/hqdefault.jpg"
-
-
-def _format_duration(seconds) -> str:
-    if not seconds:
-        return ""
-    seconds = int(seconds)
-    h, rem = divmod(seconds, 3600)
-    m, s = divmod(rem, 60)
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
-
-
-def subscription_feed(cookies_file: Path) -> list[dict]:
-    """Fetch the newest videos from the signed-in user's subscriptions."""
-    opts = {
-        "cookiefile": str(cookies_file),
-        "extract_flat": "in_playlist",
-        "playlistend": FEED_SIZE,
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-    }
+        raise ValueError("empty")
+    if text.startswith("@"):
+        url = f"https://www.youtube.com/{text}"
+    elif text.startswith("UC") and CHANNEL_ID_RE.fullmatch(text):
+        url = f"https://www.youtube.com/channel/{text}"
+    elif "youtube.com" in text or "youtu.be" in text:
+        url = text if text.startswith("http") else "https://" + text
+    else:
+        url = f"https://www.youtube.com/@{text}"
+    opts = {"extract_flat": True, "playlist_items": "1", "quiet": True, "no_warnings": True, "skip_download": True}
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(FEED_URL, download=False)
+            info = ydl.extract_info(url, download=False)
     except yt_dlp.utils.DownloadError as e:
-        msg = str(e).replace("ERROR: ", "").split("; please report this issue")[0]
-        if "sign in" in msg.lower() or "login" in msg.lower() or "cookies" in msg.lower():
-            raise FeedError(
-                "YouTube didn't accept your sign-in. Your cookies have probably expired: "
-                "export fresh ones and paste them in Settings."
-            ) from e
-        raise FeedError(f"Couldn't load your subscriptions: {msg}") from e
+        raise ValueError(f"couldn't find a channel at {text}") from e
+    channel_id = info.get("channel_id") or info.get("uploader_id")
+    if not channel_id or not CHANNEL_ID_RE.fullmatch(channel_id or ""):
+        raise ValueError(f"{text} doesn't look like a channel")
+    title = info.get("channel") or info.get("uploader") or info.get("title") or channel_id
+    return {"id": channel_id, "title": re.sub(r" - (Videos|Home)$", "", title)}
 
+
+# ---------------------------------------------------------------- feed
+
+
+def _fetch_channel_feed(channel: dict) -> list[dict]:
+    req = urllib.request.Request(RSS_URL.format(channel["id"]), headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        root = ET.fromstring(resp.read())
+    channel_title = root.findtext("a:title", default=channel.get("title", ""), namespaces=NS)
+    channel_url = f"https://www.youtube.com/channel/{channel['id']}"
     videos = []
-    for entry in (info or {}).get("entries") or []:
-        if not entry or not entry.get("id"):
+    for entry in root.findall("a:entry", NS):
+        vid = entry.findtext("yt:videoId", namespaces=NS)
+        if not vid:
             continue
+        link_el = entry.find("a:link", NS)
+        link = link_el.get("href") if link_el is not None else f"https://www.youtube.com/watch?v={vid}"
+        published = entry.findtext("a:published", default="", namespaces=NS)
+        thumb = entry.find("media:group/media:thumbnail", NS)
+        stats = entry.find("media:group/media:community/media:statistics", NS)
+        views = stats.get("views") if stats is not None else None
         videos.append(
             {
-                "id": entry["id"],
-                "title": entry.get("title") or "(untitled)",
-                "url": entry.get("url") or f"https://www.youtube.com/watch?v={entry['id']}",
-                "channel": entry.get("channel") or entry.get("uploader") or "",
-                "channel_url": entry.get("channel_url") or entry.get("uploader_url") or "",
-                "thumbnail": _best_thumbnail(entry),
-                "duration": _format_duration(entry.get("duration")),
-                "views": entry.get("view_count"),
-                "live": entry.get("live_status") in ("is_live", "is_upcoming"),
+                "id": vid,
+                "title": entry.findtext("a:title", default="(untitled)", namespaces=NS),
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "is_short": "/shorts/" in link,
+                "channel": channel_title,
+                "channel_url": channel_url,
+                "thumbnail": thumb.get("url") if thumb is not None else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                "views": int(views) if views and views.isdigit() and int(views) > 0 else None,
+                "published": published,
             }
         )
     return videos
+
+
+def _ago(iso: str, now: datetime) -> str:
+    try:
+        t = datetime.fromisoformat(iso)
+    except ValueError:
+        return ""
+    s = int((now - t).total_seconds())
+    for unit, n in (("year", 31536000), ("month", 2592000), ("week", 604800), ("day", 86400), ("hour", 3600), ("minute", 60)):
+        if s >= n:
+            k = s // n
+            return f"{k} {unit}{'s' if k > 1 else ''} ago"
+    return "just now"
+
+
+def subscription_feed(channels: list[dict]) -> tuple[list[dict], list[str]]:
+    """Newest videos across all channels. Returns (videos, names of channels that failed)."""
+    if not channels:
+        return [], []
+    videos, failed = [], []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for channel, result in zip(channels, pool.map(_safe_fetch, channels)):
+            if result is None:
+                failed.append(channel.get("title") or channel["id"])
+            else:
+                videos.extend(result)
+    if len(failed) == len(channels):
+        raise FeedError("Couldn't reach YouTube for any channel. Check the NAS's internet connection and try again.")
+    videos.sort(key=lambda v: v["published"], reverse=True)
+    now = datetime.now(timezone.utc)
+    for v in videos:
+        v["ago"] = _ago(v["published"], now)
+    return videos, failed
+
+
+def _safe_fetch(channel: dict):
+    try:
+        return _fetch_channel_feed(channel)
+    except Exception:
+        return None
