@@ -66,12 +66,12 @@
     <form method="post" action="/settings/email" class="email-form">
       <label class="small"><strong>Send to</strong>
         <input type="email" name="mail_to" value="{{ email.to }}" placeholder="you@example.com" autocomplete="email" inputmode="email"></label>
-      <label class="small"><strong>Send from (a separate Gmail made just for this)</strong>
-        <input type="email" name="smtp_user" value="{{ email.user }}" placeholder="you@gmail.com" autocomplete="off" inputmode="email"></label>
-      <label class="small"><strong>Google app password</strong>
+      <label class="small"><strong>Send from (a spare Gmail or Yahoo account)</strong>
+        <input type="email" name="smtp_user" value="{{ email.user }}" placeholder="spare@gmail.com or spare@yahoo.com" autocomplete="off" inputmode="email"></label>
+      <label class="small"><strong>App password of that account</strong>
         <input type="password" name="smtp_password" placeholder="{% if email.has_password %}Saved. Leave empty to keep it{% else %}16 letters from Google{% endif %}" autocomplete="new-password"></label>
-      <p class="muted small" style="margin:0">Use a spare Gmail account, not your main one: an app password opens the whole account it belongs to. Signed in to the spare account, create one at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (needs 2-Step Verification), name it “Snatcher” and paste the 16 letters here.</p>
-      <details class="small"><summary class="muted">Not using Gmail?</summary>
+      <p class="muted small" style="margin:0">Use a spare account, not your main one: an app password opens the whole account it belongs to. Gmail: signed in to the spare account, create one at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (needs 2-Step Verification). Yahoo: Account info → Account security → Generate app password. Name it “Snatcher” and paste it here. The server is picked from the address.</p>
+      <details class="small"><summary class="muted">Another provider?</summary>
         <div class="row2" style="margin-top:8px">
           <input name="smtp_host" value="{{ email.host }}" placeholder="smtp.gmail.com" aria-label="SMTP server">
           <input name="smtp_port" value="{{ email.port }}" inputmode="numeric" aria-label="Port">

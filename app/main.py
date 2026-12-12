@@ -806,6 +806,7 @@ async def save_settings(
     return RedirectResponse("/settings?" + urlencode({"msg": "Settings saved."}), status_code=303)
 
 
+KNOWN_SMTP = {"smtp.gmail.com", "smtp.mail.yahoo.com", "smtp-mail.outlook.com"}
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
@@ -833,8 +834,16 @@ async def save_email(
         port = int(smtp_port)
     except ValueError:
         port = 587
+    smtp_host = smtp_host.strip() or "smtp.gmail.com"
+    # Known providers: pick the right server from the address, so only the address is needed.
+    domain = smtp_user.rsplit("@", 1)[-1].lower() if "@" in smtp_user else ""
+    for prefix, server in (("yahoo.", "smtp.mail.yahoo.com"), ("ymail.", "smtp.mail.yahoo.com"),
+                           ("outlook.", "smtp-mail.outlook.com"), ("hotmail.", "smtp-mail.outlook.com"),
+                           ("gmail.", "smtp.gmail.com"), ("googlemail.", "smtp.gmail.com")):
+        if domain.startswith(prefix) and smtp_host in KNOWN_SMTP:
+            smtp_host = server
     settings.update({
-        "smtp_host": smtp_host.strip() or "smtp.gmail.com",
+        "smtp_host": smtp_host,
         "smtp_port": port if 0 < port < 65536 else 587,
         "smtp_user": smtp_user,
         "mail_to": mail_to,
