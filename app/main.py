@@ -339,6 +339,20 @@ async def avatar(request: Request, cid: str):
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
 
+@app.post("/api/avatars")
+async def avatars_ready(request: Request):
+    """Which of these channels have a picture now. Ones still missing jump the queue."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    try:
+        ids = [str(c) for c in (await request.json()).get("ids") or []][:300]
+    except (ValueError, AttributeError):
+        ids = []
+    ready = channel_meta.ready_avatars(ids)
+    channel_meta.want_avatars([c for c in ids if c not in ready], front=True)
+    return {"ready": ready}
+
+
 @app.get("/channel/{cid}", response_class=HTMLResponse)
 async def channel_page(request: Request, cid: str):
     if not _logged_in(request):

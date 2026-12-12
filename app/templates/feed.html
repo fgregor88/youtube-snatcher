@@ -180,6 +180,7 @@ document.addEventListener('submit', async e => {
       const added = [...tpl.content.querySelectorAll('.feed-item')];
       feed.appendChild(tpl.content);
       window.restoreStacks && window.restoreStacks(added);
+      window.checkAvatars && window.checkAvatars();
       setTrigger(added);
       if (!hasMore) end.innerHTML = '<span>You\'re all caught up. That\'s everything your channels posted recently.</span>';
     } catch {

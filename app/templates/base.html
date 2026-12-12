@@ -59,6 +59,33 @@
       t.textContent = msg; t.classList.add('show');
       clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
     }
+
+    // Channel pictures the NAS hasn't fetched yet show a letter for now. Ask every few
+    // seconds which ones have arrived and swap them in (stops after a few minutes).
+    // Call checkAvatars() again after adding cards to the page.
+    (function () {
+      let timer, tries = 0;
+      async function check() {
+        clearTimeout(timer);
+        const spans = [...document.querySelectorAll('span.avatar[data-avatar-cid]')];
+        if (!spans.length) return;
+        const ids = [...new Set(spans.map(s => s.dataset.avatarCid))].slice(0, 300);
+        try {
+          const r = await fetch('/api/avatars', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids})});
+          if (!r.ok) return;
+          const ready = new Set((await r.json()).ready);
+          for (const s of spans) {
+            if (!ready.has(s.dataset.avatarCid)) continue;
+            const img = document.createElement('img');
+            img.className = s.className; img.alt = ''; img.src = '/avatar/' + s.dataset.avatarCid;
+            img.onload = () => s.replaceWith(img);
+          }
+        } catch {}
+        if (++tries < 60) timer = setTimeout(check, tries < 10 ? 3000 : 8000);
+      }
+      window.checkAvatars = () => { tries = 0; check(); };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check); else check();
+    })();
   </script>
   {% block scripts %}{% endblock %}
 </body>

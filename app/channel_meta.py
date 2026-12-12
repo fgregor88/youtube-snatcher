@@ -6,6 +6,7 @@ pictures are saved as small files in /data/avatars and served by the app itself.
 """
 
 import json
+import logging
 import re
 import threading
 import time
@@ -19,7 +20,16 @@ import yt_dlp
 REFRESH_DAYS = 30
 WORKERS = 2
 PAUSE_SECONDS = 1.5
+log = logging.getLogger("uvicorn.error")
 USER_AGENT = "Mozilla/5.0 (compatible; YouTubeSnatcher/1.0)"
+# Channel pictures have their own quicker queue: one plain page request per channel
+# instead of a full yt-dlp run, so all of them arrive within a few minutes.
+AVATAR_WORKERS = 4
+AVATAR_PAUSE = 0.3
+AVATAR_RETRY_SECONDS = 6 * 3600
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+_OG_IMAGE = re.compile(r'<meta property="og:image" content="([^"]+)"')
+_JSON_AVATAR = re.compile(r'"channelMetadataRenderer":\{.{0,4000}?"avatar":\{"thumbnails":\[\{"url":"(https://yt3[^"]+)"', re.S)
 
 
 def _ydl_opts(items: str) -> dict:
@@ -90,11 +100,18 @@ class ChannelMeta:
         self._wake = threading.Event()
         self._recent_videos: dict[str, tuple[float, list[dict]]] = {}  # channel id -> (when, first page)
         try:
-            self.data: dict[str, dict] = json.loads(self.path.read_text())
+            self.data: dict[str, dict] = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.data = {}
+        self._have = {p.stem for p in self.avatar_dir.glob("*.jpg")}  # channels with a picture file
+        self._aqueue: deque[str] = deque()
+        self._aqueued: set[str] = set()
+        self._awake = threading.Event()
+        self._atried: dict[str, float] = {}
         for _ in range(WORKERS):
             threading.Thread(target=self._worker, daemon=True).start()
+        for _ in range(AVATAR_WORKERS):
+            threading.Thread(target=self._avatar_worker, daemon=True).start()
 
     # ------------------------------------------------------------ lookups
 
@@ -108,12 +125,14 @@ class ChannelMeta:
         return p if p.exists() else None
 
     def has_avatar(self, cid: str) -> bool:
-        return bool(cid) and self.get(cid).get("avatar_file") is True
+        return bool(cid) and cid in self._have
 
     # ------------------------------------------------------------ background filling
 
     def want(self, channel_ids, front: bool = False):
         """Queue channels whose details are missing or stale. front=True for ones on screen now."""
+        channel_ids = list(channel_ids)
+        self.want_avatars(channel_ids, front)
         cutoff = time.time() - REFRESH_DAYS * 86400
         with self._lock:
             for cid in channel_ids:
@@ -141,13 +160,86 @@ class ChannelMeta:
                 continue
             try:
                 self.fetch(cid)
-            except Exception:  # noqa: BLE001 - a failing channel must never stop the worker
+            except Exception as e:  # noqa: BLE001 - a failing channel must never stop the worker
+                log.warning("channel details for %s failed: %s", cid, e)
                 with self._lock:
                     self.data.setdefault(cid, {})["fetched_at"] = time.time() - (REFRESH_DAYS - 1) * 86400  # retry tomorrow
             finally:
                 with self._lock:
                     self._queued.discard(cid)
             time.sleep(PAUSE_SECONDS)
+
+    def want_avatars(self, channel_ids, front: bool = False):
+        """Queue channels that have no picture yet (quick path, see fetch_avatar)."""
+        now = time.time()
+        with self._lock:
+            for cid in channel_ids:
+                if not cid or cid in self._have or now - self._atried.get(cid, 0) < AVATAR_RETRY_SECONDS:
+                    continue
+                if cid in self._aqueued:
+                    if front:
+                        try:
+                            self._aqueue.remove(cid)
+                        except ValueError:
+                            pass
+                        self._aqueue.appendleft(cid)
+                    continue
+                self._aqueued.add(cid)
+                (self._aqueue.appendleft if front else self._aqueue.append)(cid)
+        self._awake.set()
+
+    def _avatar_worker(self):
+        while True:
+            with self._lock:
+                cid = self._aqueue.popleft() if self._aqueue else None
+            if cid is None:
+                self._awake.wait(timeout=30)
+                self._awake.clear()
+                continue
+            try:
+                if cid not in self._have:
+                    self.fetch_avatar(cid)
+            except Exception as e:  # noqa: BLE001 - try again later; the full details fetch may also get it
+                log.warning("channel picture for %s failed: %s", cid, e)
+            finally:
+                with self._lock:
+                    self._atried[cid] = time.time()
+                    self._aqueued.discard(cid)
+            time.sleep(AVATAR_PAUSE)
+
+    def _save_avatar(self, cid: str, url: str) -> bool:
+        req = urllib.request.Request(_sized(url, 176), headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = resp.read(2_000_000)
+        if len(data) < 200:
+            return False
+        tmp = self.avatar_dir / f"{cid}.tmp"
+        tmp.write_bytes(data)
+        tmp.replace(self.avatar_dir / f"{cid}.jpg")
+        self._have.add(cid)
+        return True
+
+    def fetch_avatar(self, cid: str) -> bool:
+        """Get just the channel picture: read the channel page's preview image link."""
+        req = urllib.request.Request(
+            f"https://www.youtube.com/channel/{cid}",
+            headers={
+                "User-Agent": BROWSER_UA,
+                "Accept-Language": "en-US,en;q=0.9",
+                # Skip the EU cookie consent page.
+                "Cookie": "SOCS=CAI; CONSENT=YES+cb",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            html = resp.read(4_000_000).decode("utf-8", "replace")
+        m = _OG_IMAGE.search(html) or _JSON_AVATAR.search(html)
+        if not m:
+            return False
+        url = m.group(1).replace("\\u0026", "&").replace("&amp;", "&")
+        return self._save_avatar(cid, url)
+
+    def ready_avatars(self, channel_ids) -> list[str]:
+        return [cid for cid in channel_ids if cid in self._have]
 
     # ------------------------------------------------------------ fetching
 
@@ -168,13 +260,7 @@ class ChannelMeta:
         }
         if meta["avatar_url"]:
             try:
-                req = urllib.request.Request(_sized(meta["avatar_url"], 176), headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    data = resp.read(2_000_000)
-                tmp = self.avatar_dir / f"{cid}.tmp"
-                tmp.write_bytes(data)
-                tmp.replace(self.avatar_dir / f"{cid}.jpg")
-                meta["avatar_file"] = True
+                meta["avatar_file"] = self._save_avatar(cid, meta["avatar_url"]) or cid in self._have
             except OSError:
                 meta["avatar_file"] = self.get(cid).get("avatar_file", False)
         videos = [v for v in (_video_from_entry(e, cid, title) for e in info.get("entries") or [] if e) if v]
@@ -182,7 +268,7 @@ class ChannelMeta:
             self.data[cid] = meta
             self._recent_videos[cid] = (time.time(), videos)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.data, ensure_ascii=False))
+            tmp.write_text(json.dumps(self.data, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.path)
         return meta
 
