@@ -1,13 +1,15 @@
 {% extends "base.html" %}
+{% block body_class %}login-page{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
-<div class="card narrow">
-  <h1>YouTube Snatcher</h1>
+<div class="login-card">
+  <img src="/static/icon.svg" alt="" width="72" height="72">
+  <h1>Snatcher</h1>
+  <p class="muted">Your subscriptions, offline.</p>
   <form method="post" action="/login">
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autofocus required autocomplete="current-password">
-    {% if error %}<p class="error">{{ error }}</p>{% endif %}
-    <button class="primary">Log in</button>
+    <input id="password" name="password" type="password" placeholder="Password" aria-label="Password" autofocus required autocomplete="current-password">
+    {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+    <button class="btn-primary">Log in</button>
   </form>
 </div>
 {% endblock %}

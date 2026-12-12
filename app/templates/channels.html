@@ -1,44 +1,79 @@
 {% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% set section = "channels" %}
 {% block content %}
-<div class="card">
-  <h1>Your channels</h1>
-  {% if msg %}<p class="ok">{{ msg }} <a href="/">See latest videos</a></p>{% endif %}
-  {% if err %}<p class="error">{{ err }}</p>{% endif %}
-
-  <h2>Import all your subscriptions</h2>
-  <ol>
-    <li>Go to <a href="https://takeout.google.com/" target="_blank" rel="noopener">Google Takeout</a> and click <strong>Deselect all</strong>.</li>
-    <li>Scroll to <strong>YouTube and YouTube Music</strong> and tick it.</li>
-    <li>Click <strong>All YouTube data included</strong>, then <strong>Deselect all</strong> and tick only <strong>subscriptions</strong>. Click OK.</li>
-    <li>Click <strong>Next step</strong>, then <strong>Create export</strong>. Google emails you a download link, usually within minutes.</li>
-    <li>Unzip the download and find <code>subscriptions.csv</code> (in <em>Takeout / YouTube and YouTube Music / subscriptions</em>). Upload it here.</li>
-  </ol>
-  <form method="post" action="/channels/import" enctype="multipart/form-data">
-    <input type="file" name="file" accept=".csv,text/csv" required>
-    <button class="primary">Import</button>
-  </form>
-  <p class="muted">You can import again any time; channels already in the list are skipped.</p>
-
-  <h2>Add channels by link</h2>
-  <form method="post" action="/channels/add" onsubmit="this.querySelector('button').textContent='Adding…'">
-    <label for="links">One per line: a channel link or @handle</label>
-    <textarea id="links" name="links" rows="3" placeholder="https://www.youtube.com/@somechannel&#10;@anotherchannel" required></textarea>
-    <button class="primary">Add</button>
-  </form>
-
-  <h2>{{ channels|length }} channel{{ "" if channels|length == 1 else "s" }}</h2>
-  <ul class="channels">
-    {% for c in channels %}
-    <li>
-      <a href="https://www.youtube.com/channel/{{ c.id }}" target="_blank" rel="noopener">{{ c.title }}</a>
-      <form method="post" action="/channels/remove" onsubmit='return confirm({{ ("Remove " ~ c.title ~ "?")|tojson }})'>
-        <input type="hidden" name="channel_id" value="{{ c.id }}">
-        <button class="link">Remove</button>
-      </form>
-    </li>
-    {% else %}
-    <li class="muted">No channels yet.</li>
-    {% endfor %}
-  </ul>
+<div class="page-head">
+  <div>
+    <h1>Channels</h1>
+    <div class="sub muted">{{ channels|length }} channel{{ "s" if channels|length != 1 }} in your feed</div>
+  </div>
 </div>
+{% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+
+<div class="channels-layout">
+  <div>
+    <div class="panel">
+      <h3>Import from YouTube</h3>
+      <p class="muted small">Upload <code>subscriptions.csv</code> from Google Takeout. Channels already in the list are skipped.</p>
+      <details class="howto" {% if not channels %}open{% endif %}>
+        <summary>How to get the file</summary>
+        <ol class="steps">
+          <li>Open <a href="https://takeout.google.com/" target="_blank" rel="noopener"><strong>Google Takeout</strong></a>. If your channel is a separate account, switch to it with your profile picture first.</li>
+          <li>Click <strong>Deselect all</strong>, then tick <strong>YouTube and YouTube Music</strong>.</li>
+          <li>Click <strong>All YouTube data included</strong>, deselect all, tick only <strong>subscriptions</strong>.</li>
+          <li><strong>Next step → Create export</strong>. Google emails you a link.</li>
+          <li>Unzip it and pick <code>subscriptions.csv</code> below.</li>
+        </ol>
+      </details>
+      <form method="post" action="/channels/import" enctype="multipart/form-data" class="form-row" id="import-form">
+        <label class="btn btn-primary file-pick" style="margin:0">Choose file…
+          <input type="file" name="file" accept=".csv,text/csv" required onchange="this.form.requestSubmit()">
+        </label>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h3>Add a channel</h3>
+      <form method="post" action="/channels/add" onsubmit="this.querySelector('button').textContent='Adding…'">
+        <textarea name="links" rows="2" placeholder="Paste a channel link or @handle (one per line)" required></textarea>
+        <div class="form-row"><button class="btn-primary">Add</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="panel">
+    {% if channels %}
+    <div class="search"><svg><use href="#i-search"/></svg><input type="search" id="filter" placeholder="Search {{ channels|length }} channels" autocomplete="off"></div>
+    <ul class="channel-list" id="channel-list">
+      {% for c in channels %}
+      <li data-name="{{ c.title|lower }}">
+        {{ avatar(c.title) }}
+        <a href="https://www.youtube.com/channel/{{ c.id }}" target="_blank" rel="noopener">{{ c.title }}</a>
+        <form method="post" action="/channels/remove" onsubmit='return confirm({{ ("Remove " ~ c.title ~ " from your feed?")|tojson }})'>
+          <input type="hidden" name="channel_id" value="{{ c.id }}">
+          <button class="icon-btn" title="Remove" aria-label="Remove {{ c.title }}"><svg><use href="#i-trash"/></svg></button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="muted small" id="no-match" hidden>No channels match.</p>
+    {% else %}
+    <div class="empty"><svg><use href="#i-list"/></svg><h3>No channels yet</h3><p>Import your subscriptions or add a channel to start your feed.</p></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const f = document.getElementById('filter');
+if (f) f.addEventListener('input', () => {
+  const q = f.value.trim().toLowerCase(); let n = 0;
+  document.querySelectorAll('#channel-list li').forEach(li => {
+    const hit = !q || li.dataset.name.includes(q); li.hidden = !hit; n += hit;
+  });
+  document.getElementById('no-match').hidden = n > 0;
+});
+</script>
 {% endblock %}

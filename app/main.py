@@ -47,10 +47,35 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
+# Changes whenever the stylesheet changes, so browsers (especially iOS Safari) don't keep an old copy.
+templates.env.globals["asset_version"] = str(int((BASE_DIR / "static" / "style.css").stat().st_mtime))
+
+
+def _avatar_color(name: str) -> str:
+    h = 0
+    for ch in name or "?":
+        h = (h * 31 + ord(ch)) % 360
+    return f"hsl({h} 55% 48%)"
+
+
+def _compact(n) -> str:
+    n = int(n or 0)
+    for div, suffix in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")):
+        if n >= div:
+            v = n / div
+            return f"{v:.1f}".rstrip("0").rstrip(".") + suffix if v < 10 else f"{v:.0f}{suffix}"
+    return str(n)
+
+
+templates.env.filters["avatar_color"] = _avatar_color
+templates.env.filters["compact"] = _compact
 
 channel_store = youtube.ChannelStore(DATA_DIR / "channels.json")
 download_manager = downloads.DownloadManager(
     DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads")))
+)
+templates.env.globals["active_downloads"] = lambda: sum(
+    1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 )
 
 # In-memory cache of the last feed fetch; refreshed when older than CACHE_SECONDS.
@@ -298,7 +323,7 @@ async def downloads_page(request: Request):
         request,
         "downloads.html",
         {
-            "active": [j for j in jobs if j["status"] in ("queued", "downloading")],
+            "active": sorted((j for j in jobs if j["status"] in ("queued", "downloading")), key=lambda j: (j["status"] != "downloading", j["added_at"])),
             "failed": [j for j in jobs if j["status"] == "failed"],
             "done": [j for j in jobs if j["status"] == "done"],
             "used": sum(j.get("size") or 0 for j in jobs if j["status"] == "done"),

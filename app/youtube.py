@@ -11,6 +11,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import yt_dlp
@@ -187,7 +188,29 @@ def merge_feed(per_channel: dict[str, list[dict]], channel_ids: set[str], includ
     videos.sort(key=lambda v: v["published"], reverse=True)
     videos = videos[:limit]
     now = datetime.now(timezone.utc)
-    return [{**v, "ago": _ago(v["published"], now)} for v in videos]
+    return [{**v, "ago": _ago(v["published"], now), **_day(v["published"], now)} for v in videos]
+
+
+try:
+    LOCAL_TZ = ZoneInfo(os.environ.get("TZ") or "Europe/Ljubljana")
+except Exception:  # noqa: BLE001 - unknown zone name
+    LOCAL_TZ = timezone.utc
+
+
+def _day(iso: str, now: datetime) -> dict:
+    """Group label for the feed: Today, Yesterday, This week, Earlier."""
+    try:
+        t = datetime.fromisoformat(iso).astimezone(LOCAL_TZ).date()
+    except ValueError:
+        return {"day": "Earlier", "day_order": 3}
+    days = (now.astimezone(LOCAL_TZ).date() - t).days
+    if days <= 0:
+        return {"day": "Today", "day_order": 0}
+    if days == 1:
+        return {"day": "Yesterday", "day_order": 1}
+    if days < 7:
+        return {"day": "This week", "day_order": 2}
+    return {"day": "Earlier", "day_order": 3}
 
 
 def _safe_fetch(channel: dict):

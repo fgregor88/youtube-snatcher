@@ -1,14 +1,19 @@
 {% extends "base.html" %}
-{% block title %}{{ job.title }} · YouTube Snatcher{% endblock %}
+{% set section = "downloads" %}
+{% block title %}{{ job.title }} · Snatcher{% endblock %}
+{% block body_class %}watching{% endblock %}
 {% block content %}
 <div class="watch">
-  <video controls autoplay playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
+  <a class="back" href="/downloads"><svg><use href="#i-back"/></svg>Downloads</a>
+  <div class="player">
+    <video controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
+  </div>
   <h1>{{ job.title }}</h1>
-  <p class="muted">{{ job.channel }}{% if job.duration %} · {{ job.duration }}{% endif %} · {{ (job.size or 0)|size }}</p>
-  <div class="row">
-    <a class="button" href="/downloads">← All downloads</a>
-    <a class="button" href="/media/{{ job.id }}?save=1">Save to device</a>
-    <a class="button" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener">Open on YouTube</a>
+  <div class="muted">{{ job.channel }}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}</div>
+  <div class="actions">
+    <a class="btn" href="/media/{{ job.id }}?save=1"><svg><use href="#i-save"/></svg>Save to device</a>
+    <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
+    <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
 </div>
 {% endblock %}

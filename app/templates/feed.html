@@ -1,58 +1,97 @@
 {% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% set section = "feed" %}
 {% block content %}
-<div class="toolbar">
-  <h1>Latest from your subscriptions</h1>
-  <div class="actions">
-    {% if shorts %}<a class="button" href="/">Hide Shorts</a>{% else %}<a class="button" href="/?shorts=1">Show Shorts</a>{% endif %}
-    <form method="post" action="/refresh" onsubmit="this.querySelector('button').textContent='Refreshing…'">
-      <button class="primary">Refresh</button>
+<div class="page-head">
+  <div>
+    <h1>Subscriptions</h1>
+    <div class="sub muted">
+      {% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{{ channel_count }} channels · updated {{ fetched_at }}{% endif %}
+    </div>
+  </div>
+  <div class="page-actions">
+    <div class="segmented" role="group" aria-label="Shorts">
+      <a href="/" class="{% if not shorts %}on{% endif %}">Videos</a>
+      <a href="/?shorts=1" class="{% if shorts %}on{% endif %}">+ Shorts</a>
+    </div>
+    <form method="post" action="/refresh" style="margin:0">
+      <button class="icon-btn" title="Check for new videos" aria-label="Check for new videos" {% if running %}disabled{% endif %}><svg><use href="#i-refresh"/></svg></button>
     </form>
   </div>
 </div>
-{% if running %}<p class="muted">Checking channels for new videos… {{ done }} of {{ total }}{% if not videos %} (this page reloads by itself){% endif %}</p>
-{% if not videos %}<meta http-equiv="refresh" content="5">{% endif %}
-{% elif fetched_at %}<p class="muted">Updated {{ fetched_at }} · {{ videos|length }} videos from {{ channel_count }} channels · checks again every 15 minutes</p>{% endif %}
-{% if error %}<p class="error">{{ error }}</p>{% endif %}
-{% if failed %}<details class="muted"><summary>Couldn't load {{ failed|length }} channel(s) last time</summary>{{ failed|join(", ") }}</details>{% endif %}
-<div class="grid">
-  {% for v in videos %}
-  <article class="video">
-    <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
-      <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
-      {% if v.is_short %}<span class="badge">Short</span>{% endif %}
-    </a>
-    <h2><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h2>
-    <p class="muted">
-      <a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a>
-      {% if v.ago %} · {{ v.ago }}{% endif %}{% if v.views %} · {{ "{:,}".format(v.views) }} views{% endif %}
-    </p>
+
+{% if running and not videos %}
+  <div class="notice"><span class="spinner"></span><span>Looking for new videos in your channels… {{ done }} of {{ total }}</span></div>
+  <meta http-equiv="refresh" content="4">
+{% endif %}
+{% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+
+{% for group in videos|groupby("day_order") %}
+  <h2 class="section-title">{{ group.list[0].day }}</h2>
+  <div class="grid">
+  {% for v in group.list %}
     {% set st = dl_status.get(v.id) %}
-    {% if st == "done" %}<a class="dl done" href="/downloads">✓ Downloaded</a>
-    {% elif st in ("queued", "downloading") %}<span class="dl busy">In queue…</span>
-    {% else %}
-    <form method="post" action="/download" class="dl-form">
-      <input type="hidden" name="video_id" value="{{ v.id }}">
-      <input type="hidden" name="title" value="{{ v.title }}">
-      <input type="hidden" name="channel" value="{{ v.channel }}">
-      <input type="hidden" name="thumbnail" value="{{ v.thumbnail }}">
-      <button class="dl">{% if st == "failed" %}Retry download{% else %}⬇ Download{% endif %}</button>
-    </form>
-    {% endif %}
-  </article>
-  {% else %}
-  {% if not error and not running %}<p>No videos found.</p>{% endif %}
+    <article class="card">
+      <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
+        <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+        {% if v.is_short %}<span class="badge left">Short</span>{% endif %}
+      </a>
+      <div class="card-body">
+        {{ avatar(v.channel) }}
+        <div class="card-text">
+          <h3 class="card-title"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h3>
+          <div class="card-meta">
+            <a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a><br>
+            {{ v.ago }}{% if v.views %} · {{ v.views|compact }} views{% endif %}
+          </div>
+        </div>
+        {% if st == "done" %}
+          <a class="btn dl-btn done" href="/downloads" title="Downloaded" aria-label="Downloaded"><svg><use href="#i-check"/></svg></a>
+        {% elif st in ("queued", "downloading") %}
+          <a class="btn dl-btn queued" href="/downloads" title="Downloading" aria-label="Downloading"><span class="spinner"></span></a>
+        {% else %}
+          <form method="post" action="/download" class="dl-form" style="margin:0">
+            <input type="hidden" name="video_id" value="{{ v.id }}">
+            <input type="hidden" name="title" value="{{ v.title }}">
+            <input type="hidden" name="channel" value="{{ v.channel }}">
+            <input type="hidden" name="thumbnail" value="{{ v.thumbnail }}">
+            <button class="dl-btn {% if st == 'failed' %}failed{% endif %}" title="{% if st == 'failed' %}Download failed, tap to retry{% else %}Download{% endif %}" aria-label="Download"><svg><use href="#{% if st == 'failed' %}i-refresh{% else %}i-download{% endif %}"/></svg></button>
+          </form>
+        {% endif %}
+      </div>
+    </article>
   {% endfor %}
-</div>
+  </div>
+{% else %}
+  {% if not running and not error %}
+  <div class="empty"><svg><use href="#i-home"/></svg><h3>No videos yet</h3><p>None of your channels have posted anything recently.</p></div>
+  {% endif %}
+{% endfor %}
+
+{% if failed %}
+<details class="notice small muted" style="margin-top:32px"><summary>{{ failed|length }} channel{{ "s" if failed|length != 1 }} couldn't be checked last time</summary><p class="small">{{ failed|join(", ") }}</p></details>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
 <script>
 document.querySelectorAll('.dl-form').forEach(f => f.addEventListener('submit', async e => {
   e.preventDefault();
-  const b = f.querySelector('button'); b.disabled = true; b.textContent = 'Adding…';
+  const b = f.querySelector('button');
+  b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
   try {
     const r = await fetch('/download', {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+    if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) throw new Error();
-    const span = document.createElement('a'); span.className = 'dl busy'; span.href = '/downloads'; span.textContent = 'In queue…';
-    f.replaceWith(span);
-  } catch { b.disabled = false; b.textContent = 'Try again'; }
+    const a = document.createElement('a');
+    a.className = 'btn dl-btn queued'; a.href = '/downloads'; a.title = 'Downloading';
+    a.innerHTML = '<span class="spinner"></span>';
+    f.replaceWith(a);
+    toast('Added to downloads');
+  } catch {
+    b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>';
+    toast('Couldn’t add the download');
+  }
 }));
 </script>
 {% endblock %}

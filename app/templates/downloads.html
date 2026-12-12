@@ -1,23 +1,32 @@
 {% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% set section = "downloads" %}
 {% block content %}
-<div class="toolbar">
-  <h1>Downloads</h1>
-  <p class="muted">{{ done|length }} videos · {{ used|size }} used{% if disk.total %} · {{ disk.free|size }} free on the NAS{% endif %}</p>
+<div class="page-head">
+  <div>
+    <h1>Downloads</h1>
+    <div class="sub muted">{{ done|length }} video{{ "s" if done|length != 1 }} · {{ used|size }}</div>
+  </div>
+  {% if disk.total %}
+  <div class="storage" title="Free space on the NAS">
+    <div class="bar"><div style="width: {{ (100 * (disk.total - disk.free) / disk.total)|round(1) }}%"></div></div>
+    <span>{{ disk.free|size }} free</span>
+  </div>
+  {% endif %}
 </div>
 
 <section id="active" {% if not active %}hidden{% endif %}>
-  <h2>In progress</h2>
-  <div id="active-list">
+  <h2 class="section-title">Downloading</h2>
+  <div class="jobs" id="active-list">
   {% for j in active %}
     <div class="job" data-id="{{ j.id }}">
       <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
       <div class="job-info">
-        <strong>{{ j.title }}</strong>
-        <span class="muted">{{ j.channel }}</span>
+        <div class="job-title">{{ j.title }}</div>
         <div class="bar"><div style="width: {{ j.progress or 0 }}%"></div></div>
-        <span class="muted status">{% if j.status == "queued" %}Waiting…{% else %}{{ j.progress }}% {{ j.speed }} {% if j.eta %}· {{ j.eta }} left{% endif %}{% endif %}</span>
+        <div class="job-sub status">{% if j.status == "queued" %}Waiting in queue{% else %}{{ j.progress or 0 }}%{% if j.speed %} · {{ j.speed }}{% endif %}{% if j.eta %} · {{ j.eta }} left{% endif %}{% endif %}</div>
       </div>
-      <form method="post" action="/downloads/{{ j.id }}/delete"><button class="link">Cancel</button></form>
+      <form method="post" action="/downloads/{{ j.id }}/delete"><button class="icon-btn" title="Cancel" aria-label="Cancel"><svg><use href="#i-x"/></svg></button></form>
     </div>
   {% endfor %}
   </div>
@@ -25,45 +34,60 @@
 
 {% if failed %}
 <section>
-  <h2>Failed</h2>
+  <h2 class="section-title">Couldn’t download</h2>
+  <div class="jobs">
   {% for j in failed %}
-  <div class="job">
-    <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
-    <div class="job-info">
-      <strong>{{ j.title }}</strong>
-      <span class="error">{{ j.error }}</span>
+    <div class="job">
+      <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
+      <div class="job-info">
+        <div class="job-title">{{ j.title }}</div>
+        <div class="job-sub error">{{ j.error }}</div>
+      </div>
+      <form method="post" action="/downloads/{{ j.id }}/retry"><button class="icon-btn" title="Try again" aria-label="Try again"><svg><use href="#i-refresh"/></svg></button></form>
+      <form method="post" action="/downloads/{{ j.id }}/delete"><button class="icon-btn" title="Remove" aria-label="Remove"><svg><use href="#i-x"/></svg></button></form>
     </div>
-    <form method="post" action="/downloads/{{ j.id }}/retry"><button>Retry</button></form>
-    <form method="post" action="/downloads/{{ j.id }}/delete"><button class="link">Remove</button></form>
-  </div>
   {% endfor %}
+  </div>
 </section>
 {% endif %}
 
-<section>
-  <h2>Ready to watch</h2>
-  <div class="grid">
-  {% for j in done %}
-    <article class="video">
-      <a href="/watch/{{ j.id }}" class="thumb">
-        <img src="{{ j.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
-        {% if j.duration %}<span class="badge">{{ j.duration }}</span>{% endif %}
-      </a>
-      <h2><a href="/watch/{{ j.id }}">{{ j.title }}</a></h2>
-      <p class="muted">{{ j.channel }} · {{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</p>
-      <div class="row">
-        <a class="button small" href="/media/{{ j.id }}?save=1">Save to device</a>
-        <form method="post" action="/downloads/{{ j.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')"><button class="link">Delete</button></form>
+{% if done %}
+<h2 class="section-title">Ready to watch</h2>
+<div class="grid">
+{% for j in done %}
+  <article class="card">
+    <a href="/watch/{{ j.id }}" class="thumb">
+      <img src="{{ j.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      <span class="play-overlay"><span><svg><use href="#i-play"/></svg></span></span>
+      {% if j.duration %}<span class="badge">{{ j.duration }}</span>{% endif %}
+    </a>
+    <div class="card-body">
+      {{ avatar(j.channel) }}
+      <div class="card-text">
+        <h3 class="card-title"><a href="/watch/{{ j.id }}">{{ j.title }}</a></h3>
+        <div class="card-meta">{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>
+        <div class="card-actions">
+          <a class="btn btn-ghost" href="/media/{{ j.id }}?save=1"><svg><use href="#i-save"/></svg>Save</a>
+          <form method="post" action="/downloads/{{ j.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
+        </div>
       </div>
-    </article>
-  {% else %}
-    <p class="muted">Nothing downloaded yet. Use the ⬇ Download button on any video in your subscriptions.</p>
-  {% endfor %}
-  </div>
-</section>
+    </div>
+  </article>
+{% endfor %}
+</div>
+{% elif not active and not failed %}
+<div class="empty">
+  <svg><use href="#i-download"/></svg>
+  <h3>Nothing downloaded yet</h3>
+  <p>Tap the download button on any video in your feed and it will appear here, ready to watch offline.</p>
+  <a class="btn btn-primary" href="/">Go to feed</a>
+</div>
+{% endif %}
+{% endblock %}
 
+{% block scripts %}
 <script>
-// Live progress: poll while anything is queued or downloading, reload when something finishes.
+// Live progress: poll while anything is queued or downloading; reload when something finishes.
 const activeIds = () => [...document.querySelectorAll('#active-list .job')].map(e => e.dataset.id);
 async function poll() {
   if (!activeIds().length) return;
@@ -75,12 +99,12 @@ async function poll() {
       if (!j || !['queued', 'downloading'].includes(j.status)) { location.reload(); return; }
       const el = document.querySelector(`.job[data-id="${id}"]`);
       el.querySelector('.bar div').style.width = (j.progress || 0) + '%';
-      el.querySelector('.status').textContent = j.status === 'queued' ? 'Waiting…'
-        : `${j.progress || 0}% ${j.speed || ''}${j.eta ? ' · ' + j.eta + ' left' : ''}`;
+      el.querySelector('.status').textContent = j.status === 'queued' ? 'Waiting in queue'
+        : [`${j.progress || 0}%`, j.speed, j.eta && `${j.eta} left`].filter(Boolean).join(' · ');
     }
   } catch {}
-  setTimeout(poll, 2000);
+  setTimeout(poll, 1500);
 }
-setTimeout(poll, 2000);
+setTimeout(poll, 1500);
 </script>
 {% endblock %}
