@@ -75,25 +75,29 @@
 
 {% block scripts %}
 <script>
-// While channels are being checked, keep the page up to date: reload automatically when
-// you're at the top of the page, otherwise offer a "new videos" button instead of jumping.
+// Keep an open feed up to date. The NAS re-checks all channels every 15 minutes by itself;
+// this page polls for changes (every few seconds while a check runs, otherwise once a minute).
+// At the top of the page it reloads by itself; further down it shows a "New videos" button
+// so the list doesn't jump while you're reading. It also checks when you come back to the tab.
 (function () {
   const shownVersion = {{ version }};
-  let lastReload = Date.now();
+  let timer;
   async function poll() {
+    clearTimeout(timer);
+    let running = false;
     try {
       const s = await (await fetch('/api/feed/status')).json();
-      if (s.running) document.getElementById('feed-status').textContent = `Checking ${s.done} of ${s.total} channels…`;
+      running = s.running;
+      if (running) document.getElementById('feed-status').textContent = `Checking ${s.done} of ${s.total} channels…`;
       if (s.version !== shownVersion) {
-        const nearTop = window.scrollY < 150;
-        if (nearTop && (Date.now() - lastReload > 2500 || !s.running)) { location.reload(); return; }
-        if (!nearTop) document.getElementById('new-videos').hidden = false;
+        if (window.scrollY < 150 && document.visibilityState === 'visible') { location.reload(); return; }
+        document.getElementById('new-videos').hidden = false;
       }
-      if (!s.running && s.version === shownVersion) return;
     } catch {}
-    setTimeout(poll, 2500);
+    timer = setTimeout(poll, running ? 2500 : 60000);
   }
-  {% if running %}setTimeout(poll, 1500);{% endif %}
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poll(); });
+  timer = setTimeout(poll, {% if running %}1500{% else %}60000{% endif %});
 })();
 
 document.querySelectorAll('.dl-form').forEach(f => f.addEventListener('submit', async e => {
