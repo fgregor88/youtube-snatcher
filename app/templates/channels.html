@@ -11,6 +11,22 @@
 {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
 {% if err %}<div class="notice error">{{ err }}</div>{% endif %}
 
+{% if todo %}
+<div class="panel todo-panel" id="todo">
+  <h3>Still to unsubscribe on YouTube <span class="count-pill">{{ todo|length }}</span></h3>
+  <p class="muted small">You unsubscribed from these here. Open each one on YouTube, unsubscribe there too, then tap Done.</p>
+  <ul class="todo-list">
+    {% for p in todo %}<li>
+      <span class="todo-name">{{ avatar(p.title, p.id) }}<span>{{ p.title }}</span></span>
+      <span class="todo-actions">
+        <a class="btn" href="https://www.youtube.com/channel/{{ p.id }}" target="_blank" rel="noopener" title="Open on YouTube" aria-label="Open {{ p.title }} on YouTube"><svg><use href="#i-external"/></svg><span class="hide-xs">Open on YouTube</span></a>
+        <form method="post" action="/channels/unsubscribed-on-youtube" style="margin:0"><input type="hidden" name="channel_id" value="{{ p.id }}"><button class="btn-primary" title="I've unsubscribed on YouTube"><svg><use href="#i-check"/></svg>Done</button></form>
+      </span>
+    </li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 <div class="channels-layout">
   <div>
     <div class="panel">

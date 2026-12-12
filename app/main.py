@@ -75,7 +75,7 @@ templates.env.filters["avatar_color"] = _avatar_color
 templates.env.filters["compact"] = _compact
 
 channel_store = youtube.ChannelStore(DATA_DIR / "channels.json")
-unsubs = unsubscribe.Unsubscribes(DATA_DIR, settings)
+unsubs = unsubscribe.Unsubscribes(DATA_DIR)
 download_manager = downloads.DownloadManager(
     DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads"))), settings
 )
@@ -158,7 +158,6 @@ async def logout(request: Request):
 @app.on_event("startup")
 async def _start_refresher():
     _spawn(_refresh_loop())
-    unsubs.start()
     channel_meta.want([c["id"] for c in channel_store.all()])
 
 
@@ -391,7 +390,6 @@ async def channel_page(request: Request, cid: str, msg: str = ""):
             "meta": meta,
             "subscribed": bool(subscribed),
             "msg": msg,
-            "email_on": unsubs.configured(),
             "local": _local_summary(cid, title),
             "videos": videos,
             "next_start": len(tab_videos) + 1,
@@ -461,8 +459,8 @@ def _channel_downloads(cid: str, title: str) -> list[dict]:
 
 @app.post("/channel/{cid}/unsubscribe")
 async def unsubscribe_channel(request: Request, cid: str, delete_videos: str = Form("")):
-    """Remove the channel from the app, optionally delete its downloads, and queue the
-    reminder email with the YouTube link (sent once a day at most, see unsubscribe.py)."""
+    """Remove the channel from the app, optionally delete its downloads, and put its YouTube
+    link on the "Still to unsubscribe on YouTube" list on the Channels page."""
     if not _logged_in(request):
         return _login_redirect()
     if not CHANNEL_ID_RE.fullmatch(cid):
@@ -477,16 +475,10 @@ async def unsubscribe_channel(request: Request, cid: str, delete_videos: str = F
         for job in _channel_downloads(cid, title):
             download_manager.delete(job["id"])
             deleted += 1
-    when = unsubs.send_at()
     msg = f"Unsubscribed from {title}. "
     if deleted:
         msg += f"Deleted {deleted} downloaded video{'s' if deleted != 1 else ''}. "
-    if unsubs.configured():
-        msg += "You'll get an email with the YouTube link" + (
-            f" around {_local_time(when)}." if when else "."
-        )
-    else:
-        msg += "Its YouTube link is on the “Still to unsubscribe on YouTube” list in Settings."
+    msg += "It's on the “Still to unsubscribe on YouTube” list on the Channels page."
     return RedirectResponse(f"/channel/{cid}?" + urlencode({"msg": msg}), status_code=303)
 
 
@@ -508,7 +500,8 @@ async def channels_page(request: Request, msg: str = "", err: str = ""):
     if not _logged_in(request):
         return _login_redirect()
     return templates.TemplateResponse(
-        request, "channels.html", {"channels": channel_store.all(), "msg": msg, "err": err}
+        request, "channels.html",
+        {"channels": channel_store.all(), "todo": unsubs.pending(), "msg": msg, "err": err},
     )
 
 
@@ -750,17 +743,6 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "disk": download_manager.disk_usage(),
             "password_set_here": settings.password_set_here,
         },
-        "email": {
-            "host": settings["smtp_host"],
-            "port": settings["smtp_port"],
-            "user": settings["smtp_user"],
-            "to": settings["mail_to"],
-            "has_password": bool(settings.smtp_password),
-            "configured": unsubs.configured(),
-            "pending": unsubs.pending(),
-            "send_at": unsubs.send_at(),
-            "last_error": unsubs.last_error,
-        },
     }
 
 
@@ -807,74 +789,12 @@ async def save_settings(
     return RedirectResponse("/settings?" + urlencode({"msg": "Settings saved."}), status_code=303)
 
 
-KNOWN_SMTP = {"smtp.gmail.com", "smtp.mail.yahoo.com", "smtp-mail.outlook.com"}
-EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-
-
-@app.post("/settings/email")
-async def save_email(
-    request: Request,
-    smtp_host: str = Form(""),
-    smtp_port: str = Form("587"),
-    smtp_user: str = Form(""),
-    smtp_password: str = Form(""),
-    mail_to: str = Form(""),
-    action: str = Form("save"),
-):
-    if not _logged_in(request):
-        return _login_redirect()
-
-    def back(**kw):
-        return RedirectResponse("/settings?" + urlencode(kw) + "#email", status_code=303)
-
-    smtp_user, mail_to = smtp_user.strip(), mail_to.strip()
-    for value in (smtp_user, mail_to):
-        if value and not EMAIL_RE.fullmatch(value):
-            return back(err=f"“{value}” doesn't look like an email address.")
-    try:
-        port = int(smtp_port)
-    except ValueError:
-        port = 587
-    smtp_host = smtp_host.strip() or "smtp.gmail.com"
-    # Known providers: pick the right server from the address, so only the address is needed.
-    domain = smtp_user.rsplit("@", 1)[-1].lower() if "@" in smtp_user else ""
-    for prefix, server in (("yahoo.", "smtp.mail.yahoo.com"), ("ymail.", "smtp.mail.yahoo.com"),
-                           ("outlook.", "smtp-mail.outlook.com"), ("hotmail.", "smtp-mail.outlook.com"),
-                           ("gmail.", "smtp.gmail.com"), ("googlemail.", "smtp.gmail.com")):
-        if domain.startswith(prefix) and smtp_host in KNOWN_SMTP:
-            smtp_host = server
-    settings.update({
-        "smtp_host": smtp_host,
-        "smtp_port": port if 0 < port < 65536 else 587,
-        "smtp_user": smtp_user,
-        "mail_to": mail_to,
-    })
-    if smtp_password.strip():
-        # Google shows app passwords in groups of 4 with spaces; the spaces don't matter.
-        settings.set_smtp_password(smtp_password.replace(" ", "").strip())
-    if action == "forget":
-        settings.set_smtp_password("")
-        return back(msg="Email password removed from the NAS.")
-    if action in ("test", "send_now"):
-        if not unsubs.configured():
-            return back(err="Fill in the email account, its app password and where to send to first.")
-        try:
-            if action == "test":
-                await asyncio.to_thread(unsubs.send_test)
-                return back(msg=f"Test email sent to {mail_to}. Check your inbox (and spam).")
-            sent = await asyncio.to_thread(unsubs.send_due, True)
-            return back(msg="Reminder email sent.") if sent else back(err=f"Couldn't send it: {unsubs.last_error}")
-        except Exception as e:  # noqa: BLE001
-            return back(err=f"Couldn't send email: {e}. Check the address and app password.")
-    return back(msg="Email settings saved.")
-
-
-@app.post("/settings/unsubscribed-on-youtube")
+@app.post("/channels/unsubscribed-on-youtube")
 async def unsub_done(request: Request, channel_id: str = Form(...)):
     if not _logged_in(request):
         return _login_redirect()
     unsubs.done(channel_id)
-    return RedirectResponse("/settings?" + urlencode({"msg": "Ticked off."}) + "#email", status_code=303)
+    return RedirectResponse("/channels#todo", status_code=303)
 
 
 @app.post("/settings/password")
