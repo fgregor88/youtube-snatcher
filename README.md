@@ -45,6 +45,6 @@ GitHub builds a ready-made image on every push to `main` and publishes it as `gh
 
 Setup: put `docker-compose.yml` in `docker/youtube-snatcher` with File Station, create an empty `data` folder next to it, set `APP_PASSWORD`, then in Container Manager create a Project from that folder.
 
-Updating: in Container Manager, open **Image**, select `ghcr.io/fgregor88/youtube-snatcher`, and click **Update** (or stop the project and use **Action → Build**, which pulls the newest image).
+Updating: in Container Manager, go to **Project → youtube-snatcher → Action → Build**. `pull_policy: always` in the compose file makes the NAS fetch the newest image on every build.
 
 To build from source instead, replace the `image:` line with `build: .`.
