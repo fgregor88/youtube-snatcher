@@ -1,0 +1,14 @@
+services:
+  youtube-snatcher:
+    build: .
+    container_name: youtube-snatcher
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Change this to the password you want to use to log in to the app.
+      APP_PASSWORD: "change-me"
+      # How many recent subscription videos to show.
+      FEED_SIZE: "60"
+    volumes:
+      - ./data:/data
