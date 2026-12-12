@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% set section = "feed" %}
+{% block title %}{{ title }} · Snatcher{% endblock %}
+{% block content %}
+<div class="channel-page">
+  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/')"><svg><use href="#i-back"/></svg>Back</a>
+
+  <header class="channel-head">
+    <div class="channel-banner"{% if meta.banner_url %} style="background-image: url('{{ meta.banner_url }}')"{% endif %}></div>
+    <div class="channel-id">
+      {{ avatar(title, cid, "xl") }}
+      <div class="channel-titles">
+        <h1>{{ title }}</h1>
+        <div class="muted small">
+          {%- if meta.handle %}{{ meta.handle }}{% endif %}
+          {%- if meta.subscribers %}{% if meta.handle %} · {% endif %}{{ meta.subscribers|compact }} subscribers{% endif %}
+        </div>
+      </div>
+      <div class="channel-actions">
+        {% if subscribed %}
+          <form method="post" action="/channels/remove?from=channel" onsubmit='return confirm({{ ("Remove " ~ title ~ " from your feed?")|tojson }})'>
+            <input type="hidden" name="channel_id" value="{{ cid }}">
+            <button class="btn" title="In your feed"><svg><use href="#i-check"/></svg>In your feed</button>
+          </form>
+        {% else %}
+          <form method="post" action="/channel/{{ cid }}/subscribe"><button class="btn-primary">Add to my feed</button></form>
+        {% endif %}
+        <a class="icon-btn btn" href="https://www.youtube.com/channel/{{ cid }}" target="_blank" rel="noopener" title="Open on YouTube" aria-label="Open on YouTube"><svg><use href="#i-external"/></svg></a>
+      </div>
+    </div>
+    {% if meta.description %}
+    <div class="channel-desc" id="desc">
+      <p>{{ meta.description }}</p>
+      <button type="button" class="btn-ghost more-toggle" id="desc-toggle" hidden>More</button>
+    </div>
+    {% endif %}
+  </header>
+
+  {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+
+  <h2 class="section-title">Videos</h2>
+  {% if videos %}
+  <div class="grid" id="feed">
+    {% include "_cards.html" %}
+  </div>
+  <div class="feed-end" id="feed-end">
+    {% if has_more %}<span class="spinner"></span><span>Loading more…</span>{% else %}<span>That's everything.</span>{% endif %}
+  </div>
+  {% else %}
+  <div class="empty"><svg><use href="#i-home"/></svg><h3>No videos found</h3><p>This channel hasn't posted any videos, or YouTube didn't answer. Try again later.</p></div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Long descriptions: show a few lines, tap "More" for the rest.
+(function () {
+  const d = document.getElementById('desc'), t = document.getElementById('desc-toggle');
+  if (!d) return;
+  const p = d.querySelector('p');
+  if (p.scrollHeight > p.clientHeight + 4) t.hidden = false;
+  t.onclick = () => { d.classList.toggle('open'); t.textContent = d.classList.contains('open') ? 'Less' : 'More'; };
+})();
+
+// Download buttons (also on cards added later).
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('.dl-form');
+  if (!f) return;
+  e.preventDefault();
+  const b = f.querySelector('button');
+  b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
+  try {
+    const r = await fetch('/download', {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+    if (!r.ok) throw new Error();
+    const a = document.createElement('a');
+    a.className = 'btn dl-btn queued'; a.href = '/downloads'; a.innerHTML = '<span class="spinner"></span>';
+    f.replaceWith(a); toast('Added to downloads');
+  } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>'; toast('Couldn’t add the download'); }
+});
+
+// Older videos come straight from YouTube, 30 at a time, when you near the bottom.
+(function () {
+  const feed = document.getElementById('feed'), end = document.getElementById('feed-end');
+  if (!feed || !end) return;
+  let next = {{ next_start }}, hasMore = {{ 'true' if has_more else 'false' }}, loading = false;
+  async function loadMore() {
+    if (loading || !hasMore) return;
+    loading = true;
+    try {
+      const r = await fetch(`/api/channel/{{ cid }}/more?start=${next}`);
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      hasMore = r.headers.get('X-Has-More') === '1';
+      next = +r.headers.get('X-Next-Start');
+      const tpl = document.createElement('template');
+      tpl.innerHTML = await r.text();
+      const have = new Set([...feed.querySelectorAll('.card')].map(c => c.dataset.id));
+      tpl.content.querySelectorAll('.card').forEach(c => { if (have.has(c.dataset.id)) c.remove(); });
+      feed.appendChild(tpl.content);
+      if (!hasMore) end.innerHTML = '<span>That\'s everything.</span>';
+    } catch {
+      end.innerHTML = '<button type="button" class="btn" id="retry-more">Couldn’t load more · Try again</button>';
+      document.getElementById('retry-more').onclick = () => { end.innerHTML = '<span class="spinner"></span><span>Loading more…</span>'; loadMore(); };
+    } finally { loading = false; }
+    if (hasMore && end.getBoundingClientRect().top < window.innerHeight * 2) loadMore();
+  }
+  new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMore(); }, {rootMargin: '0px 0px 200% 0px'}).observe(end);
+})();
+</script>
+{% endblock %}

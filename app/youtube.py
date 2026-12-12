@@ -194,7 +194,12 @@ def merge_feed(
     are returned, so paging stays correct even when new videos arrive in between.
     Returns (videos, whether more exist).
     """
-    videos = [v for cid in channel_ids for v in per_channel.get(cid, []) if include_shorts or not v["is_short"]]
+    videos = [
+        {**v, "channel_id": cid}
+        for cid in channel_ids
+        for v in per_channel.get(cid, [])
+        if include_shorts or not v["is_short"]
+    ]
     videos.sort(key=lambda v: (v["published"], v["id"]), reverse=True)
     if after:
         videos = [v for v in videos if (v["published"], v["id"]) < tuple(after)]
@@ -245,3 +250,11 @@ def _safe_fetch(channel: dict):
             if attempt == 0:
                 time.sleep(1)
     return None
+
+
+def with_age(v: dict) -> dict:
+    """Add 'ago' and day group to a video that didn't come through merge_feed."""
+    now = datetime.now(timezone.utc)
+    if not v.get("published"):
+        return {**v, "ago": "", "day": "Earlier"}
+    return {**v, "ago": _ago(v["published"], now), **_day(v["published"], now)}

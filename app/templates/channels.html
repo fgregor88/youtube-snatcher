@@ -48,8 +48,7 @@
     <ul class="channel-list" id="channel-list">
       {% for c in channels %}
       <li data-name="{{ c.title|lower }}">
-        {{ avatar(c.title) }}
-        <a href="https://www.youtube.com/channel/{{ c.id }}" target="_blank" rel="noopener">{{ c.title }}</a>
+        <a href="/channel/{{ c.id }}" class="channel-link">{{ avatar(c.title, c.id) }}<span>{{ c.title }}</span></a>
         <form method="post" action="/channels/remove" onsubmit='return confirm({{ ("Remove " ~ c.title ~ " from your feed?")|tojson }})'>
           <input type="hidden" name="channel_id" value="{{ c.id }}">
           <button class="icon-btn" title="Remove" aria-label="Remove {{ c.title }}"><svg><use href="#i-trash"/></svg></button>

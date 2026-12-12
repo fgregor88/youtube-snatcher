@@ -253,6 +253,7 @@ class DownloadManager:
                     size=path.stat().st_size,
                     title=info.get("title") or job["title"],
                     channel=info.get("channel") or job["channel"],
+                    channel_id=info.get("channel_id") or job.get("channel_id", ""),
                     duration=info.get("duration_string") or "",
                     height=info.get("height"),
                     finished_at=time.time(),

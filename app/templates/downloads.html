@@ -72,7 +72,8 @@
       {% if j.position and j.length %}<span class="watch-progress"><span style="width: {{ (100 * j.position / j.length)|round(1) }}%"></span></span>{% endif %}
     </a>
     <div class="card-body">
-      {{ avatar(j.channel) }}
+      {% set jcid = j.channel_id or channel_id_for(j.channel) %}
+      {% if jcid %}<a href="/channel/{{ jcid }}" class="avatar-link">{{ avatar(j.channel, jcid) }}</a>{% else %}{{ avatar(j.channel) }}{% endif %}
       <div class="card-text">
         <h3 class="card-title"><a href="/watch/{{ j.id }}">{{ j.title }}</a></h3>
         <div class="card-meta">{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>

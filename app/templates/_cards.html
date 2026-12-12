@@ -1,20 +1,21 @@
 {% from "_macros.html" import avatar %}
 {%- set ns = namespace(day=prev_day) -%}
 {% for v in videos %}
-  {% if v.day != ns.day %}<h2 class="section-title day-heading">{{ v.day }}</h2>{% set ns.day = v.day %}{% endif %}
+  {% if not no_headings and v.day != ns.day %}<h2 class="section-title day-heading">{{ v.day }}</h2>{% set ns.day = v.day %}{% endif %}
     {% set st = dl_status.get(v.id) %}
     <article class="card" data-id="{{ v.id }}" data-published="{{ v.published }}" data-day="{{ v.day }}">
       <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
         <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
         {% if v.is_short %}<span class="badge left">Short</span>{% endif %}
+        {% if v.duration %}<span class="badge">{{ v.duration }}</span>{% endif %}
       </a>
       <div class="card-body">
-        {{ avatar(v.channel) }}
+        <a href="/channel/{{ v.channel_id }}" class="avatar-link" aria-label="{{ v.channel }}">{{ avatar(v.channel, v.channel_id) }}</a>
         <div class="card-text">
           <h3 class="card-title"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h3>
           <div class="card-meta">
-            <a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a><br>
-            {{ v.ago }}{% if v.views %} · {{ v.views|compact }} views{% endif %}
+            {% if not no_headings %}<a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a><br>{% endif %}
+            {{ v.ago }}{% if v.views %}{% if v.ago %} · {% endif %}{{ v.views|compact }} views{% endif %}
           </div>
         </div>
         {% if st == "done" %}

@@ -381,3 +381,44 @@ select {
 .feed-grid .day-heading:first-child { margin-top: 8px; }
 .feed-grid .card { content-visibility: auto; contain-intrinsic-size: auto 330px; }
 .feed-end { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 36px 0 12px; color: var(--muted); font-size: .9rem; text-align: center; }
+/* ---------- avatars (real pictures) ---------- */
+img.avatar { object-fit: cover; background: var(--surface-2); }
+.avatar-link { flex-shrink: 0; border-radius: 50%; }
+.avatar.xl { width: 88px; height: 88px; font-size: 2rem; border: 4px solid var(--bg); }
+.channel-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.channel-link span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.channel-list .channel-link .avatar { width: 32px; height: 32px; font-size: .8rem; }
+
+/* ---------- channel page ---------- */
+.channel-page { max-width: 1440px; margin: 0 auto; }
+.channel-head { margin-bottom: 8px; }
+.channel-banner {
+  aspect-ratio: 6.2 / 1; min-height: 90px; border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface-2)) center / cover no-repeat;
+}
+.channel-id { display: flex; align-items: flex-end; gap: 16px; margin: -36px 0 0 20px; flex-wrap: wrap; }
+.channel-titles { flex: 1; min-width: 200px; padding-bottom: 6px; }
+.channel-titles h1 { font-size: 1.5rem; }
+.channel-actions { display: flex; gap: 8px; align-items: center; padding-bottom: 6px; margin-right: 4px; }
+.channel-actions form { margin: 0; }
+.channel-desc { margin: 14px 0 0; max-width: 900px; }
+.channel-desc p { margin: 0; white-space: pre-line; color: var(--muted); font-size: .92rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.channel-desc.open p { -webkit-line-clamp: unset; display: block; }
+.more-toggle { min-height: 30px; padding: 0; margin-top: 4px; color: var(--text); }
+@media (max-width: 720px) {
+  .channel-banner { border-radius: 10px; aspect-ratio: 4 / 1; }
+  .channel-id { margin: -30px 0 0 8px; gap: 12px; }
+  .avatar.xl { width: 72px; height: 72px; }
+  .channel-titles { min-width: 0; }
+  .channel-titles h1 { font-size: 1.3rem; }
+  .channel-actions { width: 100%; margin-left: -8px; }
+}
+/* avatar overlaps the banner; name and buttons sit below it */
+.channel-id { margin: 12px 0 0 20px; align-items: center; }
+.channel-id .avatar.xl { margin-top: -52px; align-self: flex-start; }
+.channel-titles, .channel-actions { padding-bottom: 0; }
+.channel-page .card .avatar-link { display: none; }
+@media (max-width: 720px) {
+  .channel-id { margin: 10px 0 0 8px; }
+  .channel-id .avatar.xl { margin-top: -44px; }
+}

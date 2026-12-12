@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import downloads, settings as settings_mod, youtube
+from . import channel_meta as channel_meta_mod, downloads, settings as settings_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -79,6 +79,19 @@ download_manager = downloads.DownloadManager(
     DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads"))), settings
 )
 templates.env.globals["theme"] = lambda: settings["theme"]
+channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
+templates.env.globals["has_avatar"] = channel_meta.has_avatar
+
+
+def _channel_id_for(name: str) -> str:
+    """Find a subscribed channel's ID by its name (for downloads saved before IDs were kept)."""
+    for c in channel_store.all():
+        if c.get("title") == name:
+            return c["id"]
+    return ""
+
+
+templates.env.globals["channel_id_for"] = _channel_id_for
 templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 )
@@ -144,6 +157,7 @@ async def logout(request: Request):
 @app.on_event("startup")
 async def _start_refresher():
     _spawn(_refresh_loop())
+    channel_meta.want([c["id"] for c in channel_store.all()])
 
 
 def _spawn(coro):
@@ -256,6 +270,7 @@ async def feed_page(request: Request, shorts: bool | None = None):
     if shorts is None:
         shorts = settings["show_shorts"]
     videos, has_more = youtube.merge_feed(_feed["per_channel"], ids, shorts, FIRST_BATCH)
+    channel_meta.want({v["channel_id"] for v in videos}, front=True)
     names = {c["id"]: c.get("title") or c["id"] for c in channels}
     failed = [names[cid] for cid in _feed["failed"] if cid in names]
     all_failed = _feed["loaded_at"] is not None and channels and len(failed) == len(channels)
@@ -303,7 +318,102 @@ async def feed_more(
         {"videos": videos, "prev_day": prev_day or None, "dl_status": download_manager.status_by_video()},
     )
     resp.headers["X-Has-More"] = "1" if has_more else "0"
+    channel_meta.want({v["channel_id"] for v in videos}, front=True)
     return resp
+
+
+# ---------------------------------------------------------------- channel pages
+
+CHANNEL_ID_RE = re.compile(r"UC[0-9A-Za-z_-]{22}")
+CHANNEL_BATCH = 30
+
+
+@app.get("/avatar/{cid}")
+async def avatar(request: Request, cid: str):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    path = channel_meta.avatar_path(cid)
+    if not path:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+
+
+@app.get("/channel/{cid}", response_class=HTMLResponse)
+async def channel_page(request: Request, cid: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return RedirectResponse("/channels", status_code=303)
+    subscribed = next((c for c in channel_store.all() if c["id"] == cid), None)
+    error = ""
+    tab_videos = channel_meta.first_videos(cid)
+    if tab_videos is None:
+        try:
+            await asyncio.to_thread(channel_meta.fetch, cid)
+            tab_videos = channel_meta.first_videos(cid) or []
+        except Exception:  # noqa: BLE001 - show what we have
+            tab_videos = []
+            error = "Couldn't reach YouTube for this channel's details and older videos right now."
+    meta = channel_meta.get(cid)
+    shorts = settings["show_shorts"]
+    # Newest first: the feed's videos (exact dates, includes Shorts) plus the channel's Videos tab.
+    rss, _ = youtube.merge_feed(_feed["per_channel"], {cid}, shorts, 100)
+    seen, videos = set(), []
+    for v in rss + [youtube.with_age(v) for v in tab_videos]:
+        if v["id"] not in seen:
+            seen.add(v["id"])
+            videos.append(v)
+    videos.sort(key=lambda v: v.get("published") or "", reverse=True)
+    title = meta.get("title") or (subscribed or {}).get("title") or (videos[0]["channel"] if videos else "Channel")
+    return templates.TemplateResponse(
+        request,
+        "channel.html",
+        {
+            "cid": cid,
+            "title": title,
+            "meta": meta,
+            "subscribed": bool(subscribed),
+            "videos": videos,
+            "next_start": len(tab_videos) + 1,
+            "has_more": len(tab_videos) >= CHANNEL_BATCH,
+            "dl_status": download_manager.status_by_video(),
+            "error": error,
+            "prev_day": None,
+            "no_headings": True,
+        },
+    )
+
+
+@app.get("/api/channel/{cid}/more", response_class=HTMLResponse)
+async def channel_more(request: Request, cid: str, start: int = 31):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        videos, has_more = await asyncio.to_thread(channel_meta.videos, cid, max(1, start), CHANNEL_BATCH)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    resp = templates.TemplateResponse(
+        request,
+        "_cards.html",
+        {"videos": [youtube.with_age(v) for v in videos], "prev_day": None, "no_headings": True,
+         "dl_status": download_manager.status_by_video()},
+    )
+    resp.headers["X-Has-More"] = "1" if has_more else "0"
+    resp.headers["X-Next-Start"] = str(max(1, start) + CHANNEL_BATCH)
+    return resp
+
+
+@app.post("/channel/{cid}/subscribe")
+async def subscribe_channel(request: Request, cid: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    if CHANNEL_ID_RE.fullmatch(cid):
+        title = channel_meta.get(cid).get("title") or cid
+        channel_store.add([{"id": cid, "title": title}])
+        _invalidate_feed()
+    return RedirectResponse(f"/channel/{cid}", status_code=303)
 
 
 @app.post("/refresh")
@@ -342,6 +452,7 @@ async def import_takeout(request: Request, file: UploadFile = File(...)):
         return _back(err="No channels found in that file. Pick subscriptions.csv from your Google Takeout download.")
     added = channel_store.add(channels)
     _invalidate_feed()
+    channel_meta.want([c["id"] for c in channels])
     return _back(msg=f"Imported {added} new channel(s) ({len(channels) - added} were already in the list).")
 
 
@@ -358,6 +469,7 @@ async def add_channels(request: Request, links: str = Form(...)):
             problems.append(str(e))
     added = channel_store.add(found) if found else 0
     _invalidate_feed()
+    channel_meta.want([c["id"] for c in found], front=True)
     return _back(msg=f"Added {added} channel(s)." if found else "", err="; ".join(problems))
 
 
@@ -367,6 +479,8 @@ async def remove_channel(request: Request, channel_id: str = Form(...)):
         return _login_redirect()
     channel_store.remove(channel_id)
     _invalidate_feed()
+    if request.query_params.get("from") == "channel":
+        return RedirectResponse(f"/channel/{channel_id}", status_code=303)
     return _back(msg="Channel removed.")
 
 
