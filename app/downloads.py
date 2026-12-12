@@ -1,0 +1,215 @@
+"""Download queue: one background worker that runs yt-dlp jobs one after another."""
+
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import yt_dlp
+
+MAX_HEIGHT = int(os.environ.get("MAX_HEIGHT", "1080"))
+PARALLEL = max(1, int(os.environ.get("PARALLEL_DOWNLOADS", "1")))
+
+# H.264 + AAC in MP4 plays in every browser; fall back to anything if that isn't offered.
+FORMAT = (
+    f"bv*[height<=?{MAX_HEIGHT}][vcodec^=avc1]+ba[ext=m4a]/"
+    f"b[height<=?{MAX_HEIGHT}][ext=mp4]/"
+    f"bv*[height<=?{MAX_HEIGHT}]+ba/b[height<=?{MAX_HEIGHT}]/b"
+)
+VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".m4v", ".mov"}
+
+
+def _safe_name(text: str, limit: int = 80) -> str:
+    text = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", text).strip().strip(".")
+    return (text[:limit].rstrip() or "untitled")
+
+
+class DownloadManager:
+    def __init__(self, data_dir: Path, download_dir: Path):
+        self.download_dir = download_dir
+        self.download_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path = data_dir / "downloads.json"
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self.jobs: dict[str, dict] = {}
+        self._load()
+        for _ in range(PARALLEL):
+            threading.Thread(target=self._worker, daemon=True).start()
+
+    # ------------------------------------------------------------ storage
+
+    def _load(self):
+        if self.db_path.exists():
+            try:
+                for job in json.loads(self.db_path.read_text()):
+                    if job["status"] in ("queued", "downloading"):
+                        job["status"] = "queued"  # resume after a restart
+                        job["progress"] = 0
+                    self.jobs[job["id"]] = job
+            except (json.JSONDecodeError, OSError, KeyError):
+                pass
+
+    def _save(self):
+        tmp = self.db_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(list(self.jobs.values()), indent=1, ensure_ascii=False))
+        tmp.replace(self.db_path)
+
+    # ------------------------------------------------------------ public API
+
+    def add(self, video_id: str, title: str = "", channel: str = "", thumbnail: str = "") -> dict:
+        with self._lock:
+            for job in self.jobs.values():
+                if job["video_id"] == video_id and job["status"] != "failed":
+                    return job
+            # Retry of a failed one: reuse the entry.
+            job = next((j for j in self.jobs.values() if j["video_id"] == video_id), None)
+            if job is None:
+                job = {"id": uuid.uuid4().hex[:12], "video_id": video_id, "added_at": time.time()}
+                self.jobs[job["id"]] = job
+            job.update(
+                title=title or job.get("title") or video_id,
+                channel=channel or job.get("channel", ""),
+                thumbnail=thumbnail or job.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                status="queued",
+                progress=0,
+                speed="",
+                eta="",
+                error="",
+                file="",
+                size=0,
+            )
+            self._save()
+        self._wake.set()
+        return job
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            return sorted(self.jobs.values(), key=lambda j: j.get("finished_at") or j["added_at"], reverse=True)
+
+    def status_by_video(self) -> dict[str, str]:
+        with self._lock:
+            return {j["video_id"]: j["status"] for j in self.jobs.values()}
+
+    def get(self, job_id: str) -> dict | None:
+        return self.jobs.get(job_id)
+
+    def delete(self, job_id: str):
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return
+            if job["status"] == "downloading":
+                job["cancel"] = True  # worker removes it when it notices
+                return
+            self._remove_files(job)
+            del self.jobs[job_id]
+            self._save()
+
+    def file_path(self, job: dict) -> Path | None:
+        if not job.get("file"):
+            return None
+        path = (self.download_dir / job["file"]).resolve()
+        if self.download_dir.resolve() not in path.parents or not path.is_file():
+            return None
+        return path
+
+    def disk_usage(self) -> dict:
+        try:
+            u = shutil.disk_usage(self.download_dir)
+            return {"free": u.free, "total": u.total}
+        except OSError:
+            return {"free": 0, "total": 0}
+
+    # ------------------------------------------------------------ worker
+
+    def _remove_files(self, job: dict):
+        folder = self.download_dir / job.get("folder", "")
+        if job.get("folder") and folder.is_dir():
+            for f in folder.glob(f"*[[]{job['video_id']}[]]*"):
+                f.unlink(missing_ok=True)
+            try:
+                folder.rmdir()  # only if now empty
+            except OSError:
+                pass
+
+    def _next_job(self) -> dict | None:
+        with self._lock:
+            queued = [j for j in self.jobs.values() if j["status"] == "queued"]
+            if not queued:
+                return None
+            job = min(queued, key=lambda j: j["added_at"])
+            job["status"] = "downloading"
+            self._save()
+            return job
+
+    def _worker(self):
+        while True:
+            job = self._next_job()
+            if job is None:
+                self._wake.wait(timeout=10)
+                self._wake.clear()
+                continue
+            self._run(job)
+
+    def _run(self, job: dict):
+        folder = _safe_name(job.get("channel") or "Other", 60)
+        job["folder"] = folder
+
+        def hook(d):
+            if job.get("cancel"):
+                raise yt_dlp.utils.DownloadCancelled("cancelled")
+            if d["status"] == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                if total:
+                    job["progress"] = round(100 * d.get("downloaded_bytes", 0) / total, 1)
+                job["speed"] = (d.get("_speed_str") or "").strip()
+                job["eta"] = (d.get("_eta_str") or "").strip()
+
+        opts = {
+            "format": FORMAT,
+            "merge_output_format": "mp4",
+            "outtmpl": str(self.download_dir / folder / "%(title).150B [%(id)s].%(ext)s"),
+            "windowsfilenames": True,
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "progress_hooks": [hook],
+            "writethumbnail": False,
+            "retries": 5,
+            "fragment_retries": 5,
+        }
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={job['video_id']}", download=True)
+                path = Path(info["requested_downloads"][0]["filepath"]) if info.get("requested_downloads") else None
+            if not path or not path.exists():
+                raise RuntimeError("download finished but the file is missing")
+            with self._lock:
+                job.update(
+                    status="done",
+                    progress=100,
+                    file=str(path.relative_to(self.download_dir)),
+                    size=path.stat().st_size,
+                    title=info.get("title") or job["title"],
+                    channel=info.get("channel") or job["channel"],
+                    duration=info.get("duration_string") or "",
+                    height=info.get("height"),
+                    finished_at=time.time(),
+                    speed="",
+                    eta="",
+                )
+                self._save()
+        except Exception as e:  # noqa: BLE001 - any failure is shown to the user
+            with self._lock:
+                if job.get("cancel"):
+                    self._remove_files(job)
+                    self.jobs.pop(job["id"], None)
+                else:
+                    msg = str(e).replace("ERROR: ", "").split("; please report this issue")[0]
+                    job.update(status="failed", error=msg[:300], speed="", eta="")
+                self._save()

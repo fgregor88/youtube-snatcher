@@ -1,6 +1,7 @@
 """YouTube Snatcher: a personal web app for browsing YouTube subscriptions with yt-dlp."""
 
 import asyncio
+import re
 import os
 import secrets
 import time
@@ -9,12 +10,12 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import youtube
+from . import downloads, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -48,6 +49,9 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
 channel_store = youtube.ChannelStore(DATA_DIR / "channels.json")
+download_manager = downloads.DownloadManager(
+    DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads")))
+)
 
 # In-memory cache of the last feed fetch; refreshed when older than CACHE_SECONDS.
 CACHE_SECONDS = int(os.environ.get("CACHE_MINUTES", "15")) * 60
@@ -166,6 +170,7 @@ async def feed_page(request: Request, shorts: bool = False):
         {
             "videos": videos,
             "shorts": shorts,
+            "dl_status": download_manager.status_by_video(),
             "channel_count": len(channels),
             "fetched_at": _feed["fetched_at"],
             "failed": failed,
@@ -239,3 +244,108 @@ async def remove_channel(request: Request, channel_id: str = Form(...)):
     channel_store.remove(channel_id)
     _invalidate_feed()
     return _back(msg="Channel removed.")
+
+
+# ---------------------------------------------------------------- downloads
+
+
+def _human_size(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+templates.env.filters["size"] = _human_size
+
+
+def _job_json(job: dict) -> dict:
+    keys = ("id", "video_id", "title", "channel", "thumbnail", "status", "progress", "speed", "eta", "error", "size", "duration")
+    return {k: job.get(k) for k in keys}
+
+
+@app.post("/download")
+async def add_download(
+    request: Request,
+    video_id: str = Form(...),
+    title: str = Form(""),
+    channel: str = Form(""),
+    thumbnail: str = Form(""),
+):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not re.fullmatch(r"[0-9A-Za-z_-]{11}", video_id):
+        return JSONResponse({"error": "bad video id"}, status_code=400)
+    job = download_manager.add(video_id, title[:300], channel[:200], thumbnail[:500])
+    if "application/json" in request.headers.get("accept", ""):
+        return _job_json(job)
+    return RedirectResponse("/downloads", status_code=303)
+
+
+@app.get("/api/downloads")
+async def api_downloads(request: Request):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    return [_job_json(j) for j in download_manager.list()]
+
+
+@app.get("/downloads", response_class=HTMLResponse)
+async def downloads_page(request: Request):
+    if not _logged_in(request):
+        return _login_redirect()
+    jobs = download_manager.list()
+    return templates.TemplateResponse(
+        request,
+        "downloads.html",
+        {
+            "active": [j for j in jobs if j["status"] in ("queued", "downloading")],
+            "failed": [j for j in jobs if j["status"] == "failed"],
+            "done": [j for j in jobs if j["status"] == "done"],
+            "used": sum(j.get("size") or 0 for j in jobs if j["status"] == "done"),
+            "disk": download_manager.disk_usage(),
+        },
+    )
+
+
+@app.post("/downloads/{job_id}/delete")
+async def delete_download(request: Request, job_id: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    download_manager.delete(job_id)
+    return RedirectResponse("/downloads", status_code=303)
+
+
+@app.post("/downloads/{job_id}/retry")
+async def retry_download(request: Request, job_id: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    job = download_manager.get(job_id)
+    if job:
+        download_manager.add(job["video_id"])
+    return RedirectResponse("/downloads", status_code=303)
+
+
+@app.get("/watch/{job_id}", response_class=HTMLResponse)
+async def watch_page(request: Request, job_id: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    job = download_manager.get(job_id)
+    if not job or job["status"] != "done":
+        return RedirectResponse("/downloads", status_code=303)
+    return templates.TemplateResponse(request, "watch.html", {"job": job})
+
+
+@app.get("/media/{job_id}")
+async def media(request: Request, job_id: str, save: bool = False):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    job = download_manager.get(job_id)
+    path = download_manager.file_path(job) if job else None
+    if not path:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(
+        path,
+        media_type="video/mp4" if path.suffix == ".mp4" else None,
+        filename=path.name,
+        content_disposition_type="attachment" if save else "inline",
+    )

@@ -26,9 +26,33 @@
       <a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a>
       {% if v.ago %} · {{ v.ago }}{% endif %}{% if v.views %} · {{ "{:,}".format(v.views) }} views{% endif %}
     </p>
+    {% set st = dl_status.get(v.id) %}
+    {% if st == "done" %}<a class="dl done" href="/downloads">✓ Downloaded</a>
+    {% elif st in ("queued", "downloading") %}<span class="dl busy">In queue…</span>
+    {% else %}
+    <form method="post" action="/download" class="dl-form">
+      <input type="hidden" name="video_id" value="{{ v.id }}">
+      <input type="hidden" name="title" value="{{ v.title }}">
+      <input type="hidden" name="channel" value="{{ v.channel }}">
+      <input type="hidden" name="thumbnail" value="{{ v.thumbnail }}">
+      <button class="dl">{% if st == "failed" %}Retry download{% else %}⬇ Download{% endif %}</button>
+    </form>
+    {% endif %}
   </article>
   {% else %}
   {% if not error and not running %}<p>No videos found.</p>{% endif %}
   {% endfor %}
 </div>
+<script>
+document.querySelectorAll('.dl-form').forEach(f => f.addEventListener('submit', async e => {
+  e.preventDefault();
+  const b = f.querySelector('button'); b.disabled = true; b.textContent = 'Adding…';
+  try {
+    const r = await fetch('/download', {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+    if (!r.ok) throw new Error();
+    const span = document.createElement('a'); span.className = 'dl busy'; span.href = '/downloads'; span.textContent = 'In queue…';
+    f.replaceWith(span);
+  } catch { b.disabled = false; b.textContent = 'Try again'; }
+}));
+</script>
 {% endblock %}

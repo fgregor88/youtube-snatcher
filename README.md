@@ -5,8 +5,9 @@ A personal web app for browsing your YouTube subscriptions (and, soon, downloadi
 ## Status
 
 - [x] Step 1: password-protected web app that shows the latest videos from your subscriptions (no YouTube sign-in: import your subscriptions from Google Takeout or add channels by link)
-- [ ] Step 2: download videos, download queue, play downloaded videos in the browser
-- [ ] Step 3: Synology NAS setup guide and remote access
+- [x] Step 2: download videos, download queue, play downloaded videos in the browser
+- [x] Step 3a: Synology NAS setup (see below)
+- [ ] Step 3b: remote access from outside the home network
 
 ## Run it
 
@@ -25,9 +26,14 @@ Then open http://localhost:8080, log in with your `APP_PASSWORD`, and follow the
 | `FEED_SIZE`    | `100`   | How many recent subscription videos to show |
 | `CACHE_MINUTES`| `15`    | How long the feed is cached before it reloads |
 | `SECRET_KEY`   | auto    | Signs login sessions. Generated and stored in `/data` if not set |
+| `MAX_HEIGHT`   | `1080`  | Highest video quality to download (720, 1080, 1440, 2160) |
+| `DOWNLOAD_DIR` | `/data/downloads` | Where videos are saved. Mount a NAS shared folder here to keep them elsewhere |
+| `PARALLEL_DOWNLOADS` | `1` | How many videos download at the same time |
 | `HTTPS_ONLY`   | `false` | Set to `true` when the app is served only over HTTPS |
 
-Everything the app stores (channel list, session key) lives in the `/data` volume.
+Everything the app stores (channel list, download list, session key, and by default the videos) lives in the `/data` volume. Videos are saved as `downloads/<channel>/<title> [<id>].mp4`.
+
+The image is rebuilt every Monday with the newest yt-dlp, because YouTube changes often and older versions stop working. Update the image on the NAS if downloads start failing.
 
 ## How subscriptions work
 

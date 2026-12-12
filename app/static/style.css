@@ -41,3 +41,17 @@ a.button { text-decoration:none; border-radius:6px; border:1px solid var(--borde
 .channels a { text-decoration:none; }
 input[type=file] { padding:8px; }
 h2 { font-size:1.1rem; margin-top:24px; }
+.dl { margin-top:6px; font-size:.85rem; padding:5px 10px; }
+a.dl { display:inline-block; text-decoration:none; border-radius:6px; }
+.dl.done { color:var(--ok); padding-left:0; }
+.dl.busy { color:var(--muted); padding-left:0; }
+.job { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--border); }
+.job img { width:120px; aspect-ratio:16/9; object-fit:cover; border-radius:6px; flex-shrink:0; }
+.job-info { flex:1; display:flex; flex-direction:column; gap:3px; min-width:0; }
+.job-info strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bar { height:6px; background:#333; border-radius:3px; overflow:hidden; }
+.bar div { height:100%; background:var(--accent); transition:width .5s; }
+.row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:6px; }
+a.button.small { padding:4px 10px; font-size:.85rem; }
+.watch { max-width:1100px; margin:0 auto; }
+.watch video { width:100%; max-height:75vh; background:#000; border-radius:10px; }

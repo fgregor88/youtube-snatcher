@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Downloads</h1>
+  <p class="muted">{{ done|length }} videos · {{ used|size }} used{% if disk.total %} · {{ disk.free|size }} free on the NAS{% endif %}</p>
+</div>
+
+<section id="active" {% if not active %}hidden{% endif %}>
+  <h2>In progress</h2>
+  <div id="active-list">
+  {% for j in active %}
+    <div class="job" data-id="{{ j.id }}">
+      <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
+      <div class="job-info">
+        <strong>{{ j.title }}</strong>
+        <span class="muted">{{ j.channel }}</span>
+        <div class="bar"><div style="width: {{ j.progress or 0 }}%"></div></div>
+        <span class="muted status">{% if j.status == "queued" %}Waiting…{% else %}{{ j.progress }}% {{ j.speed }} {% if j.eta %}· {{ j.eta }} left{% endif %}{% endif %}</span>
+      </div>
+      <form method="post" action="/downloads/{{ j.id }}/delete"><button class="link">Cancel</button></form>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+
+{% if failed %}
+<section>
+  <h2>Failed</h2>
+  {% for j in failed %}
+  <div class="job">
+    <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
+    <div class="job-info">
+      <strong>{{ j.title }}</strong>
+      <span class="error">{{ j.error }}</span>
+    </div>
+    <form method="post" action="/downloads/{{ j.id }}/retry"><button>Retry</button></form>
+    <form method="post" action="/downloads/{{ j.id }}/delete"><button class="link">Remove</button></form>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section>
+  <h2>Ready to watch</h2>
+  <div class="grid">
+  {% for j in done %}
+    <article class="video">
+      <a href="/watch/{{ j.id }}" class="thumb">
+        <img src="{{ j.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+        {% if j.duration %}<span class="badge">{{ j.duration }}</span>{% endif %}
+      </a>
+      <h2><a href="/watch/{{ j.id }}">{{ j.title }}</a></h2>
+      <p class="muted">{{ j.channel }} · {{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</p>
+      <div class="row">
+        <a class="button small" href="/media/{{ j.id }}?save=1">Save to device</a>
+        <form method="post" action="/downloads/{{ j.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')"><button class="link">Delete</button></form>
+      </div>
+    </article>
+  {% else %}
+    <p class="muted">Nothing downloaded yet. Use the ⬇ Download button on any video in your subscriptions.</p>
+  {% endfor %}
+  </div>
+</section>
+
+<script>
+// Live progress: poll while anything is queued or downloading, reload when something finishes.
+const activeIds = () => [...document.querySelectorAll('#active-list .job')].map(e => e.dataset.id);
+async function poll() {
+  if (!activeIds().length) return;
+  try {
+    const jobs = await (await fetch('/api/downloads')).json();
+    const byId = Object.fromEntries(jobs.map(j => [j.id, j]));
+    for (const id of activeIds()) {
+      const j = byId[id];
+      if (!j || !['queued', 'downloading'].includes(j.status)) { location.reload(); return; }
+      const el = document.querySelector(`.job[data-id="${id}"]`);
+      el.querySelector('.bar div').style.width = (j.progress || 0) + '%';
+      el.querySelector('.status').textContent = j.status === 'queued' ? 'Waiting…'
+        : `${j.progress || 0}% ${j.speed || ''}${j.eta ? ' · ' + j.eta + ' left' : ''}`;
+    }
+  } catch {}
+  setTimeout(poll, 2000);
+}
+setTimeout(poll, 2000);
+</script>
+{% endblock %}

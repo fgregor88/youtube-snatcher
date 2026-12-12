@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    # Weekly rebuild to pick up the newest yt-dlp.
+    - cron: "17 3 * * 1"
 
 permissions:
   contents: read
@@ -20,8 +23,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Week number (forces a fresh yt-dlp install once a week)
+        id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
+          build-args: YTDLP_REFRESH=${{ steps.week.outputs.week }}
           context: .
           platforms: linux/amd64
           push: true

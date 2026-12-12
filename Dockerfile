@@ -4,9 +4,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/data
 
+# ffmpeg merges separate video and audio streams into one MP4.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /srv
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Changes on every scheduled build so the newest yt-dlp is always installed
+# (YouTube changes often and old yt-dlp versions stop working).
+ARG YTDLP_REFRESH=0
+RUN pip install --no-cache-dir --upgrade -r requirements.txt
 COPY app ./app
 
 VOLUME /data
