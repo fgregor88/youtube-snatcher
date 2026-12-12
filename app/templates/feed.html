@@ -9,9 +9,11 @@
     </form>
   </div>
 </div>
-{% if fetched_at %}<p class="muted">Updated {{ fetched_at }} · {{ videos|length }} videos from {{ channel_count }} channels</p>{% endif %}
+{% if running %}<p class="muted">Checking channels for new videos… {{ done }} of {{ total }}{% if not videos %} (this page reloads by itself){% endif %}</p>
+{% if not videos %}<meta http-equiv="refresh" content="5">{% endif %}
+{% elif fetched_at %}<p class="muted">Updated {{ fetched_at }} · {{ videos|length }} videos from {{ channel_count }} channels · checks again every 15 minutes</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-{% if failed %}<p class="muted">Couldn't load {{ failed|length }} channel(s): {{ failed[:5]|join(", ") }}{% if failed|length > 5 %}, …{% endif %}</p>{% endif %}
+{% if failed %}<details class="muted"><summary>Couldn't load {{ failed|length }} channel(s) last time</summary>{{ failed|join(", ") }}</details>{% endif %}
 <div class="grid">
   {% for v in videos %}
   <article class="video">
@@ -26,7 +28,7 @@
     </p>
   </article>
   {% else %}
-  {% if not error %}<p>No videos found.</p>{% endif %}
+  {% if not error and not running %}<p>No videos found.</p>{% endif %}
   {% endfor %}
 </div>
 {% endblock %}

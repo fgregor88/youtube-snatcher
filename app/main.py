@@ -51,8 +51,16 @@ channel_store = youtube.ChannelStore(DATA_DIR / "channels.json")
 
 # In-memory cache of the last feed fetch; refreshed when older than CACHE_SECONDS.
 CACHE_SECONDS = int(os.environ.get("CACHE_MINUTES", "15")) * 60
-_feed_cache: dict = {"videos": None, "failed": [], "fetched_at": None, "loaded_at": None, "error": None}
-_feed_lock = asyncio.Lock()
+_feed: dict = {
+    "per_channel": {},  # channel id -> recent videos (kept from the last successful load)
+    "failed": [],  # channel ids that failed in the last refresh
+    "fetched_at": None,  # human-readable time of the last finished refresh
+    "loaded_at": None,  # time.time() of the last finished refresh
+    "running": False,
+    "done": 0,
+    "total": 0,
+}
+_background_tasks: set = set()
 
 # Basic brute-force protection for the login form.
 _failed_logins: list[float] = []
@@ -98,6 +106,46 @@ async def logout(request: Request):
     return _login_redirect()
 
 
+@app.on_event("startup")
+async def _start_refresher():
+    _spawn(_refresh_loop())
+
+
+def _spawn(coro):
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def _refresh_loop():
+    """Keep the feed fresh in the background so pages never wait for YouTube."""
+    while True:
+        stale = _feed["loaded_at"] is None or time.time() - _feed["loaded_at"] > CACHE_SECONDS
+        if stale and channel_store.all():
+            await _refresh_feed()
+        await asyncio.sleep(30)
+
+
+async def _refresh_feed():
+    if _feed["running"]:
+        return
+    channels = channel_store.all()
+    _feed.update(running=True, done=0, total=len(channels))
+
+    def progress(done, total):
+        _feed["done"] = done
+
+    try:
+        results, failed = await asyncio.to_thread(youtube.fetch_all, channels, progress)
+        # Keep old videos for channels that failed this time, drop removed channels.
+        ids = {c["id"] for c in channels}
+        merged = {cid: v for cid, v in _feed["per_channel"].items() if cid in ids}
+        merged.update(results)
+        _feed.update(per_channel=merged, failed=failed)
+    finally:
+        _feed.update(running=False, loaded_at=time.time(), fetched_at=time.strftime("%Y-%m-%d %H:%M"))
+
+
 @app.get("/", response_class=HTMLResponse)
 async def feed_page(request: Request, shorts: bool = False):
     if not _logged_in(request):
@@ -105,10 +153,13 @@ async def feed_page(request: Request, shorts: bool = False):
     channels = channel_store.all()
     if not channels:
         return RedirectResponse("/channels", status_code=303)
-    stale = _feed_cache["loaded_at"] is None or time.time() - _feed_cache["loaded_at"] > CACHE_SECONDS
-    if stale:
-        await _refresh_feed()
-    videos = [v for v in (_feed_cache["videos"] or []) if shorts or not v["is_short"]][: youtube.FEED_SIZE]
+    if _feed["loaded_at"] is None and not _feed["running"]:
+        _spawn(_refresh_feed())
+    ids = {c["id"] for c in channels}
+    videos = youtube.merge_feed(_feed["per_channel"], ids, shorts, youtube.FEED_SIZE)
+    names = {c["id"]: c.get("title") or c["id"] for c in channels}
+    failed = [names[cid] for cid in _feed["failed"] if cid in names]
+    all_failed = _feed["loaded_at"] is not None and channels and len(failed) == len(channels)
     return templates.TemplateResponse(
         request,
         "feed.html",
@@ -116,9 +167,12 @@ async def feed_page(request: Request, shorts: bool = False):
             "videos": videos,
             "shorts": shorts,
             "channel_count": len(channels),
-            "fetched_at": _feed_cache["fetched_at"],
-            "failed": _feed_cache["failed"],
-            "error": _feed_cache["error"],
+            "fetched_at": _feed["fetched_at"],
+            "failed": failed,
+            "running": _feed["running"] or _feed["loaded_at"] is None,
+            "done": _feed["done"],
+            "total": _feed["total"] or len(channels),
+            "error": "Couldn't reach YouTube for any channel. Check the NAS's internet connection." if all_failed else None,
         },
     )
 
@@ -127,23 +181,13 @@ async def feed_page(request: Request, shorts: bool = False):
 async def refresh(request: Request):
     if not _logged_in(request):
         return _login_redirect()
-    await _refresh_feed()
+    _spawn(_refresh_feed())
     return RedirectResponse(request.headers.get("referer") or "/", status_code=303)
 
 
-async def _refresh_feed():
-    async with _feed_lock:
-        try:
-            videos, failed = await asyncio.to_thread(youtube.subscription_feed, channel_store.all())
-            _feed_cache.update(videos=videos, failed=failed, error=None)
-        except youtube.FeedError as e:
-            _feed_cache.update(error=str(e), failed=[])
-        _feed_cache["fetched_at"] = time.strftime("%Y-%m-%d %H:%M")
-        _feed_cache["loaded_at"] = time.time()
-
-
 def _invalidate_feed():
-    _feed_cache.update(loaded_at=None)
+    """Channel list changed: reload in the background."""
+    _spawn(_refresh_feed())
 
 
 @app.get("/channels", response_class=HTMLResponse)

@@ -6,9 +6,10 @@ import json
 import os
 import re
 import threading
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,10 +24,6 @@ NS = {
     "media": "http://search.yahoo.com/mrss/",
 }
 USER_AGENT = "Mozilla/5.0 (compatible; YouTubeSnatcher/1.0)"
-
-
-class FeedError(Exception):
-    pass
 
 
 # ---------------------------------------------------------------- channel list
@@ -162,28 +159,42 @@ def _ago(iso: str, now: datetime) -> str:
     return "just now"
 
 
-def subscription_feed(channels: list[dict]) -> tuple[list[dict], list[str]]:
-    """Newest videos across all channels. Returns (videos, names of channels that failed)."""
-    if not channels:
-        return [], []
-    videos, failed = [], []
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for channel, result in zip(channels, pool.map(_safe_fetch, channels)):
-            if result is None:
-                failed.append(channel.get("title") or channel["id"])
+def fetch_all(channels: list[dict], progress=None, workers: int = 12) -> tuple[dict[str, list[dict]], list[str]]:
+    """Fetch every channel's recent videos.
+
+    Returns ({channel_id: videos} for channels that loaded, [channel_ids that failed]).
+    progress(done, total) is called as channels finish.
+    """
+    results, failed = {}, []
+    total = len(channels)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_safe_fetch, c): c for c in channels}
+        for done, fut in enumerate(as_completed(futures), 1):
+            channel = futures[fut]
+            videos = fut.result()
+            if videos is None:
+                failed.append(channel["id"])
             else:
-                videos.extend(result)
-    if len(failed) == len(channels):
-        raise FeedError("Couldn't reach YouTube for any channel. Check the NAS's internet connection and try again.")
+                results[channel["id"]] = videos
+            if progress:
+                progress(done, total)
+    return results, failed
+
+
+def merge_feed(per_channel: dict[str, list[dict]], channel_ids: set[str], include_shorts: bool, limit: int) -> list[dict]:
+    """Newest videos across the given channels, with a human-readable age added."""
+    videos = [v for cid in channel_ids for v in per_channel.get(cid, []) if include_shorts or not v["is_short"]]
     videos.sort(key=lambda v: v["published"], reverse=True)
+    videos = videos[:limit]
     now = datetime.now(timezone.utc)
-    for v in videos:
-        v["ago"] = _ago(v["published"], now)
-    return videos, failed
+    return [{**v, "ago": _ago(v["published"], now)} for v in videos]
 
 
 def _safe_fetch(channel: dict):
-    try:
-        return _fetch_channel_feed(channel)
-    except Exception:
-        return None
+    for attempt in range(2):
+        try:
+            return _fetch_channel_feed(channel)
+        except Exception:
+            if attempt == 0:
+                time.sleep(1)
+    return None
