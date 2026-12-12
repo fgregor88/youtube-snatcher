@@ -49,7 +49,7 @@ When a channel posts several videos on the same day (in the time zone set in Set
 
 Open a channel (tap its picture or name) and press **Subscribed → Unsubscribe**. The channel is removed from the app straight away, and if you have downloaded videos from it you can choose to delete them too. The app can't unsubscribe you on YouTube itself, so it emails you the channel's YouTube link instead: it waits a day and puts every channel you unsubscribed from in that time into one email, so you get at most one a day.
 
-To turn the email on, go to **Settings → Email** and enter where to send it, a Gmail address to send from and a Google app password for that address (create one at https://myaccount.google.com/apppasswords; it needs 2-Step Verification). These are only stored on the NAS (`data/settings.json`). Channels you unsubscribed from are skipped when you import `subscriptions.csv` again; adding one back by link or with **Add to my feed** brings it back.
+To turn the email on, go to **Settings → Email** and enter where to send it, a spare Gmail account made just for sending (not your main one, because an app password opens the whole account) and a Google app password for that spare account (create one at https://myaccount.google.com/apppasswords; it needs 2-Step Verification). These are only stored on the NAS (`data/settings.json`). Channels you unsubscribed from are skipped when you import `subscriptions.csv` again; adding one back by link or with **Add to my feed** brings it back.
 
 ## Synology NAS
 
