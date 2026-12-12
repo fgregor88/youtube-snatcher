@@ -6,14 +6,98 @@
 <div class="watch">
   <a class="back" href="/downloads"><svg><use href="#i-back"/></svg>Downloads</a>
   <div class="player">
-    <video controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
+    <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
+  </div>
+  <div class="resume-note" id="resume-note" hidden>
+    <span id="resume-text"></span>
+    <button type="button" class="btn-ghost" id="start-over">Start over</button>
   </div>
   <h1>{{ job.title }}</h1>
-  <div class="muted">{{ job.channel }}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}</div>
+  <div class="muted">{{ job.channel }}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}{% if job.watched %} · Watched{% endif %}</div>
   <div class="actions">
     <a class="btn" href="/media/{{ job.id }}?save=1"><svg><use href="#i-save"/></svg>Save to device</a>
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
     <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Resume playback where you left off, on any device. The position is stored on the NAS:
+// saved every few seconds while playing, on pause, on seek and when you leave the page.
+(function () {
+  const v = document.getElementById('player');
+  const api = '/api/watch/{{ job.id }}';
+  let resumeAt = {{ (job.position or 0)|tojson }};
+  let lastSent = -1, lastSentAt = 0;
+  let restored = false;  // never save before the saved position has been applied, or we'd overwrite it with 0
+
+  const fmt = s => {
+    s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+  };
+
+  function showNote() {
+    const note = document.getElementById('resume-note');
+    if (resumeAt > 5) {
+      document.getElementById('resume-text').textContent = `Continuing from ${fmt(resumeAt)}`;
+      note.hidden = false;
+    } else note.hidden = true;
+  }
+
+  function seekToResume() {
+    if (restored) return;
+    if (resumeAt > 5 && v.duration && resumeAt < v.duration - 5) {
+      v.addEventListener('seeked', () => { restored = true; }, {once: true});
+      v.currentTime = resumeAt;
+    } else restored = true;
+  }
+
+  // iOS Safari only allows seeking once metadata is loaded.
+  v.addEventListener('loadedmetadata', seekToResume);
+  if (v.readyState >= 1) seekToResume();
+  showNote();
+
+  function body() { return JSON.stringify({position: v.currentTime || 0, length: v.duration || null}); }
+
+  function save(force) {
+    if (!restored || !v.duration || v.seeking) return;
+    const t = v.currentTime;
+    if (!force && (Math.abs(t - lastSent) < 4 || Date.now() - lastSentAt < 5000)) return;
+    lastSent = t; lastSentAt = Date.now();
+    fetch(api, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body(), keepalive: true}).catch(() => {});
+  }
+
+  function saveOnLeave() {
+    if (!restored || !v.duration) return;
+    // sendBeacon survives the page being closed or the app being switched away on iPhone.
+    if (!navigator.sendBeacon(api, new Blob([body()], {type: 'text/plain'}))) save(true);
+  }
+
+  v.addEventListener('timeupdate', () => save(false));
+  v.addEventListener('pause', () => save(true));
+  v.addEventListener('seeked', () => save(true));
+  v.addEventListener('ended', () => save(true));
+  window.addEventListener('pagehide', saveOnLeave);
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'hidden') { saveOnLeave(); return; }
+    // Back on this page: if you watched further on another device meanwhile, jump there.
+    if (!v.paused) return;
+    try {
+      const s = await (await fetch(api)).json();
+      if (Math.abs((s.position || 0) - v.currentTime) > 5) {
+        resumeAt = s.position || 0; showNote();
+        v.currentTime = resumeAt;
+      }
+    } catch {}
+  });
+  // iOS can show this page from its back/forward cache; refresh the position then too.
+  window.addEventListener('pageshow', e => { if (e.persisted) document.dispatchEvent(new Event('visibilitychange')); });
+
+  document.getElementById('start-over').addEventListener('click', () => {
+    resumeAt = 0; v.currentTime = 0; document.getElementById('resume-note').hidden = true; save(true); v.play();
+  });
+})();
+</script>
 {% endblock %}

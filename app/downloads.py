@@ -135,6 +135,25 @@ class DownloadManager:
             del self.jobs[job_id]
             self._save()
 
+    def set_position(self, job_id: str, position: float, length: float | None = None) -> dict | None:
+        """Remember where playback got to, so any device can resume from there."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job or job["status"] != "done":
+                return None
+            if length and length > 0:
+                job["length"] = round(length, 1)
+            length = job.get("length") or 0
+            position = max(0.0, float(position))
+            # Within the last 15 seconds (or 97%) counts as finished: next time start from the beginning.
+            if length and (position >= length - 15 or position >= length * 0.97):
+                job["watched"] = True
+                position = 0.0
+            job["position"] = round(position, 1)
+            job["position_at"] = time.time()
+            self._save()
+            return job
+
     def file_path(self, job: dict) -> Path | None:
         if not job.get("file"):
             return None

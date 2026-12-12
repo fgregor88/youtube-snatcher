@@ -370,3 +370,8 @@ select {
 .paste-box input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 10px 4px; box-shadow: none !important; }
 .paste-box button { min-height: 42px; }
 @media (max-width: 480px) { .paste-box button span { display: none; } .paste-box button { width: 42px; padding: 0; } }
+.watch-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.35); }
+.watch-progress span { display: block; height: 100%; background: var(--accent); }
+.card .thumb .badge { bottom: 10px; }
+.resume-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 6px 6px 6px 14px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); font-size: .9rem; }
+.resume-note .btn-ghost { min-height: 34px; }

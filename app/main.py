@@ -356,7 +356,8 @@ templates.env.filters["size"] = _human_size
 
 
 def _job_json(job: dict) -> dict:
-    keys = ("id", "video_id", "title", "channel", "thumbnail", "status", "progress", "speed", "eta", "error", "size", "duration")
+    keys = ("id", "video_id", "title", "channel", "thumbnail", "status", "progress", "speed", "eta", "error", "size",
+            "duration", "position", "length", "watched", "position_at")
     return {k: job.get(k) for k in keys}
 
 
@@ -456,6 +457,33 @@ async def watch_page(request: Request, job_id: str):
     if not job or job["status"] != "done":
         return RedirectResponse("/downloads", status_code=303)
     return templates.TemplateResponse(request, "watch.html", {"job": job})
+
+
+@app.get("/api/watch/{job_id}")
+async def get_position(request: Request, job_id: str):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    job = download_manager.get(job_id)
+    if not job:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return {"position": job.get("position", 0), "position_at": job.get("position_at", 0), "watched": job.get("watched", False)}
+
+
+@app.post("/api/watch/{job_id}")
+async def save_position(request: Request, job_id: str):
+    """Called by the player every few seconds and when you leave (also via sendBeacon)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    try:
+        body = json.loads(await request.body() or b"{}")
+        position = float(body.get("position", 0))
+        length = float(body["length"]) if body.get("length") else None
+    except (ValueError, TypeError):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    job = await asyncio.to_thread(download_manager.set_position, job_id, position, length)
+    if not job:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return {"position": job["position"], "watched": job.get("watched", False)}
 
 
 @app.get("/media/{job_id}")
