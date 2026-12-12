@@ -12,7 +12,7 @@ A personal web app for browsing your YouTube subscriptions (and, soon, downloadi
 
 ```sh
 # edit APP_PASSWORD in docker-compose.yml first
-docker compose up -d --build
+docker compose up -d
 ```
 
 Then open http://localhost:8080, log in with your `APP_PASSWORD`, and follow the instructions on the Channels page to import your subscriptions.
@@ -35,4 +35,10 @@ The app doesn't sign in to YouTube. It keeps its own list of channels (imported 
 
 ## Synology NAS
 
-Copy this folder to `docker/youtube-snatcher` with File Station, set `APP_PASSWORD` in `docker-compose.yml`, then in Container Manager create a Project from that folder. The `data` folder must exist (it ships in the repo). To update, copy the new files over the old ones (keep `data` and your password) and use Action → Build on the project.
+GitHub builds a ready-made image on every push to `main` and publishes it as `ghcr.io/fgregor88/youtube-snatcher:latest`.
+
+Setup: put `docker-compose.yml` in `docker/youtube-snatcher` with File Station, create an empty `data` folder next to it, set `APP_PASSWORD`, then in Container Manager create a Project from that folder.
+
+Updating: in Container Manager, open **Image**, select `ghcr.io/fgregor88/youtube-snatcher`, and click **Update** (or stop the project and use **Action → Build**, which pulls the newest image).
+
+To build from source instead, replace the `image:` line with `build: .`.

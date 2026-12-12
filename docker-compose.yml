@@ -1,6 +1,6 @@
 services:
   youtube-snatcher:
-    build: .
+    image: ghcr.io/fgregor88/youtube-snatcher:latest
     container_name: youtube-snatcher
     restart: unless-stopped
     ports:
