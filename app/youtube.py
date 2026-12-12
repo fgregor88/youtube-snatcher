@@ -181,13 +181,27 @@ def fetch_all(channels: list[dict], progress=None, workers: int = 12) -> tuple[d
     return results, failed
 
 
-def merge_feed(per_channel: dict[str, list[dict]], channel_ids: set[str], include_shorts: bool, limit: int) -> list[dict]:
-    """Newest videos across the given channels, with a human-readable age added."""
+def merge_feed(
+    per_channel: dict[str, list[dict]],
+    channel_ids: set[str],
+    include_shorts: bool,
+    limit: int,
+    after: tuple[str, str] | None = None,
+) -> tuple[list[dict], bool]:
+    """Newest videos across the given channels, newest first, with age and day group added.
+
+    `after` is a cursor (published, video_id) of the last video already shown: only older ones
+    are returned, so paging stays correct even when new videos arrive in between.
+    Returns (videos, whether more exist).
+    """
     videos = [v for cid in channel_ids for v in per_channel.get(cid, []) if include_shorts or not v["is_short"]]
-    videos.sort(key=lambda v: v["published"], reverse=True)
+    videos.sort(key=lambda v: (v["published"], v["id"]), reverse=True)
+    if after:
+        videos = [v for v in videos if (v["published"], v["id"]) < tuple(after)]
+    has_more = len(videos) > limit
     videos = videos[:limit]
     now = datetime.now(timezone.utc)
-    return [{**v, "ago": _ago(v["published"], now), **_day(v["published"], now)} for v in videos]
+    return [{**v, "ago": _ago(v["published"], now), **_day(v["published"], now)} for v in videos], has_more
 
 
 LOCAL_TZ = timezone.utc
@@ -202,19 +216,25 @@ def set_timezone(name: str):
 
 
 def _day(iso: str, now: datetime) -> dict:
-    """Group label for the feed: Today, Yesterday, This week, Earlier."""
+    """Group heading for the feed: Today, Yesterday, This week, Last week, then by month."""
     try:
         t = datetime.fromisoformat(iso).astimezone(LOCAL_TZ).date()
     except ValueError:
-        return {"day": "Earlier", "day_order": 3}
-    days = (now.astimezone(LOCAL_TZ).date() - t).days
+        return {"day": "Earlier"}
+    today = now.astimezone(LOCAL_TZ).date()
+    days = (today - t).days
     if days <= 0:
-        return {"day": "Today", "day_order": 0}
+        return {"day": "Today"}
     if days == 1:
-        return {"day": "Yesterday", "day_order": 1}
+        return {"day": "Yesterday"}
     if days < 7:
-        return {"day": "This week", "day_order": 2}
-    return {"day": "Earlier", "day_order": 3}
+        return {"day": "This week"}
+    if days < 14:
+        return {"day": "Last week"}
+    if (t.year, t.month) == (today.year, today.month):
+        return {"day": "Earlier this month"}
+    label = t.strftime("%B") if t.year == today.year else t.strftime("%B %Y")
+    return {"day": label}
 
 
 def _safe_fetch(channel: dict):

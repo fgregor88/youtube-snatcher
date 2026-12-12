@@ -26,47 +26,16 @@
 <div class="new-videos-wrap"><button id="new-videos" class="new-videos" type="button"><svg><use href="#i-up"/></svg><span></span></button></div>
 {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
 
-{% for group in videos|groupby("day_order") %}
-  <h2 class="section-title">{{ group.list[0].day }}</h2>
-  <div class="grid">
-  {% for v in group.list %}
-    {% set st = dl_status.get(v.id) %}
-    <article class="card" data-id="{{ v.id }}">
-      <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
-        <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
-        {% if v.is_short %}<span class="badge left">Short</span>{% endif %}
-      </a>
-      <div class="card-body">
-        {{ avatar(v.channel) }}
-        <div class="card-text">
-          <h3 class="card-title"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h3>
-          <div class="card-meta">
-            <a href="{{ v.channel_url }}" target="_blank" rel="noopener">{{ v.channel }}</a><br>
-            {{ v.ago }}{% if v.views %} · {{ v.views|compact }} views{% endif %}
-          </div>
-        </div>
-        {% if st == "done" %}
-          <a class="btn dl-btn done" href="/downloads" title="Downloaded" aria-label="Downloaded"><svg><use href="#i-check"/></svg></a>
-        {% elif st in ("queued", "downloading") %}
-          <a class="btn dl-btn queued" href="/downloads" title="Downloading" aria-label="Downloading"><span class="spinner"></span></a>
-        {% else %}
-          <form method="post" action="/download" class="dl-form" style="margin:0">
-            <input type="hidden" name="video_id" value="{{ v.id }}">
-            <input type="hidden" name="title" value="{{ v.title }}">
-            <input type="hidden" name="channel" value="{{ v.channel }}">
-            <input type="hidden" name="thumbnail" value="{{ v.thumbnail }}">
-            <button class="dl-btn {% if st == 'failed' %}failed{% endif %}" title="{% if st == 'failed' %}Download failed, tap to retry{% else %}Download{% endif %}" aria-label="Download"><svg><use href="#{% if st == 'failed' %}i-refresh{% else %}i-download{% endif %}"/></svg></button>
-          </form>
-        {% endif %}
-      </div>
-    </article>
-  {% endfor %}
-  </div>
-{% else %}
-  {% if not running and not error %}
+{% if videos %}
+<div class="grid feed-grid" id="feed">
+{% include "_cards.html" %}
+</div>
+<div class="feed-end" id="feed-end" data-has-more="{{ 1 if has_more else 0 }}">
+  {% if has_more %}<span class="spinner"></span><span>Loading more…</span>{% else %}<span>You're all caught up.</span>{% endif %}
+</div>
+{% elif not running and not error %}
   <div class="empty"><svg><use href="#i-home"/></svg><h3>No videos yet</h3><p>None of your channels have posted anything recently.</p></div>
-  {% endif %}
-{% endfor %}
+{% endif %}
 
 {% if failed %}
 <details class="notice small muted" style="margin-top:32px"><summary>{{ failed|length }} channel{{ "s" if failed|length != 1 }} couldn't be checked last time</summary><p class="small">{{ failed|join(", ") }}</p></details>
@@ -82,7 +51,9 @@
 // small "N new videos" button that takes you to the top.
 (function () {
   const showShorts = {{ 'true' if shorts else 'false' }};
-  const shown = [...document.querySelectorAll('.card[data-id]')].map(c => c.dataset.id);
+  // Only the top of the feed matters for "new videos"; cards loaded further down are ignored.
+  const shownNow = () => [...document.querySelectorAll('.card[data-id]')].slice(0, 36).map(c => c.dataset.id);
+  const shown = shownNow();
   const btn = document.getElementById('new-videos');
   let timer;
 
@@ -112,7 +83,7 @@
     try {
       const r = await fetch('/api/feed/status', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({shown, shorts: showShorts}),
+        body: JSON.stringify({shown: shownNow(), shorts: showShorts}),
       });
       if (r.status === 401) { location.href = '/login'; return; }
       const s = await r.json();
@@ -133,7 +104,10 @@
   timer = setTimeout(poll, {% if running %}1500{% else %}60000{% endif %});
 })();
 
-document.querySelectorAll('.dl-form').forEach(f => f.addEventListener('submit', async e => {
+// Download buttons: one handler for the whole feed, so it also works for cards added later.
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('.dl-form');
+  if (!f) return;
   e.preventDefault();
   const b = f.querySelector('button');
   b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
@@ -150,6 +124,78 @@ document.querySelectorAll('.dl-form').forEach(f => f.addEventListener('submit', 
     b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>';
     toast('Couldn’t add the download');
   }
-}));
+});
+
+// Endless feed.
+// Batch size: enough cards to fill about 4 screens — columns × rows-per-screen × 4 —
+// rounded to whole rows and kept between 24 and 60 (phone ≈ 24–28, desktop ≈ 40–60).
+// When to load: as soon as you scroll past the middle of the last batch, or when less than
+// two screens of videos are left below you, whichever comes first. One request at a time.
+(function () {
+  const feed = document.getElementById('feed');
+  const end = document.getElementById('feed-end');
+  if (!feed || !end) return;
+  const showShorts = {{ 'true' if shorts else 'false' }};
+  let hasMore = end.dataset.hasMore === '1';
+  let loading = false;
+  let trigger = null;  // the card in the middle of the latest batch
+
+  function batchSize() {
+    const cols = Math.max(1, getComputedStyle(feed).gridTemplateColumns.split(' ').length);
+    const card = feed.querySelector('.card');
+    const rowH = card ? card.getBoundingClientRect().height + 20 : 320;
+    const rowsPerScreen = Math.max(1, Math.ceil(window.innerHeight / rowH));
+    let n = cols * rowsPerScreen * 4;
+    n = Math.min(60, Math.max(24, n));
+    return Math.ceil(n / cols) * cols;
+  }
+
+  function setTrigger(cards) {
+    if (trigger) observer.unobserve(trigger);
+    trigger = cards.length ? cards[Math.floor(cards.length / 2)] : null;
+    if (trigger) observer.observe(trigger);
+  }
+
+  async function loadMore() {
+    if (loading || !hasMore) return;
+    const cards = feed.querySelectorAll('.card');
+    const last = cards[cards.length - 1];
+    if (!last) return;
+    loading = true;
+    try {
+      const q = new URLSearchParams({
+        after_published: last.dataset.published, after_id: last.dataset.id,
+        limit: batchSize(), shorts: showShorts ? '1' : '0', prev_day: last.dataset.day,
+      });
+      const r = await fetch('/api/feed/more?' + q);
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      hasMore = r.headers.get('X-Has-More') === '1';
+      const tpl = document.createElement('template');
+      tpl.innerHTML = await r.text();
+      const added = [...tpl.content.querySelectorAll('.card')];
+      feed.appendChild(tpl.content);
+      setTrigger(added);
+      if (!hasMore) end.innerHTML = '<span>You\'re all caught up. That\'s everything your channels posted recently.</span>';
+    } catch {
+      end.innerHTML = '<button type="button" class="btn" id="retry-more">Couldn’t load more · Try again</button>';
+      document.getElementById('retry-more').onclick = () => { end.innerHTML = '<span class="spinner"></span><span>Loading more…</span>'; loadMore(); };
+    } finally {
+      loading = false;
+    }
+    // Still close to the bottom (big screen, or you scrolled fast)? Keep going.
+    if (hasMore && end.getBoundingClientRect().top < window.innerHeight * 2) loadMore();
+  }
+
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(e => e.isIntersecting)) loadMore();
+  });
+  // Also start loading when the end of the list is within two screens.
+  const endObserver = new IntersectionObserver(entries => {
+    if (entries.some(e => e.isIntersecting)) loadMore();
+  }, {rootMargin: '0px 0px 200% 0px'});
+  endObserver.observe(end);
+  setTrigger([...feed.querySelectorAll('.card')]);
+})();
 </script>
 {% endblock %}

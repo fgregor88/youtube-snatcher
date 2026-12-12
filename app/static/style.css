@@ -375,3 +375,9 @@ select {
 .card .thumb .badge { bottom: 10px; }
 .resume-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 6px 6px 6px 14px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); font-size: .9rem; }
 .resume-note .btn-ghost { min-height: 34px; }
+/* endless feed: one grid with full-width day headings */
+.feed-grid { margin-top: 4px; }
+.feed-grid .day-heading { grid-column: 1 / -1; margin: 18px 0 -12px; }
+.feed-grid .day-heading:first-child { margin-top: 8px; }
+.feed-grid .card { content-visibility: auto; contain-intrinsic-size: auto 330px; }
+.feed-end { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 36px 0 12px; color: var(--muted); font-size: .9rem; text-align: center; }

@@ -228,7 +228,7 @@ async def feed_status(request: Request):
     shown = set(body.get("shown") or [])
     shorts = bool(body.get("shorts"))
     ids = {c["id"] for c in channel_store.all()}
-    view = youtube.merge_feed(_feed["per_channel"], ids, shorts, settings["feed_size"])
+    view, _ = youtube.merge_feed(_feed["per_channel"], ids, shorts, max(len(shown), FIRST_BATCH))
     new = [v for v in view if v["id"] not in shown]
     if shown:
         # Ignore older videos that only slid into the bottom of the list.
@@ -255,7 +255,7 @@ async def feed_page(request: Request, shorts: bool | None = None):
     ids = {c["id"] for c in channels}
     if shorts is None:
         shorts = settings["show_shorts"]
-    videos = youtube.merge_feed(_feed["per_channel"], ids, shorts, settings["feed_size"])
+    videos, has_more = youtube.merge_feed(_feed["per_channel"], ids, shorts, FIRST_BATCH)
     names = {c["id"]: c.get("title") or c["id"] for c in channels}
     failed = [names[cid] for cid in _feed["failed"] if cid in names]
     all_failed = _feed["loaded_at"] is not None and channels and len(failed) == len(channels)
@@ -264,6 +264,8 @@ async def feed_page(request: Request, shorts: bool | None = None):
         "feed.html",
         {
             "videos": videos,
+            "has_more": has_more,
+            "prev_day": None,
             "shorts": shorts,
             "dl_status": download_manager.status_by_video(),
             "channel_count": len(channels),
@@ -276,6 +278,32 @@ async def feed_page(request: Request, shorts: bool | None = None):
             "error": "Couldn't reach YouTube for any channel. Check the NAS's internet connection." if all_failed else None,
         },
     )
+
+
+# Endless feed: the first page has FIRST_BATCH videos; the page then asks for more in
+# batches sized to the screen (see feed.html), never more than MAX_BATCH at once.
+FIRST_BATCH = 36
+MAX_BATCH = 60
+
+
+@app.get("/api/feed/more", response_class=HTMLResponse)
+async def feed_more(
+    request: Request, after_published: str, after_id: str, limit: int = 36, shorts: bool = False, prev_day: str = ""
+):
+    """The next batch of older videos, as ready-to-insert cards."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    ids = {c["id"] for c in channel_store.all()}
+    videos, has_more = youtube.merge_feed(
+        _feed["per_channel"], ids, shorts, max(1, min(MAX_BATCH, limit)), (after_published, after_id)
+    )
+    resp = templates.TemplateResponse(
+        request,
+        "_cards.html",
+        {"videos": videos, "prev_day": prev_day or None, "dl_status": download_manager.status_by_video()},
+    )
+    resp.headers["X-Has-More"] = "1" if has_more else "0"
+    return resp
 
 
 @app.post("/refresh")

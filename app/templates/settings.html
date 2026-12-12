@@ -15,10 +15,6 @@
     <div class="panel">
       <h3>Feed</h3>
       <div class="setting">
-        <label class="label" for="feed_size"><strong>Videos to show</strong><span>Newest videos across all your channels.</span></label>
-        {{ select("feed_size", s.feed_size, choices.feed_size) }}
-      </div>
-      <div class="setting">
         <label class="label" for="refresh_minutes"><strong>Check for new videos</strong><span>The NAS does this by itself, even when the app is closed.</span></label>
         {{ select("refresh_minutes", s.refresh_minutes, choices.refresh_minutes, {5: "Every 5 minutes", 15: "Every 15 minutes", 30: "Every 30 minutes", 60: "Every hour", 180: "Every 3 hours", 360: "Every 6 hours"}) }}
       </div>
