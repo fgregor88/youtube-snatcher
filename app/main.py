@@ -212,11 +212,35 @@ async def _refresh_feed():
         await asyncio.to_thread(_save_feed_cache)
 
 
-@app.get("/api/feed/status")
+@app.post("/api/feed/status")
 async def feed_status(request: Request):
+    """Progress of the channel check, and how many videos the open page doesn't show yet.
+
+    The page sends the IDs it shows and whether it shows Shorts. Only videos that would
+    appear in that same view count as new, so a new Short doesn't count when Shorts are hidden.
+    """
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
-    return {"running": _feed["running"], "done": _feed["done"], "total": _feed["total"], "version": _feed["version"]}
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    shown = set(body.get("shown") or [])
+    shorts = bool(body.get("shorts"))
+    ids = {c["id"] for c in channel_store.all()}
+    view = youtube.merge_feed(_feed["per_channel"], ids, shorts, settings["feed_size"])
+    new = [v for v in view if v["id"] not in shown]
+    if shown:
+        # Ignore older videos that only slid into the bottom of the list.
+        oldest_shown = min((v["published"] for v in view if v["id"] in shown), default="")
+        new = [v for v in new if v["published"] >= oldest_shown]
+    return {
+        "running": _feed["running"],
+        "done": _feed["done"],
+        "total": _feed["total"],
+        "new": len(new),
+        "new_shorts": sum(1 for v in new if v["is_short"]),
+    }
 
 
 @app.get("/", response_class=HTMLResponse)

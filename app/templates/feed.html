@@ -23,7 +23,7 @@
 {% if running and not videos %}
   <div class="notice"><span class="spinner"></span><span>Looking for new videos in your channels… videos appear here as they're found.</span></div>
 {% endif %}
-<button id="new-videos" class="btn-primary new-videos" hidden onclick="location.reload()">New videos · tap to show</button>
+<div class="new-videos-wrap"><button id="new-videos" class="new-videos" type="button"><svg><use href="#i-up"/></svg><span></span></button></div>
 {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
 
 {% for group in videos|groupby("day_order") %}
@@ -31,7 +31,7 @@
   <div class="grid">
   {% for v in group.list %}
     {% set st = dl_status.get(v.id) %}
-    <article class="card">
+    <article class="card" data-id="{{ v.id }}">
       <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
         <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
         {% if v.is_short %}<span class="badge left">Short</span>{% endif %}
@@ -75,23 +75,56 @@
 
 {% block scripts %}
 <script>
-// Keep an open feed up to date. The NAS re-checks all channels every 15 minutes by itself;
-// this page polls for changes (every few seconds while a check runs, otherwise once a minute).
-// At the top of the page it reloads by itself; further down it shows a "New videos" button
-// so the list doesn't jump while you're reading. It also checks when you come back to the tab.
+// Keep an open feed up to date. The NAS re-checks all channels by itself; this page asks it
+// (every few seconds while a check runs, otherwise once a minute, and when you come back to
+// the app) how many videos it would show that aren't on screen yet, using the same Shorts
+// setting as this page. At the top of the page it simply reloads; further down it shows a
+// small "N new videos" button that takes you to the top.
 (function () {
-  const shownVersion = {{ version }};
+  const showShorts = {{ 'true' if shorts else 'false' }};
+  const shown = [...document.querySelectorAll('.card[data-id]')].map(c => c.dataset.id);
+  const btn = document.getElementById('new-videos');
   let timer;
+
+  if (sessionStorage.getItem('feed-to-top')) {
+    sessionStorage.removeItem('feed-to-top');
+    history.scrollRestoration = 'manual';
+    window.scrollTo(0, 0);
+  }
+
+  function goTop() {
+    btn.classList.remove('show');
+    sessionStorage.setItem('feed-to-top', '1');
+    history.scrollRestoration = 'manual';
+    window.scrollTo({top: 0});
+    location.reload();
+  }
+  btn.addEventListener('click', goTop);
+
+  function label(n, shortsOnly) {
+    const what = shortsOnly ? (n === 1 ? 'new Short' : 'new Shorts') : (n === 1 ? 'new video' : 'new videos');
+    return `${n} ${what}`;
+  }
+
   async function poll() {
     clearTimeout(timer);
     let running = false;
     try {
-      const s = await (await fetch('/api/feed/status')).json();
+      const r = await fetch('/api/feed/status', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({shown, shorts: showShorts}),
+      });
+      if (r.status === 401) { location.href = '/login'; return; }
+      const s = await r.json();
       running = s.running;
-      if (running) document.getElementById('feed-status').textContent = `Checking ${s.done} of ${s.total} channels…`;
-      if (s.version !== shownVersion) {
-        if (window.scrollY < 150 && document.visibilityState === 'visible') { location.reload(); return; }
-        document.getElementById('new-videos').hidden = false;
+      const status = document.getElementById('feed-status');
+      if (running) status.textContent = `Checking ${s.done} of ${s.total} channels…`;
+      if (s.new > 0) {
+        if ((window.scrollY < 150 || !shown.length) && document.visibilityState === 'visible') { location.reload(); return; }
+        btn.querySelector('span').textContent = label(s.new, s.new === s.new_shorts);
+        btn.classList.add('show');
+      } else {
+        btn.classList.remove('show');
       }
     } catch {}
     timer = setTimeout(poll, running ? 2500 : 60000);
