@@ -52,7 +52,10 @@
 (function () {
   const showShorts = {{ 'true' if shorts else 'false' }};
   // Only the top of the feed matters for "new videos"; cards loaded further down are ignored.
-  const shownNow = () => [...document.querySelectorAll('.card[data-id]')].slice(0, 36).map(c => c.dataset.id);
+  // (A stack counts as one item here, but every video in it counts as shown.)
+  const shownNow = () => [...document.querySelectorAll('#feed .feed-item')].slice(0, 36)
+    .flatMap(it => [...it.querySelectorAll('.card[data-id]'), ...(it.matches('.card') ? [it] : [])])
+    .map(c => c.dataset.id);
   const shown = shownNow();
   const btn = document.getElementById('new-videos');
   let timer;
@@ -142,7 +145,7 @@ document.addEventListener('submit', async e => {
 
   function batchSize() {
     const cols = Math.max(1, getComputedStyle(feed).gridTemplateColumns.split(' ').length);
-    const card = feed.querySelector('.card');
+    const card = [...feed.querySelectorAll('.feed-item, .stack.open .card')].find(c => c.offsetHeight > 0);
     const rowH = card ? card.getBoundingClientRect().height + 20 : 320;
     const rowsPerScreen = Math.max(1, Math.ceil(window.innerHeight / rowH));
     let n = cols * rowsPerScreen * 4;
@@ -158,8 +161,9 @@ document.addEventListener('submit', async e => {
 
   async function loadMore() {
     if (loading || !hasMore) return;
-    const cards = feed.querySelectorAll('.card');
-    const last = cards[cards.length - 1];
+    // The cursor is the last item: a single video, or the newest video of a stack.
+    const items = feed.querySelectorAll('.feed-item');
+    const last = items[items.length - 1];
     if (!last) return;
     loading = true;
     try {
@@ -173,8 +177,9 @@ document.addEventListener('submit', async e => {
       hasMore = r.headers.get('X-Has-More') === '1';
       const tpl = document.createElement('template');
       tpl.innerHTML = await r.text();
-      const added = [...tpl.content.querySelectorAll('.card')];
+      const added = [...tpl.content.querySelectorAll('.feed-item')];
       feed.appendChild(tpl.content);
+      window.restoreStacks && window.restoreStacks(added);
       setTrigger(added);
       if (!hasMore) end.innerHTML = '<span>You\'re all caught up. That\'s everything your channels posted recently.</span>';
     } catch {
@@ -195,7 +200,57 @@ document.addEventListener('submit', async e => {
     if (entries.some(e => e.isIntersecting)) loadMore();
   }, {rootMargin: '0px 0px 200% 0px'});
   endObserver.observe(end);
-  setTrigger([...feed.querySelectorAll('.card')]);
+  setTrigger([...feed.querySelectorAll('.feed-item')]);
+})();
+
+// Stacks: when a creator posted several videos on the same day they share one card.
+// Tap it to unfold the videos in place; the "1 of 3" badge on any of them folds it again.
+// Unfolded stacks stay unfolded when the page reloads or you come back to it.
+(function () {
+  const feed = document.getElementById('feed');
+  if (!feed) return;
+  const KEY = 'open-stacks';
+  const load = () => { try { return new Set(JSON.parse(sessionStorage.getItem(KEY) || '[]')); } catch { return new Set(); } };
+  const save = set => sessionStorage.setItem(KEY, JSON.stringify([...set].slice(-200)));
+
+  function setOpen(stack, open) {
+    stack.classList.toggle('open', open);
+    stack.querySelector('.stack-cover').setAttribute('aria-expanded', open ? 'true' : 'false');
+    const keys = load();
+    open ? keys.add(stack.dataset.key) : keys.delete(stack.dataset.key);
+    save(keys);
+  }
+
+  window.restoreStacks = function (items) {
+    const keys = load();
+    if (!keys.size) return;
+    for (const it of items) if (it.classList.contains('stack') && keys.has(it.dataset.key)) it.classList.add('open');
+  };
+  window.restoreStacks([...feed.querySelectorAll('.stack')]);
+
+  feed.addEventListener('click', e => {
+    const fold = e.target.closest('.stack-fold');
+    if (fold) {
+      e.preventDefault();
+      const stack = fold.closest('.stack');
+      setOpen(stack, false);
+      // If the stack's spot is now above the screen, bring it back into view.
+      const r = stack.querySelector('.stack-cover').getBoundingClientRect();
+      if (r.top < 70) stack.querySelector('.stack-cover').scrollIntoView({block: 'center'});
+      return;
+    }
+    const cover = e.target.closest('.stack-cover');
+    if (cover && !e.target.closest('a')) setOpen(cover.closest('.stack'), true);
+  });
+  feed.addEventListener('keydown', e => {
+    const cover = e.target.closest && e.target.closest('.stack-cover');
+    if (cover && e.target === cover && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      const stack = cover.closest('.stack');
+      setOpen(stack, true);
+      stack.querySelector('.card a.thumb')?.focus();
+    }
+  });
 })();
 </script>
 {% endblock %}

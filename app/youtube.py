@@ -209,6 +209,62 @@ def merge_feed(
     return [{**v, "ago": _ago(v["published"], now), **_day(v["published"], now)} for v in videos], has_more
 
 
+
+def _local_date(iso: str) -> str:
+    try:
+        return datetime.fromisoformat(iso).astimezone(LOCAL_TZ).date().isoformat()
+    except ValueError:
+        return ""
+
+
+def feed_items(
+    per_channel: dict[str, list[dict]],
+    channel_ids: set[str],
+    include_shorts: bool,
+    limit: int,
+    after: tuple[str, str] | None = None,
+) -> tuple[list[dict], bool]:
+    """Like merge_feed, but a creator's uploads from the same day (in the app's time zone)
+    are folded into one item: the newest video, with all of that day's videos under "stack".
+
+    The stack sits where its newest video would be. Paging counts items, and the cursor is
+    the newest video of the last item shown, so a stack is never split between batches.
+    """
+    videos = [
+        {**v, "channel_id": cid}
+        for cid in channel_ids
+        for v in per_channel.get(cid, [])
+        if include_shorts or not v["is_short"]
+    ]
+    videos.sort(key=lambda v: (v["published"], v["id"]), reverse=True)
+    items: list[dict] = []
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for v in videos:
+        key = (v["channel_id"], _local_date(v["published"]))
+        if key[1] and key in groups:
+            groups[key].append(v)
+            continue
+        groups[key] = [v]
+        items.append({"head": v, "members": groups[key], "key": f"{key[0]}|{key[1]}"})
+    if after:
+        items = [it for it in items if (it["head"]["published"], it["head"]["id"]) < tuple(after)]
+    has_more = len(items) > limit
+    items = items[:limit]
+    now = datetime.now(timezone.utc)
+
+    def dress(v):
+        return {**v, "ago": _ago(v["published"], now), **_day(v["published"], now)}
+
+    out = []
+    for it in items:
+        head = dress(it["head"])
+        if len(it["members"]) > 1:
+            head["stack"] = [dress(v) for v in it["members"]]
+            head["stack_key"] = it["key"]
+        out.append(head)
+    return out, has_more
+
+
 LOCAL_TZ = timezone.utc
 
 

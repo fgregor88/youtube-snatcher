@@ -43,6 +43,8 @@ The image is rebuilt every Monday with the newest yt-dlp, because YouTube change
 
 The app doesn't sign in to YouTube. It keeps its own list of channels (imported once from Google Takeout's `subscriptions.csv`, or added by link) and reads each channel's public feed of recent videos. Nothing expires and no Google credentials are stored. When you subscribe to a new channel on YouTube, add it on the Channels page too.
 
+When a channel posts several videos on the same day (in the time zone set in Settings), the feed shows them as one stacked card with a "N videos" badge. Tap it to unfold the videos in place; the "1 of 3" badge on any of them folds the stack again.
+
 ## Synology NAS
 
 GitHub builds a ready-made image on every push to `main` and publishes it as `ghcr.io/fgregor88/youtube-snatcher:latest`.

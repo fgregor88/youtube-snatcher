@@ -269,7 +269,7 @@ async def feed_page(request: Request, shorts: bool | None = None):
     ids = {c["id"] for c in channels}
     if shorts is None:
         shorts = settings["show_shorts"]
-    videos, has_more = youtube.merge_feed(_feed["per_channel"], ids, shorts, FIRST_BATCH)
+    videos, has_more = youtube.feed_items(_feed["per_channel"], ids, shorts, FIRST_BATCH)
     channel_meta.want({v["channel_id"] for v in videos}, front=True)
     names = {c["id"]: c.get("title") or c["id"] for c in channels}
     failed = [names[cid] for cid in _feed["failed"] if cid in names]
@@ -295,8 +295,9 @@ async def feed_page(request: Request, shorts: bool | None = None):
     )
 
 
-# Endless feed: the first page has FIRST_BATCH videos; the page then asks for more in
-# batches sized to the screen (see feed.html), never more than MAX_BATCH at once.
+# Endless feed: the first page has FIRST_BATCH items (a video, or a stack of one creator's
+# videos from the same day); the page then asks for more in batches sized to the screen
+# (see feed.html), never more than MAX_BATCH at once.
 FIRST_BATCH = 36
 MAX_BATCH = 60
 
@@ -309,7 +310,7 @@ async def feed_more(
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     ids = {c["id"] for c in channel_store.all()}
-    videos, has_more = youtube.merge_feed(
+    videos, has_more = youtube.feed_items(
         _feed["per_channel"], ids, shorts, max(1, min(MAX_BATCH, limit)), (after_published, after_id)
     )
     resp = templates.TemplateResponse(
