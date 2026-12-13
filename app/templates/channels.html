@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1>Channels</h1>
-    <div class="sub muted">{{ channels|length }} channel{{ "s" if channels|length != 1 }} in your feed</div>
+    <div class="sub muted">{{ channel_total }} channel{{ "s" if channel_total != 1 }} in your feed<span id="fav-sum">{% if favourites %} · {{ favourites|length }} favourite{{ "s" if favourites|length != 1 }}{% endif %}</span></div>
   </div>
 </div>
 {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
@@ -59,18 +59,25 @@
   </div>
 
   <div class="panel">
-    {% if channels %}
-    <div class="search"><svg><use href="#i-search"/></svg><input type="search" id="filter" placeholder="Search {{ channels|length }} channels" autocomplete="off"></div>
-    <ul class="channel-list" id="channel-list">
-      {% for c in channels %}
+    {% if channel_total %}
+    {% macro row(c, fav) %}
       <li data-name="{{ c.title|lower }}">
         <a href="/channel/{{ c.id }}" class="channel-link">{{ avatar(c.title, c.id) }}<span>{{ c.title }}</span></a>
+        <button type="button" class="icon-btn fav-btn{% if fav %} on{% endif %}" data-cid="{{ c.id }}" aria-pressed="{{ 'true' if fav else 'false' }}" title="{% if fav %}Remove from favourites{% else %}Add to favourites{% endif %}" aria-label="Favourite {{ c.title }}"><svg><use href="#i-heart{% if fav %}-fill{% endif %}"/></svg></button>
         <form method="post" action="/channels/remove" onsubmit='return confirm({{ ("Remove " ~ c.title ~ " from your feed?")|tojson }})'>
           <input type="hidden" name="channel_id" value="{{ c.id }}">
-          <button class="icon-btn" title="Remove" aria-label="Remove {{ c.title }}"><svg><use href="#i-trash"/></svg></button>
+          <button class="icon-btn remove-btn" title="Remove" aria-label="Remove {{ c.title }}"><svg><use href="#i-trash"/></svg></button>
         </form>
       </li>
-      {% endfor %}
+    {% endmacro %}
+    <div class="search"><svg><use href="#i-search"/></svg><input type="search" id="filter" placeholder="Search {{ channel_total }} channels" autocomplete="off"></div>
+    <h4 class="list-label" id="fav-label"{% if not favourites %} hidden{% endif %}><svg><use href="#i-heart-fill"/></svg>Favourites</h4>
+    <ul class="channel-list" id="fav-list">
+      {% for c in favourites %}{{ row(c, True) }}{% endfor %}
+    </ul>
+    <h4 class="list-label" id="all-label"{% if not favourites %} hidden{% endif %}>All channels</h4>
+    <ul class="channel-list" id="channel-list">
+      {% for c in others %}{{ row(c, False) }}{% endfor %}
     </ul>
     <p class="muted small" id="no-match" hidden>No channels match.</p>
     {% else %}
@@ -83,12 +90,53 @@
 {% block scripts %}
 <script>
 const f = document.getElementById('filter');
-if (f) f.addEventListener('input', () => {
+const favList = document.getElementById('fav-list');
+const allList = document.getElementById('channel-list');
+function filter() {
+  if (!f) return;
   const q = f.value.trim().toLowerCase(); let n = 0;
-  document.querySelectorAll('#channel-list li').forEach(li => {
+  document.querySelectorAll('.channel-list li').forEach(li => {
     const hit = !q || li.dataset.name.includes(q); li.hidden = !hit; n += hit;
   });
   document.getElementById('no-match').hidden = n > 0;
+}
+if (f) f.addEventListener('input', filter);
+
+// Favourites (♥) sit at the top of the list, in their own group.
+function placeIn(list, li) {
+  const after = [...list.children].find(x => x.dataset.name.localeCompare(li.dataset.name) > 0);
+  list.insertBefore(li, after || null);
+}
+function updateLabels() {
+  const n = favList.children.length;
+  document.getElementById('fav-label').hidden = !n;
+  document.getElementById('all-label').hidden = !n;
+  document.getElementById('fav-sum').textContent = n ? ` · ${n} favourite${n === 1 ? '' : 's'}` : '';
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.fav-btn');
+  if (!b) return;
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  b.disabled = true;
+  try {
+    const r = await fetch('/api/favourite/' + b.dataset.cid, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on}),
+    });
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) throw new Error();
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = on ? 'Remove from favourites' : 'Add to favourites';
+    b.querySelector('use').setAttribute('href', on ? '#i-heart-fill' : '#i-heart');
+    const li = b.closest('li');
+    placeIn(on ? favList : allList, li);
+    updateLabels();
+    toast(on ? 'Added to favourites' : 'Removed from favourites');
+  } catch {
+    toast('Couldn’t change favourites');
+  } finally {
+    b.disabled = false;
+  }
 });
 </script>
 {% endblock %}

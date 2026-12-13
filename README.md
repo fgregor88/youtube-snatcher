@@ -37,6 +37,10 @@ Most behaviour is set on the app's **Settings** page (saved in `/data/settings.j
 
 Everything the app stores (channel list, download list, session key, and by default the videos) lives in the `/data` volume. Videos are saved as `downloads/<channel>/<title> [<id>].mp4`.
 
+## Favourite channels
+
+Tap the ♥ on a channel's page, or next to it on the Channels page, to make it a favourite. Favourites are listed first on the Channels page and get a small ♥ on their feed cards. The feed's **♥ Favourites** button shows only favourite channels, Shorts included, with a count of videos that arrived since you last opened it. The feed remembers which view you used last. Saved in `/data/favourites.json`, so every device sees the same favourites.
+
 ## Keep vs. Watch once
 
 Every download starts in **Watch once** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Keep** in the player or on the Downloads page and a video is never cleaned up. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap. When this feature first starts, existing downloads get a fresh clock from that moment.
