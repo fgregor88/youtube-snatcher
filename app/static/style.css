@@ -105,6 +105,11 @@ main {
   background: var(--accent); color: var(--accent-text); font-size: .7rem; font-weight: 700;
   display: inline-flex; align-items: center; justify-content: center;
 }
+/* Downloads tab while something downloads: the arrow keeps dropping and the count shows. */
+.tab.busy svg { color: var(--accent); animation: dl-drop 1.2s ease-in-out infinite; }
+@keyframes dl-drop { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2px); } }
+@media (prefers-reduced-motion: reduce) { .tab.busy svg { animation: none; } }
+.pill[hidden] { display: none; }
 .logout { margin: 0; }
 
 @media (max-width: 720px) {

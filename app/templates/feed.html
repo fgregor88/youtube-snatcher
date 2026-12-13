@@ -122,7 +122,7 @@ document.addEventListener('submit', async e => {
     a.className = 'btn dl-btn queued'; a.href = '/downloads'; a.title = 'Downloading';
     a.innerHTML = '<span class="spinner"></span>';
     f.replaceWith(a);
-    toast('Added to downloads');
+    toast('Added to downloads'); window.watchDownloads?.();
   } catch {
     b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>';
     toast('Couldn’t add the download');
