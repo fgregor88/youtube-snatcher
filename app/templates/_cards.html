@@ -6,7 +6,7 @@
       <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
         <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
         {% if v.is_short and not count %}<span class="badge left">Short</span>{% endif %}
-        {% if v.duration %}<span class="badge">{{ v.duration }}</span>{% endif %}
+        {% if v.duration %}<span class="badge">{{ v.duration }}</span>{% elif not v.is_short %}<span class="badge" data-duration-for="{{ v.id }}" hidden></span>{% endif %}
       </a>
       <div class="card-body">
         <a href="/channel/{{ v.channel_id }}" class="avatar-link" aria-label="{{ v.channel }}">{{ avatar(v.channel, v.channel_id) }}</a>

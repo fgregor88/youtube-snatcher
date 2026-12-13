@@ -27,6 +27,8 @@ USER_AGENT = "Mozilla/5.0 (compatible; YouTubeSnatcher/1.0)"
 AVATAR_WORKERS = 4
 AVATAR_PAUSE = 0.3
 AVATAR_RETRY_SECONDS = 6 * 3600
+DURATION_RETRY_SECONDS = 600
+DURATIONS_KEEP = 30000
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 _OG_IMAGE = re.compile(r'<meta property="og:image" content="([^"]+)"')
 _JSON_AVATAR = re.compile(r'"channelMetadataRenderer":\{.{0,4000}?"avatar":\{"thumbnails":\[\{"url":"(https://yt3[^"]+)"', re.S)
@@ -108,6 +110,14 @@ class ChannelMeta:
         self._aqueued: set[str] = set()
         self._awake = threading.Event()
         self._atried: dict[str, float] = {}
+        # Video lengths seen on channel pages ({video id: "12:34"}), kept so the feed can show
+        # them: the channel feeds the main list comes from don't include a video's length.
+        self.durations_path = data_dir / "durations.json"
+        try:
+            self.durations: dict[str, str] = json.loads(self.durations_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.durations = {}
+        self._dtried: dict[str, float] = {}
         for _ in range(WORKERS):
             threading.Thread(target=self._worker, daemon=True).start()
         for _ in range(AVATAR_WORKERS):
@@ -126,6 +136,52 @@ class ChannelMeta:
 
     def has_avatar(self, cid: str) -> bool:
         return bool(cid) and cid in self._have
+
+    def duration(self, vid: str) -> str:
+        return self.durations.get(vid, "")
+
+    def _remember_durations(self, videos: list[dict]):
+        new = {v["id"]: v["duration"] for v in videos if v.get("duration") and self.durations.get(v["id"]) != v["duration"]}
+        if not new:
+            return
+        with self._lock:
+            self.durations.update(new)
+            if len(self.durations) > DURATIONS_KEEP:  # oldest entries first (dicts keep insertion order)
+                self.durations = dict(list(self.durations.items())[-DURATIONS_KEEP:])
+            tmp = self.durations_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.durations), encoding="utf-8")
+            tmp.replace(self.durations_path)
+
+    def want_durations(self, missing: dict[str, str]):
+        """missing = {channel id: publish time (ISO) of its newest video without a length}.
+
+        Re-reads a channel's Videos tab (the same single request as its details) only when that
+        video came out after the channel was last read, and at most every few minutes. Videos
+        that have no length even then (live streams, premieres) are left alone.
+        """
+        now = time.time()
+        due = []
+        for cid, published in missing.items():
+            try:
+                pub = datetime.fromisoformat(published).timestamp()
+            except (TypeError, ValueError):
+                continue
+            if self.get(cid).get("fetched_at", 0) > pub or now - self._dtried.get(cid, 0) < DURATION_RETRY_SECONDS:
+                continue
+            self._dtried[cid] = now
+            due.append(cid)
+        if not due:
+            return
+        with self._lock:
+            for cid in reversed(due):
+                if cid in self._queued:
+                    try:
+                        self._queue.remove(cid)
+                    except ValueError:
+                        pass
+                self._queued.add(cid)
+                self._queue.appendleft(cid)
+        self._wake.set()
 
     # ------------------------------------------------------------ background filling
 
@@ -264,6 +320,7 @@ class ChannelMeta:
             except OSError:
                 meta["avatar_file"] = self.get(cid).get("avatar_file", False)
         videos = [v for v in (_video_from_entry(e, cid, title) for e in info.get("entries") or [] if e) if v]
+        self._remember_durations(videos)
         with self._lock:
             self.data[cid] = meta
             self._recent_videos[cid] = (time.time(), videos)
@@ -284,4 +341,5 @@ class ChannelMeta:
         title = self.get(cid).get("title") or info.get("channel") or ""
         entries = [e for e in info.get("entries") or [] if e]
         videos = [v for v in (_video_from_entry(e, cid, title) for e in entries[:count]) if v]
+        self._remember_durations(videos)
         return videos, len(entries) > count
