@@ -1,0 +1,160 @@
+{# "Keep in…" panel: keep a video and file it in categories by typing, not by clicking through a tree.
+   Open it with openKeepSheet(jobId, {keep: true}). Fires a "keep:changed" event on document when it closes
+   after something changed (detail = the video's new keep state). #}
+<dialog class="sheet keep-sheet" id="keep-sheet" aria-labelledby="ks-title">
+  <div class="ks-head">
+    <h3 id="ks-title">Keep in…</h3>
+    <span class="ks-status" id="ks-status"></span>
+  </div>
+  <div class="search ks-search">
+    <svg><use href="#i-search"/></svg>
+    <input type="search" id="ks-q" placeholder="Type to find or make a category" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="done">
+  </div>
+  <div class="ks-body" id="ks-body"></div>
+  <div class="sheet-actions ks-actions">
+    <button type="button" class="btn-ghost" id="ks-unkeep" hidden>Move back to Watch once</button>
+    <button type="button" class="btn-primary ks-done" id="ks-done">Done</button>
+  </div>
+</dialog>
+<script>
+(function () {
+  const d = document.getElementById('keep-sheet');
+  const q = document.getElementById('ks-q'), body = document.getElementById('ks-body');
+  const statusEl = document.getElementById('ks-status'), unkeepBtn = document.getElementById('ks-unkeep');
+  let job = null, data = null, changed = false, busy = false;
+  const context = window.KEEP_CONTEXT || '';  // the category page you're on, if any
+
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const segText = c => (c.emoji ? c.emoji + ' ' : '') + c.name;
+  const pathText = crumbs => crumbs.map(segText).join(' › ');
+  // Long paths shorten to "Music › … › Speed", like everywhere else in the app.
+  const shortText = crumbs => crumbs.length > 3 ? [segText(crumbs[0]), '…', segText(crumbs[crumbs.length - 1])].join(' › ') : pathText(crumbs);
+  const byId = id => data.categories.find(c => c.id === id);
+  const isFiled = id => data.filed.some(f => f.id === id);
+
+  // Full path, with the typed letters in bold on the category's own name.
+  function pathHtml(crumbs, query) {
+    return crumbs.map((c, i) => {
+      let name = esc(c.name);
+      if (query && i === crumbs.length - 1) {
+        const at = c.name.toLowerCase().indexOf(query.toLowerCase());
+        if (at >= 0) name = esc(c.name.slice(0, at)) + '<b>' + esc(c.name.slice(at, at + query.length)) + '</b>' + esc(c.name.slice(at + query.length));
+      }
+      return (i ? '<span class="sep">›</span>' : '') + (c.emoji ? `<span class="emo">${esc(c.emoji)}</span> ` : '') + name;
+    }).join('');
+  }
+
+  function row(c, query) {
+    return `<label class="ks-row"><span class="ks-path">${pathHtml(c.crumbs, query)}</span>
+      <input type="checkbox" data-cat="${c.id}" ${isFiled(c.id) ? 'checked' : ''}><span class="ks-check" aria-hidden="true"></span></label>`;
+  }
+
+  function showStatus() {
+    statusEl.innerHTML = data.kept ? '<svg><use href="#i-star-fill"/></svg>Kept' : '';
+    unkeepBtn.hidden = !data.kept;
+  }
+
+  function render() {
+    const query = q.value.trim(), ql = query.toLowerCase();
+    let html = '';
+    if (query) {
+      const matches = data.categories.filter(c => c.crumbs[c.crumbs.length - 1].name.toLowerCase().includes(ql))
+        .sort((a, b) => a.crumbs.length - b.crumbs.length);
+      if (matches.length) html += '<h4>Matches</h4>' + matches.map(c => row(c, query)).join('');
+      // "+ New … inside": inside the first match's parent, or the category page you came from.
+      const guess = matches.length ? (matches[0].crumbs.length > 1 ? matches[0].crumbs[matches[0].crumbs.length - 2].id : '')
+        : (byId(context) ? context : '');
+      const opts = ['<option value="">Top level</option>'].concat(data.categories.map(c =>
+        `<option value="${c.id}" ${c.id === guess ? 'selected' : ''}>${esc(shortText(c.crumbs))}</option>`)).join('');
+      html += `<div class="ks-new"><button type="button" class="ks-new-btn" id="ks-new"><svg><use href="#i-plus"/></svg>New “${esc(query)}”</button>
+        <span class="ks-inside">inside <span class="ks-select"><select id="ks-parent" aria-label="Make it inside">${opts}</select></span></span></div>`;
+    } else {
+      const filed = data.filed.map(f => byId(f.id)).filter(Boolean);
+      if (filed.length) html += '<h4>Filed in</h4>' + filed.map(c => row(c)).join('');
+      const recent = data.recent.filter(id => !isFiled(id)).map(byId).filter(Boolean);
+      if (recent.length) html += '<h4>Used recently</h4><div class="ks-recent">' + recent.map(c =>
+        `<button type="button" class="ks-chip" data-cat="${c.id}" title="${esc(pathText(c.crumbs))}">${esc(shortText(c.crumbs))}</button>`).join('') + '</div>';
+      const rest = data.categories.filter(c => !isFiled(c.id));
+      if (rest.length) html += `<h4>${filed.length ? 'Other categories' : 'All categories'}</h4>` + rest.map(c => row(c)).join('');
+      if (!data.categories.length) html += `<p class="ks-hint">Optional: type a name above to make your first category, for example <b>🎸 Guitar</b>.
+        Later you can make categories inside it, like <b>Alternate picking</b>. A video can be in several.</p>`;
+    }
+    body.innerHTML = html;
+  }
+
+  async function post(url, payload) {
+    const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+    if (!r.ok) throw new Error();
+    return r.json();
+  }
+
+  async function file(payload) {
+    if (busy) return; busy = true;
+    try {
+      const s = await post(`/api/keep/${job}/file`, payload);
+      if (payload.name) {  // a new category: reload the list so it shows up with its full path
+        Object.assign(data, await (await fetch(`/api/keep/${job}`)).json());
+        q.value = '';
+        toast('Made “' + pathText(byId(s.category)?.crumbs || []) + '”');
+      } else Object.assign(data, s);
+      if (payload.on !== false && !data.recent.includes(s.category)) data.recent.unshift(s.category);
+      changed = true; showStatus(); render();
+    } catch { toast('Couldn’t save that. Check the connection and try again.'); render(); }
+    busy = false;
+  }
+
+  body.addEventListener('change', e => {
+    const cb = e.target.closest('input[data-cat]');
+    if (cb) file({category: cb.dataset.cat, on: cb.checked});
+  });
+  body.addEventListener('click', e => {
+    const chip = e.target.closest('.ks-chip');
+    if (chip) file({category: chip.dataset.cat, on: true});
+    if (e.target.closest('#ks-new')) file({name: q.value.trim(), parent: document.getElementById('ks-parent').value});
+  });
+  q.addEventListener('input', render);
+  q.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const query = q.value.trim();
+    if (!query) { close(); return; }
+    // Enter: tick the category with exactly this name, or make it.
+    const m = query.match(/^(\S{1,8})\s+(.+)$/);
+    const name = (m && !/[\p{L}\p{N}]/u.test(m[1]) ? m[2] : query).toLowerCase();  // "🎸 Guitar" -> "guitar"
+    const exact = data.categories.find(c => c.crumbs[c.crumbs.length - 1].name.toLowerCase() === name);
+    if (exact) { if (!isFiled(exact.id)) file({category: exact.id, on: true}); q.value = ''; render(); }
+    else document.getElementById('ks-new')?.click();
+  });
+
+  unkeepBtn.addEventListener('click', async () => {
+    try {
+      Object.assign(data, await post(`/api/keep/${job}`, {keep: false}));
+      changed = true; close();
+      toast('Moved back to Watch once');
+    } catch { toast('Couldn’t save that. Check the connection and try again.'); }
+  });
+
+  function close() { if (d.open) d.close(); }
+  document.getElementById('ks-done').addEventListener('click', close);
+  d.addEventListener('click', e => { if (e.target === d) close(); });  // tap outside
+  d.addEventListener('close', () => {
+    if (changed) document.dispatchEvent(new CustomEvent('keep:changed', {detail: {job, state: data}}));
+  });
+
+  // iPhone: keep the panel above the on-screen keyboard.
+  const fit = () => { if (window.visualViewport) d.style.maxHeight = (window.visualViewport.height - 24) + 'px'; };
+  window.visualViewport?.addEventListener('resize', fit);
+
+  window.openKeepSheet = async function (jobId, opts = {}) {
+    job = jobId; changed = false; q.value = '';
+    try {
+      if (opts.keep) { await post(`/api/keep/${job}`, {keep: true}); changed = true; }
+      data = await (await fetch(`/api/keep/${job}`)).json();
+    } catch { toast('Couldn’t reach the NAS. Try again.'); return; }
+    showStatus(); render(); fit();
+    d.showModal();
+    body.scrollTop = 0;
+    if (matchMedia('(hover: hover)').matches) q.focus(); else q.blur();  // no keyboard popping up on iPhone
+  };
+})();
+</script>

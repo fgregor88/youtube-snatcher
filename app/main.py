@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import channel_meta as channel_meta_mod, description as description_mod, downloads, settings as settings_mod, unsubscribe, youtube
+from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, settings as settings_mod, unsubscribe, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -84,6 +84,7 @@ if settings["cleanup_floor"] is None:
 download_manager = downloads.DownloadManager(
     DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads"))), settings
 )
+categories = categories_mod.Categories(DATA_DIR / "categories.json")
 templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
 templates.env.globals["has_avatar"] = channel_meta.has_avatar
@@ -712,7 +713,8 @@ async def api_downloads_status(request: Request):
 
 @app.get("/downloads", response_class=HTMLResponse)
 async def downloads_page(
-    request: Request, msg: str = "", err: str = "", since: float | None = None, tab: str = "watch"
+    request: Request, msg: str = "", err: str = "", since: float | None = None, tab: str = "watch",
+    cat: str = "", q: str = "", sort: str = "",
 ):
     if not _logged_in(request):
         return _login_redirect()
@@ -732,6 +734,9 @@ async def downloads_page(
     deleted = download_manager.recently_deleted()
     cleaned_since = [d for d in deleted if d.get("reason") == "auto" and d.get("deleted_at", 0) > seen_before]
     disk = download_manager.disk_usage()
+    tab = "keep" if tab == "keep" or cat or q else "watch"
+    if cat and not categories.get(cat):
+        cat = ""  # deleted meanwhile: show the top of Keep
     return templates.TemplateResponse(
         request,
         "downloads.html",
@@ -739,7 +744,7 @@ async def downloads_page(
             "active": sorted((j for j in jobs if j["status"] in ("queued", "downloading")), key=lambda j: (j["status"] != "downloading", j["added_at"])),
             "failed": [j for j in jobs if j["status"] == "failed"],
             "done": done,
-            "tab": "keep" if tab == "keep" else "watch",
+            "tab": tab,
             "kept": kept,
             "watch_once": watch_once,
             "leaving": leaving,
@@ -756,21 +761,109 @@ async def downloads_page(
             "disk": disk,
             "new_ids": new_ids,
             "seen_before": seen_before,
+            "here": _downloads_url(tab, cat=cat, q=q.strip(), sort=sort),
             "msg": msg,
             "err": err,
+            **(_keep_context(kept, cat, q.strip(), sort) if tab == "keep" else {}),
         },
     )
 
 
+# ---------------------------------------------------------------- keep categories
+
+
+def _crumbs(cid: str, below: str | None = None) -> list[dict]:
+    """A category's path as [{id, name, emoji}], optionally only the part below another category."""
+    path = categories.path(cid)
+    if below:
+        ids = [c["id"] for c in path]
+        path = path[ids.index(below) + 1:] if below in ids else path
+    return [{"id": c["id"], "name": c["name"], "emoji": c.get("emoji", "")} for c in path]
+
+
+def _keep_sort(jobs: list[dict], sort: str) -> list[dict]:
+    if sort == "az":
+        return sorted(jobs, key=lambda j: (j.get("title") or "").lower())
+    if sort == "newest":
+        return sorted(jobs, key=lambda j: j.get("kept_at") or 0, reverse=True)
+    # "Recently practised": last played first, never played ones after that (newest kept first).
+    return sorted(jobs, key=lambda j: (j.get("position_at") or 0, j.get("kept_at") or 0), reverse=True)
+
+
+def _keep_context(kept: list[dict], cat: str, q: str, sort: str) -> dict:
+    """Everything the Keep tab needs: categories, tags saying where each video is filed, search results."""
+    by_vid = {j["video_id"]: j for j in kept}
+    cat_ids = set(categories.cats)
+    sort = sort if sort in ("practised", "newest", "az") else "practised"
+
+    def info(c: dict) -> dict:
+        vids = [v for v in categories.videos_in(categories.subtree(c["id"])) if v in by_vid]
+        thumbs = [j["thumbnail"] for j in sorted((by_vid[v] for v in vids), key=lambda j: j.get("kept_at") or 0, reverse=True)[:4]]
+        return {"cat": c, "count": len(vids), "subs": len(categories.children(c["id"])), "thumbs": thumbs,
+                "size": sum(by_vid[v].get("size") or 0 for v in vids), "crumbs": _crumbs(c["id"])}
+
+    def tags_for(jobs: list[dict], within: str | None) -> dict:
+        """Where each video is filed. On a category page only the places below it, shown relative to it."""
+        inside = categories.subtree(within) if within else cat_ids
+        out = {}
+        for j in jobs:
+            out[j["id"]] = [_crumbs(c, within) for c in categories.of_video(j["video_id"]) if c in inside and c != within]
+        return out
+
+    ctx: dict = {"sort": sort, "q": q, "cat": None, "has_categories": bool(cat_ids)}
+    if q:
+        ql = q.lower()
+        cats = [c for c in categories.cats.values() if ql in c["name"].lower()]
+        cats.sort(key=lambda c: (len(categories.path(c["id"])), c["name"].lower()))
+
+        def hit(j):
+            names = " ".join(categories.cats[c]["name"] for c in categories.of_video(j["video_id"]))
+            return ql in f'{j.get("title", "")} {j.get("channel", "")} {names}'.lower()
+        videos = _keep_sort([j for j in kept if hit(j)], sort)
+        ctx.update(found_cats=[info(c) for c in cats], videos=videos, tags=tags_for(videos, None))
+    elif cat:
+        c = categories.get(cat)
+        vids = categories.videos_in(categories.subtree(cat))
+        videos = _keep_sort([by_vid[v] for v in vids if v in by_vid], sort)
+        ctx.update(
+            cat=c, info=info(c), crumbs=_crumbs(cat), tiles=[info(k) for k in categories.children(cat)],
+            videos=videos, tags=tags_for(videos, cat),
+            # For the edit sheet: where it can move or merge to (not into itself or anything inside it).
+            targets=[r for r in categories.all_paths() if r["id"] not in categories.subtree(cat)],
+        )
+    else:
+        practising = [j for j in kept if (j.get("position") or 0) > 0]
+        practising.sort(key=lambda j: j.get("position_at") or 0, reverse=True)
+        practising = practising[:8]
+        unfiled = [j for j in kept if not any(c in cat_ids for c in categories.of_video(j["video_id"]))]
+        videos = _keep_sort(unfiled, sort) if cat_ids else kept
+        ctx.update(
+            tiles=[info(k) for k in categories.children(None)], practising=practising,
+            practising_where={j["id"]: [_crumbs(c) for c in categories.of_video(j["video_id"])][:1] for j in practising},
+            videos=videos, tags={},
+        )
+    return ctx
+
+
 def _downloads_url(tab: str = "", anchor: str = "", **params) -> str:
-    if tab == "keep":
-        params["tab"] = "keep"
+    if tab == "keep" and not params.get("cat") and not params.get("q"):
+        params = {"tab": "keep", **params}
+    if params.get("sort") == "practised":
+        params.pop("sort")
     q = urlencode({k: v for k, v in params.items() if v})
     return "/downloads" + (f"?{q}" if q else "") + (f"#{anchor}" if anchor else "")
 
 
+def _back_to(back: str, tab: str = "", **params) -> str:
+    """Where a form on the Downloads page returns to (the same tab or category page)."""
+    if back.startswith("/downloads") and "//" not in back and "\\" not in back:
+        q = urlencode({k: v for k, v in params.items() if v})
+        return back + (("&" if "?" in back else "?") + q if q else "")
+    return _downloads_url(tab, **params)
+
+
 @app.post("/downloads/{job_id}/keep")
-async def keep_download(request: Request, job_id: str, keep: str = Form("1"), tab: str = Form("")):
+async def keep_download(request: Request, job_id: str, keep: str = Form("1"), tab: str = Form(""), back: str = Form("")):
     """☆ Keep / un-keep from the Downloads page (a plain form, so it works everywhere)."""
     if not _logged_in(request):
         return _login_redirect()
@@ -778,7 +871,16 @@ async def keep_download(request: Request, job_id: str, keep: str = Form("1"), ta
     msg = ""
     if job:
         msg = "Kept. It won’t be cleaned up." if keep == "1" else "Moved back to Watch once, with a fresh clock."
-    return RedirectResponse(_downloads_url(tab, msg=msg), status_code=303)
+    return RedirectResponse(_back_to(back, tab, msg=msg), status_code=303)
+
+
+def _keep_state(job: dict) -> dict:
+    """What the player and the Keep panel show about a video: kept or not, and where it is filed."""
+    return {
+        "kept": bool(job.get("kept")),
+        "cleanup": download_manager.cleanup_info(job),
+        "filed": [{"id": c, "crumbs": _crumbs(c)} for c in categories.of_video(job["video_id"])],
+    }
 
 
 @app.post("/api/keep/{job_id}")
@@ -793,8 +895,106 @@ async def api_keep(request: Request, job_id: str):
     job = download_manager.set_kept(job_id, keep)
     if not job:
         return JSONResponse({"error": "not found"}, status_code=404)
-    info = download_manager.cleanup_info(job)
-    return {"kept": bool(job.get("kept")), "cleanup": info}
+    return _keep_state(job)
+
+
+@app.get("/api/keep/{job_id}")
+async def api_keep_panel(request: Request, job_id: str):
+    """Everything the "Keep in…" panel needs: all categories with full paths, recent ones, where it is filed."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    job = download_manager.get(job_id)
+    if not job:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return {
+        **_keep_state(job),
+        "categories": [{"id": r["id"], "crumbs": _crumbs(r["id"])} for r in categories.all_paths()],
+        "recent": categories.recent(),
+    }
+
+
+async def _json_body(request: Request) -> dict:
+    try:
+        body = json.loads(await request.body() or b"{}")
+        return body if isinstance(body, dict) else {}
+    except ValueError:
+        return {}
+
+
+@app.post("/api/keep/{job_id}/file")
+async def api_file(request: Request, job_id: str):
+    """File a video in a category (or take it out). Filing a video also keeps it.
+    Send {"category": id, "on": true}, or {"name": "…", "parent": id} to make a new category and file it there."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    job = download_manager.get(job_id)
+    if not job:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    body = await _json_body(request)
+    on = bool(body.get("on", True))
+    cid = str(body.get("category") or "")
+    if body.get("name"):
+        c = categories.create(str(body["name"]), str(body.get("parent") or "") or None)
+        if not c:
+            return JSONResponse({"error": "empty name"}, status_code=400)
+        cid, on = c["id"], True
+    if not categories.file(job["video_id"], cid, on):
+        return JSONResponse({"error": "no such category"}, status_code=404)
+    if on and not job.get("kept"):
+        job = download_manager.set_kept(job_id, True) or job
+    return {**_keep_state(job), "category": cid}
+
+
+@app.post("/categories/new")
+async def new_category(request: Request, name: str = Form(""), parent: str = Form("")):
+    if not _logged_in(request):
+        return _login_redirect()
+    c = categories.create(name, parent or None)
+    if not c:
+        return RedirectResponse(_downloads_url("keep", cat=parent), status_code=303)
+    return RedirectResponse(_downloads_url("keep", cat=c["id"]), status_code=303)
+
+
+@app.post("/categories/{cid}/edit")
+async def edit_category(request: Request, cid: str, name: str = Form(""), emoji: str = Form("")):
+    if not _logged_in(request):
+        return _login_redirect()
+    ok = categories.edit(cid, name, emoji)
+    return RedirectResponse(_downloads_url("keep", cat=cid, msg="Saved." if ok else ""), status_code=303)
+
+
+@app.post("/categories/{cid}/move")
+async def move_category(request: Request, cid: str, parent: str = Form("")):
+    if not _logged_in(request):
+        return _login_redirect()
+    ok = categories.move(cid, parent or None)
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": ok}
+    return RedirectResponse(_downloads_url("keep", cat=cid, msg="Moved." if ok else "",
+                                           err="" if ok else "Can’t move a category inside itself."), status_code=303)
+
+
+@app.post("/categories/{cid}/merge")
+async def merge_category(request: Request, cid: str, into: str = Form(...)):
+    if not _logged_in(request):
+        return _login_redirect()
+    c = categories.get(cid)
+    ok = categories.merge(cid, into)
+    if not ok:
+        return RedirectResponse(_downloads_url("keep", cat=cid, err="Couldn’t merge those two."), status_code=303)
+    return RedirectResponse(_downloads_url("keep", cat=into, msg=f"Merged “{c['name']}” into this one."), status_code=303)
+
+
+@app.post("/categories/{cid}/delete")
+async def delete_category(request: Request, cid: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    c = categories.get(cid)
+    parent = c.get("parent") if c else None
+    categories.delete(cid)
+    msg = f"Deleted “{c['name']}”. Its videos are still kept" + (" and now sit one level up." if parent else ".") if c else ""
+    return RedirectResponse(_downloads_url("keep", cat=parent or "", msg=msg), status_code=303)
+
 
 
 @app.post("/downloads/redownload")
@@ -818,11 +1018,11 @@ async def forget_deleted(request: Request, video_id: str = Form(...)):
 
 
 @app.post("/downloads/{job_id}/delete")
-async def delete_download(request: Request, job_id: str, tab: str = Form("")):
+async def delete_download(request: Request, job_id: str, tab: str = Form(""), back: str = Form("")):
     if not _logged_in(request):
         return _login_redirect()
     download_manager.delete(job_id)
-    return RedirectResponse(_downloads_url(tab), status_code=303)
+    return RedirectResponse(_back_to(back, tab), status_code=303)
 
 
 @app.post("/downloads/{job_id}/retry")
@@ -845,7 +1045,8 @@ async def watch_page(request: Request, job_id: str):
     description = download_manager.description(job)
     return templates.TemplateResponse(
         request, "watch.html",
-        {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job)},
+        {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
+         "filed": _keep_state(job)["filed"]},
     )
 
 

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import avatar %}
+{% from "_keep.html" import trail, folder %}
 {% set section = "downloads" %}
 {% block content %}
 <div class="page-head">
@@ -69,7 +70,7 @@
 </section>
 {% endif %}
 
-{% macro dl_card(j, tab) %}
+{% macro dl_card(j, tab, tags=none) %}
   {% set c = cleanup.get(j.id) %}
   <article class="card">
     <a href="/watch/{{ j.id }}" class="thumb">
@@ -86,6 +87,9 @@
       <div class="card-text">
         <h3 class="card-title"><a href="/watch/{{ j.id }}">{{ j.title }}</a></h3>
         <div class="card-meta">{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>
+        {% if tags %}
+        <div class="chips">{% for t in tags %}<a class="chip filed-tag" href="/downloads?cat={{ t[-1].id }}" title="Filed in {% for c in t %}{{ c.name }}{% if not loop.last %} › {% endif %}{% endfor %}"><svg><use href="#i-folder"/></svg>{{ trail(t) }}</a>{% endfor %}</div>
+        {% endif %}
         {% if c and c.on %}
         <div class="chips">
           {% if c.soon %}
@@ -98,17 +102,17 @@
         {% endif %}
         <div class="card-actions">
           <form method="post" action="/downloads/{{ j.id }}/keep">
-            <input type="hidden" name="tab" value="{{ tab }}">
+            <input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="back" value="{{ here }}">
             {% if j.kept %}
             <input type="hidden" name="keep" value="0">
-            <button class="btn-keep on" title="Kept forever. Tap to move it back to Watch once."><svg><use href="#i-star-fill"/></svg>Kept</button>
+            <button class="btn-keep on" data-keep-open="{{ j.id }}" title="Kept forever. Tap to file it in categories or move it back to Watch once."><svg><use href="#i-star-fill"/></svg>Kept</button>
             {% else %}
             <input type="hidden" name="keep" value="1">
-            <button class="btn-keep" title="Keep forever: never cleaned up"><svg><use href="#i-star"/></svg>Keep</button>
+            <button class="btn-keep" data-keep-open="{{ j.id }}" data-keep-new title="Keep forever: never cleaned up"><svg><use href="#i-star"/></svg>Keep</button>
             {% endif %}
           </form>
           <a class="btn btn-ghost" href="/media/{{ j.id }}?save=1"><svg><use href="#i-save"/></svg>Save</a>
-          <form method="post" action="/downloads/{{ j.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')"><input type="hidden" name="tab" value="{{ tab }}"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
+          <form method="post" action="/downloads/{{ j.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')"><input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="back" value="{{ here }}"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
         </div>
       </div>
     </div>
@@ -122,16 +126,7 @@
 </nav>
 
 {% if tab == "keep" %}
-  <p class="tab-hint muted">Kept videos are never cleaned up. Tap ★ Kept to move one back to Watch once.</p>
-  {% if kept %}
-  <div class="grid">{% for j in kept %}{{ dl_card(j, "keep") }}{% endfor %}</div>
-  {% else %}
-  <div class="empty">
-    <svg><use href="#i-star"/></svg>
-    <h3>Nothing kept yet</h3>
-    <p>Tap ☆ Keep on a video (here or in the player) and it stays forever. Everything else cleans itself up after you’ve watched it.</p>
-  </div>
-  {% endif %}
+  {% include "_keep_tab.html" %}
 {% else %}
   {% if cleanup_on %}
   <p class="tab-hint muted">Cleans itself up: {{ settings_days.finished }} day{{ "s" if settings_days.finished != 1 }} after you finish a video, {{ settings_days.partway }} days after you stop partway, {{ settings_days.new }} days if you never start it. <a class="link" href="/settings#cleanup">Change</a></p>
@@ -190,6 +185,7 @@
 {% endblock %}
 
 {% block scripts %}
+{% include "_keep_sheet.html" %}
 <script>
 // Accept several links at once (pasted with spaces or new lines) and use a plain text field so
 // that pasting more than one link isn't rejected as an invalid URL.
@@ -201,7 +197,8 @@ document.getElementById('paste-form').addEventListener('submit', e => {
 // NEW marks stay while the page refreshes itself after a download finishes, and clear on a
 // normal reload or the next visit. Drop the helper part of the address so a manual reload clears them.
 const SEEN_BEFORE = {{ seen_before | tojson }};
-if (/[?&](since|msg)=/.test(location.search)) history.replaceState(null, '', {{ ('/downloads?tab=keep' if tab == 'keep' else '/downloads') | tojson }} + location.hash);
+const HERE = {{ here | tojson }};
+if (/[?&](since|msg|err)=/.test(location.search)) history.replaceState(null, '', HERE + location.hash);
 
 // Live progress: poll while anything is queued or downloading; reload when something finishes.
 const activeIds = () => [...document.querySelectorAll('#active-list .job')].map(e => e.dataset.id);
@@ -212,7 +209,7 @@ async function poll() {
     const byId = Object.fromEntries(jobs.map(j => [j.id, j]));
     for (const id of activeIds()) {
       const j = byId[id];
-      if (!j || !['queued', 'downloading'].includes(j.status)) { location.replace(`/downloads?since=${SEEN_BEFORE}{{ '&tab=keep' if tab == 'keep' else '' }}`); return; }
+      if (!j || !['queued', 'downloading'].includes(j.status)) { location.replace(HERE + (HERE.includes('?') ? '&' : '?') + `since=${SEEN_BEFORE}`); return; }
       const el = document.querySelector(`.job[data-id="${id}"]`);
       el.querySelector('.bar div').style.width = (j.progress || 0) + '%';
       el.querySelector('.status').textContent = j.status === 'queued' ? 'Waiting in queue'
@@ -222,6 +219,91 @@ async function poll() {
   setTimeout(poll, 1500);
 }
 setTimeout(poll, 1500);
+
+// ☆ Keep / ★ Kept on a card: keep it (if it isn't yet) and open the "Keep in…" panel to file it.
+// Without JavaScript the button still works as a plain form.
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-keep-open]');
+  if (!b) return;
+  e.preventDefault();
+  openKeepSheet(b.dataset.keepOpen, {keep: b.hasAttribute('data-keep-new')});
+});
+document.addEventListener('keep:changed', () => location.replace(HERE + location.hash));
+
+// Category page: the Edit panel (rename, move, merge, delete).
+(function () {
+  const d = document.getElementById('cat-edit');
+  if (!d) return;
+  document.getElementById('cat-edit-open').onclick = () => d.showModal();
+  document.getElementById('cat-edit-close').onclick = () => d.close();
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+})();
+
+// "+ New category" tile: put the cursor in the name box when it opens.
+document.querySelectorAll('details.folder-new').forEach(det => det.addEventListener('toggle', () => {
+  if (det.open) det.querySelector('input[name=name]').focus();
+}));
+
+// Search kept videos & categories as you type.
+(function () {
+  const input = document.getElementById('keep-q');
+  if (!input) return;
+  let timer, last = input.value;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = input.value.trim();
+      if (q === last) return;
+      last = q;
+      const url = q ? '/downloads?' + new URLSearchParams({tab: 'keep', q}) : '/downloads?tab=keep';
+      try {
+        const html = await (await fetch(url)).text();
+        const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('keep-results');
+        if (fresh && input.value.trim() === q) {
+          document.getElementById('keep-results').replaceWith(fresh);
+          history.replaceState(null, '', url);
+        }
+      } catch {}
+    }, 250);
+  });
+})();
+
+// PC: drag a folder onto another folder (or onto the path at the top) to move it there.
+(function () {
+  let dragged = null;
+  document.addEventListener('dragstart', e => {
+    const f = e.target.closest?.('.folder[data-cat]');
+    if (!f) return;
+    dragged = f.dataset.cat;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', dragged);
+    f.classList.add('dragging');
+  });
+  document.addEventListener('dragend', () => {
+    dragged = null;
+    document.querySelectorAll('.dragging, .drop-here').forEach(el => el.classList.remove('dragging', 'drop-here'));
+  });
+  const target = e => {
+    const t = e.target.closest?.('[data-drop-cat]');
+    return t && dragged && t.dataset.dropCat !== dragged ? t : null;
+  };
+  document.addEventListener('dragover', e => {
+    const t = target(e);
+    document.querySelectorAll('.drop-here').forEach(el => el !== t && el.classList.remove('drop-here'));
+    if (!t) return;
+    e.preventDefault();
+    t.classList.add('drop-here');
+  });
+  document.addEventListener('drop', async e => {
+    const t = target(e);
+    if (!t) return;
+    e.preventDefault();
+    const r = await fetch(`/categories/${dragged}/move`, {method: 'POST', headers: {'Accept': 'application/json'},
+      body: new URLSearchParams({parent: t.dataset.dropCat})}).catch(() => null);
+    const ok = r && r.ok && (await r.json()).ok;
+    if (ok) location.replace(HERE); else toast('Can’t move a category inside itself.');
+  });
+})();
 
 // Coming from "Get one back": open the Recently deleted list.
 function openDeleted() {

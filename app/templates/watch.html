@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import avatar %}
+{% from "_keep.html" import trail %}
 {% set section = "downloads" %}
 {% block title %}{{ job.title }} · YT Snatcher{% endblock %}
 {% block body_class %}watching{% endblock %}
@@ -21,13 +22,14 @@
   </div>
   <div class="actions">
     <button type="button" class="btn-keep{% if job.kept %} on{% endif %}" id="keep-btn" aria-pressed="{{ 'true' if job.kept else 'false' }}"
-      title="{{ 'Kept forever. Tap to move it back to Watch once.' if job.kept else 'Keep forever: never cleaned up' }}">
+      title="{{ 'Kept forever. Tap to file it in categories.' if job.kept else 'Keep forever: never cleaned up' }}">
       <svg><use href="{{ '#i-star-fill' if job.kept else '#i-star' }}"/></svg><span>{{ "Kept" if job.kept else "Keep" }}</span>
     </button>
     <a class="btn" href="/media/{{ job.id }}?save=1"><svg><use href="#i-save"/></svg>Save to device</a>
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
     <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
+  <div class="chips filed-in" id="filed-in" {% if not (job.kept and filed) %}hidden{% endif %}>{% for f in filed %}<a class="chip filed-tag" href="/downloads?cat={{ f.id }}"><svg><use href="#i-folder"/></svg>{{ trail(f.crumbs) }}</a>{% endfor %}</div>
   <p class="keep-note muted" id="keep-note">{% if job.kept %}Kept: this video is never cleaned up.{% elif cleanup and cleanup.on %}Watch once: {% if cleanup.days <= 0 %}cleaned up today{% elif cleanup.days == 1 %}cleaned up tomorrow{% else %}cleaned up in {{ cleanup.days }} days{% endif %}, unless you keep it.{% else %}Watch once (auto-cleanup is off).{% endif %}</p>
   {% if description.strip() %}
   <div class="description" id="description">
@@ -41,6 +43,7 @@
 {% endblock %}
 
 {% block scripts %}
+{% include "_keep_sheet.html" %}
 <script>
 // Resume playback where you left off, on any device. The position is stored on the NAS:
 // saved every few seconds while playing, on pause, on seek and when you leave the page.
@@ -135,26 +138,35 @@
     });
   }
 
-  // ☆ Keep: saved straight away, without reloading, so the video keeps playing.
+  // ☆ Keep: kept straight away (without reloading, so the video keeps playing), then the
+  // "Keep in…" panel opens to file it in categories. ★ Kept opens the panel again.
   const keepBtn = document.getElementById('keep-btn');
-  keepBtn.addEventListener('click', async () => {
-    const keep = keepBtn.getAttribute('aria-pressed') !== 'true';
-    keepBtn.disabled = true;
-    try {
-      const r = await fetch('/api/keep/{{ job.id }}', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({keep})});
-      if (!r.ok) throw new Error();
-      const s = await r.json();
-      keepBtn.classList.toggle('on', s.kept);
-      keepBtn.setAttribute('aria-pressed', s.kept);
-      keepBtn.querySelector('use').setAttribute('href', s.kept ? '#i-star-fill' : '#i-star');
-      keepBtn.querySelector('span').textContent = s.kept ? 'Kept' : 'Keep';
-      keepBtn.title = s.kept ? 'Kept forever. Tap to move it back to Watch once.' : 'Keep forever: never cleaned up';
-      const c = s.cleanup;
-      document.getElementById('keep-note').textContent = s.kept ? 'Kept: this video is never cleaned up.'
-        : !c || !c.on ? 'Watch once (auto-cleanup is off).'
-        : `Watch once: cleaned up ${c.days <= 0 ? 'today' : c.days === 1 ? 'tomorrow' : 'in ' + c.days + ' days'}, unless you keep it.`;
-    } catch { alert('Couldn’t save that. Check the connection and try again.'); }
-    keepBtn.disabled = false;
+  keepBtn.addEventListener('click', () => {
+    openKeepSheet('{{ job.id }}', {keep: keepBtn.getAttribute('aria-pressed') !== 'true'});
+  });
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  function trailHtml(crumbs) {  // same shortening as on the server: "Music › … › Speed"
+    const short = crumbs.length > 3;
+    return '<span class="trail">' + crumbs.map((c, i) => {
+      const mid = short && i > 0 && i < crumbs.length - 1;
+      const seg = `<span class="seg${mid ? ' mid' : ''}">${i ? '<span class="sep">›</span>' : ''}${c.emoji ? `<span class="emo">${esc(c.emoji)}</span> ` : ''}${esc(c.name)}</span>`;
+      return seg + (short && i === 0 ? '<button type="button" class="trail-more" aria-label="Show the full path"><span class="sep">›</span>…</button>' : '');
+    }).join('') + '</span>';
+  }
+  document.addEventListener('keep:changed', e => {
+    const s = e.detail.state;
+    keepBtn.classList.toggle('on', s.kept);
+    keepBtn.setAttribute('aria-pressed', s.kept);
+    keepBtn.querySelector('use').setAttribute('href', s.kept ? '#i-star-fill' : '#i-star');
+    keepBtn.querySelector('span').textContent = s.kept ? 'Kept' : 'Keep';
+    keepBtn.title = s.kept ? 'Kept forever. Tap to file it in categories.' : 'Keep forever: never cleaned up';
+    const c = s.cleanup;
+    document.getElementById('keep-note').textContent = s.kept ? 'Kept: this video is never cleaned up.'
+      : !c || !c.on ? 'Watch once (auto-cleanup is off).'
+      : `Watch once: cleaned up ${c.days <= 0 ? 'today' : c.days === 1 ? 'tomorrow' : 'in ' + c.days + ' days'}, unless you keep it.`;
+    const filed = document.getElementById('filed-in');
+    filed.innerHTML = s.filed.map(f => `<a class="chip filed-tag" href="/downloads?cat=${f.id}"><svg><use href="#i-folder"/></svg>${trailHtml(f.crumbs)}</a>`).join('');
+    filed.hidden = !(s.kept && s.filed.length);
   });
 
   document.getElementById('start-over').addEventListener('click', () => {
