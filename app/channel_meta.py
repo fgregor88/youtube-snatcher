@@ -34,6 +34,11 @@ DURATIONS_KEEP = 30000
 VIDEO_WORKERS = 2
 VIDEO_RETRY_WAITS = (0, 600, 1800, 3 * 3600, 12 * 3600)
 VIDEO_MAX_TRIES = 8
+# Endless scroll on channel pages: how long to keep our place in a channel's video list,
+# how many channels' places to keep at once, and how long a finished batch is kept for a retry.
+CURSOR_KEEP_SECONDS = 1800
+CURSOR_MAX = 8
+BATCH_KEEP_SECONDS = 600
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 _LENGTH_SECONDS = re.compile(r'"lengthSeconds":"(\d+)"')
 _OG_IMAGE = re.compile(r'<meta property="og:image" content="([^"]+)"')
@@ -131,6 +136,8 @@ class ChannelMeta:
         self._vqueue: deque[str] = deque()
         self._vqueued: set[str] = set()
         self._vwake = threading.Event()
+        self._cursors: dict[tuple[str, int], dict] = {}  # (channel id, next item) -> place in its list
+        self._batches: dict[tuple[str, int, int], dict] = {}  # older-video batches loading or just loaded
         for _ in range(WORKERS):
             threading.Thread(target=self._worker, daemon=True).start()
         for _ in range(AVATAR_WORKERS):
@@ -396,8 +403,127 @@ class ChannelMeta:
         got = self._recent_videos.get(cid)
         return got[1] if got and time.time() - got[0] < max_age else None
 
-    def videos(self, cid: str, start: int, count: int) -> tuple[list[dict], bool]:
-        """Older videos from the channel's Videos tab: items start..start+count-1 (1-based)."""
+    # ------------------------------------------------------------ older videos (endless scroll)
+    #
+    # YouTube hands out a channel's video list about 30 at a time, each page linked to the next.
+    # Asking yt-dlp for "items 121-150" walks every page from the newest video again, so each
+    # batch used to be slower than the last. Instead we keep the place we stopped at (a
+    # "cursor") for each channel page that's open, so the next batch is a single page request.
+
+    def videos(self, cid: str, start: int, count: int, timeout: float | None = None) -> tuple[list[dict], bool]:
+        """Older videos from the channel's Videos tab: items start..start+count-1 (1-based).
+
+        The work runs in its own thread. If it takes longer than `timeout` seconds this raises
+        TimeoutError, but the work carries on: asking again for the same batch waits for it
+        (or gets the finished result) instead of starting over.
+        """
+        key = (cid, start, count)
+        with self._lock:
+            self._drop_old_scroll_state()
+            job = self._batches.get(key)
+            if job is None or (job["done"].is_set() and job["error"] is not None):
+                job = {"done": threading.Event(), "result": None, "error": None, "at": time.time()}
+                self._batches[key] = job
+                threading.Thread(target=self._run_batch, args=(job, cid, start, count), daemon=True).start()
+        if not job["done"].wait(timeout):
+            log.warning("older videos for %s (from %d) still loading after %ss", cid, start, timeout)
+            raise TimeoutError("YouTube is slow")
+        if job["error"] is not None:
+            raise job["error"]
+        return job["result"]
+
+    def _run_batch(self, job: dict, cid: str, start: int, count: int):
+        try:
+            job["result"] = self._read_batch(cid, start, count)
+        except Exception as e:  # noqa: BLE001 - reported to the page as "Try again"
+            log.warning("older videos for %s (from %d) failed: %s", cid, start, e)
+            job["error"] = e
+        finally:
+            job["at"] = time.time()
+            job["done"].set()
+
+    def _read_batch(self, cid: str, start: int, count: int) -> tuple[list[dict], bool]:
+        began = time.time()
+        with self._lock:
+            cur = self._cursors.pop((cid, start), None)
+        how = "continued"
+        if cur is None:
+            how = "from the top"
+            cur = self._open_cursor(cid)
+            if cur is None:  # yt-dlp didn't give a list we can walk; use the old way
+                return self._videos_by_range(cid, start, count)
+            try:
+                self._take(cur, start - 1)  # skip what the page already shows (one-time walk)
+            except BaseException:
+                self._close_cursor(cur)
+                raise
+        try:
+            entries = self._take(cur, count + 1)  # one extra tells us whether there's more
+        except BaseException:
+            self._close_cursor(cur)
+            raise
+        has_more = len(entries) > count
+        videos = [v for v in (_video_from_entry(e, cid, cur["title"]) for e in entries[:count]) if v]
+        self._remember_durations(videos)
+        if has_more:
+            cur["buf"] = entries[count:] + cur["buf"]
+            cur["at"] = time.time()
+            with self._lock:
+                self._cursors[(cid, start + count)] = cur
+                while len(self._cursors) > CURSOR_MAX:
+                    oldest = min(self._cursors, key=lambda k: self._cursors[k]["at"])
+                    self._close_cursor(self._cursors.pop(oldest))
+        else:
+            self._close_cursor(cur)
+        log.info("older videos for %s, %d-%d: %.1fs (%s)", cid, start, start + count - 1, time.time() - began, how)
+        return videos, has_more
+
+    def _open_cursor(self, cid: str) -> dict | None:
+        opts = _ydl_opts("")
+        del opts["playlist_items"]
+        ydl = yt_dlp.YoutubeDL(opts)
+        try:
+            # process=False hands back the list as YouTube pages it in, without reading it all.
+            info = ydl.extract_info(f"https://www.youtube.com/channel/{cid}/videos", download=False, process=False)
+        except BaseException:
+            ydl.close()
+            raise
+        entries = (info or {}).get("entries")
+        if (info or {}).get("_type") != "playlist" or entries is None:
+            ydl.close()
+            return None
+        title = self.get(cid).get("title") or info.get("channel") or ""
+        return {"ydl": ydl, "it": iter(entries), "buf": [], "title": title, "at": time.time()}
+
+    @staticmethod
+    def _take(cur: dict, n: int) -> list[dict]:
+        out, cur["buf"] = cur["buf"][:n], cur["buf"][n:]
+        while len(out) < n:
+            try:
+                entry = next(cur["it"])
+            except StopIteration:
+                break
+            if entry:
+                out.append(entry)
+        return out
+
+    @staticmethod
+    def _close_cursor(cur: dict):
+        try:
+            cur["ydl"].close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _drop_old_scroll_state(self):
+        """Forget places and finished batches nobody has used for a while (caller holds the lock)."""
+        now = time.time()
+        for k in [k for k, c in self._cursors.items() if now - c["at"] > CURSOR_KEEP_SECONDS]:
+            self._close_cursor(self._cursors.pop(k))
+        for k in [k for k, j in self._batches.items() if j["done"].is_set() and now - j["at"] > BATCH_KEEP_SECONDS]:
+            del self._batches[k]
+
+    def _videos_by_range(self, cid: str, start: int, count: int) -> tuple[list[dict], bool]:
+        """Fallback: ask yt-dlp for items start..start+count (walks from the newest video)."""
         with yt_dlp.YoutubeDL(_ydl_opts(f"{start}-{start + count}")) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/channel/{cid}/videos", download=False)
         title = self.get(cid).get("title") or info.get("channel") or ""
