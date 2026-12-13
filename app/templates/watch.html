@@ -24,6 +24,14 @@
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
     <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
+  {% if description.strip() %}
+  <div class="description" id="description">
+    <div class="description-text" id="description-text">{{ description.strip()|description_html }}</div>
+    <button type="button" class="description-toggle" id="description-toggle" hidden>Show more</button>
+  </div>
+  {% elif job.description is not defined and (job.description_tries or 0) < 3 %}
+  <p class="description-missing muted">The description will appear here once the app has fetched it from YouTube.</p>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -99,6 +107,28 @@
   });
   // iOS can show this page from its back/forward cache; refresh the position then too.
   window.addEventListener('pageshow', e => { if (e.persisted) document.dispatchEvent(new Event('visibilitychange')); });
+
+  // Description: collapsed to 3 lines with "Show more"; timestamps like 3:15 jump the video there.
+  const desc = document.getElementById('description-text');
+  if (desc) {
+    const toggle = document.getElementById('description-toggle');
+    const fits = () => desc.scrollHeight <= desc.clientHeight + 2;
+    const check = () => { if (!desc.parentElement.classList.contains('open')) toggle.hidden = fits(); };
+    check(); window.addEventListener('resize', check);
+    toggle.addEventListener('click', () => {
+      const open = desc.parentElement.classList.toggle('open');
+      toggle.textContent = open ? 'Show less' : 'Show more';
+    });
+    desc.addEventListener('click', e => {
+      const a = e.target.closest('a.ts');
+      if (!a) return;
+      e.preventDefault();
+      restored = true;  // a deliberate jump wins over the saved position
+      v.currentTime = Number(a.dataset.t);
+      v.play().catch(() => {});
+      v.scrollIntoView({behavior: 'smooth', block: 'center'});
+    });
+  }
 
   document.getElementById('start-over').addEventListener('click', () => {
     resumeAt = 0; v.currentTime = 0; document.getElementById('resume-note').hidden = true; save(true); v.play();
