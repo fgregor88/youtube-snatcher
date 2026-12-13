@@ -20,9 +20,9 @@
           </div>
         </div>
         {% if st == "done" %}
-          <a class="btn dl-btn done" href="/downloads" title="Downloaded" aria-label="Downloaded"><svg><use href="#i-check"/></svg></a>
+          <a class="btn dl-btn done" href="/library" title="Downloaded" aria-label="Downloaded"><svg><use href="#i-check"/></svg></a>
         {% elif st in ("queued", "downloading") %}
-          <a class="btn dl-btn queued" href="/downloads" title="Downloading" aria-label="Downloading"><span class="spinner"></span></a>
+          <a class="btn dl-btn queued" href="/downloading" title="Downloading" aria-label="Downloading"><span class="spinner"></span></a>
         {% else %}
           <form method="post" action="/download" class="dl-form" style="margin:0">
             <input type="hidden" name="video_id" value="{{ v.id }}">

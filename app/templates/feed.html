@@ -242,7 +242,7 @@ document.addEventListener('submit', async e => {
     if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) throw new Error();
     const a = document.createElement('a');
-    a.className = 'btn dl-btn queued'; a.href = '/downloads'; a.title = 'Downloading';
+    a.className = 'btn dl-btn queued'; a.href = '/downloading'; a.title = 'Downloading';
     a.innerHTML = '<span class="spinner"></span>';
     f.replaceWith(a);
     toast('Added to downloads'); window.watchDownloads?.();

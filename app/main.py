@@ -6,6 +6,7 @@ import re
 import os
 import secrets
 import time
+from datetime import datetime
 from pathlib import Path
 
 from urllib.parse import urlencode
@@ -106,7 +107,7 @@ templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 )
 
-# "New" downloads = finished since the Downloads page was last opened (on any device).
+# "New" downloads = finished since the Library page was last opened (on any device).
 # The time it was last opened is kept in settings.json so the PC and the iPhone agree.
 if settings["downloads_seen_at"] is None:
     settings.update({"downloads_seen_at": time.time()})  # first start: nothing counts as new
@@ -916,7 +917,7 @@ async def add_download(
         reminders.picked()
     if "application/json" in request.headers.get("accept", ""):
         return _job_json(job)
-    return RedirectResponse("/downloads", status_code=303)
+    return RedirectResponse("/downloading", status_code=303)
 
 
 @app.post("/downloads/add")
@@ -941,7 +942,7 @@ async def add_from_links(request: Request, links: str = Form(...)):
         )
     if bad:
         parts["err"] = "Not a YouTube video link: " + ", ".join(b[:60] for b in bad[:3])
-    return RedirectResponse("/downloads?" + urlencode(parts), status_code=303)
+    return RedirectResponse("/downloading" + ("?" + urlencode(parts) if parts else ""), status_code=303)
 
 
 @app.get("/api/downloads")
@@ -957,14 +958,54 @@ async def api_downloads_status(request: Request):
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     status = download_manager.status_by_video()
+    now = [j for j in download_manager.list() if j["status"] == "downloading"]
     return {
         "active": sum(1 for s in status.values() if s in ("queued", "downloading")),
+        "downloading": len(now),
+        "waiting": sum(1 for s in status.values() if s == "queued"),
+        "progress": (now[0].get("progress") or 0) if now else 0,
         "new": len(_new_downloads()),
         "status": status,
     }
 
 
-@app.get("/downloads", response_class=HTMLResponse)
+def _active_jobs(jobs: list[dict]) -> list[dict]:
+    """Downloading first, then the waiting list in the order it was added."""
+    return sorted((j for j in jobs if j["status"] in ("queued", "downloading")),
+                  key=lambda j: (j["status"] != "downloading", j["added_at"]))
+
+
+@app.get("/downloads")
+async def old_downloads_address(request: Request):
+    """The Downloads page is now the Library: old links and bookmarks still work."""
+    q = request.url.query
+    return RedirectResponse("/library" + (f"?{q}" if q else ""), status_code=307)
+
+
+@app.get("/downloading", response_class=HTMLResponse)
+async def downloading_page(request: Request, msg: str = "", err: str = ""):
+    """Paste box, what's downloading now, the waiting list, failures and what finished today."""
+    if not _logged_in(request):
+        return _login_redirect()
+    jobs = download_manager.list()
+    active = _active_jobs(jobs)
+    midnight = datetime.now(youtube.LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    return templates.TemplateResponse(
+        request,
+        "downloading.html",
+        {
+            "now": [j for j in active if j["status"] == "downloading"],
+            "waiting": [j for j in active if j["status"] == "queued"],
+            "failed": [j for j in jobs if j["status"] == "failed"],
+            "finished": [j for j in jobs if j["status"] == "done" and (j.get("finished_at") or 0) >= midnight],
+            "disk": download_manager.disk_usage(),
+            "msg": msg,
+            "err": err,
+        },
+    )
+
+
+@app.get("/library", response_class=HTMLResponse)
 async def downloads_page(
     request: Request, msg: str = "", err: str = "", since: float | None = None, tab: str = "watch",
     cat: str = "", q: str = "", sort: str = "", find: str = "",
@@ -995,9 +1036,9 @@ async def downloads_page(
         cat = ""  # deleted meanwhile: show the top of Keep
     return templates.TemplateResponse(
         request,
-        "downloads.html",
+        "library.html",
         {
-            "active": sorted((j for j in jobs if j["status"] in ("queued", "downloading")), key=lambda j: (j["status"] != "downloading", j["added_at"])),
+            "active": _active_jobs(jobs),
             "failed": [j for j in jobs if j["status"] == "failed"],
             "done": done,
             "tab": tab,
@@ -1123,12 +1164,12 @@ def _downloads_url(tab: str = "", anchor: str = "", **params) -> str:
     if params.get("sort") == "practised":
         params.pop("sort")
     q = urlencode({k: v for k, v in params.items() if v})
-    return "/downloads" + (f"?{q}" if q else "") + (f"#{anchor}" if anchor else "")
+    return "/library" + (f"?{q}" if q else "") + (f"#{anchor}" if anchor else "")
 
 
 def _back_to(back: str, tab: str = "", **params) -> str:
-    """Where a form on the Downloads page returns to (the same tab or category page)."""
-    if back.startswith("/downloads") and "//" not in back and "\\" not in back:
+    """Where a form on the Library or Downloading page returns to (the same tab or category page)."""
+    if back.startswith(("/library", "/downloading")) and "//" not in back and "\\" not in back:
         q = urlencode({k: v for k, v in params.items() if v})
         return back + (("&" if "?" in back else "?") + q if q else "")
     return _downloads_url(tab, **params)
@@ -1136,7 +1177,7 @@ def _back_to(back: str, tab: str = "", **params) -> str:
 
 @app.post("/downloads/{job_id}/keep")
 async def keep_download(request: Request, job_id: str, keep: str = Form("1"), tab: str = Form(""), back: str = Form("")):
-    """☆ Keep / un-keep from the Downloads page (a plain form, so it works everywhere)."""
+    """☆ Keep / un-keep from the Library page (a plain form, so it works everywhere)."""
     if not _logged_in(request):
         return _login_redirect()
     job = download_manager.set_kept(job_id, keep == "1")
@@ -1276,7 +1317,7 @@ async def redownload(request: Request, video_id: str = Form(...)):
         return _login_redirect()
     entry = download_manager.deleted_entry(video_id)
     if not entry:
-        return RedirectResponse("/downloads", status_code=303)
+        return RedirectResponse("/library", status_code=303)
     download_manager.add(entry["video_id"], entry.get("title", ""), entry.get("channel", ""), entry.get("thumbnail", ""))
     return RedirectResponse(_downloads_url(msg=f"Downloading “{entry.get('title') or video_id}” again."), status_code=303)
 
@@ -1304,7 +1345,7 @@ async def retry_download(request: Request, job_id: str):
     job = download_manager.get(job_id)
     if job:
         download_manager.add(job["video_id"])
-    return RedirectResponse("/downloads", status_code=303)
+    return RedirectResponse("/downloading", status_code=303)
 
 
 @app.get("/watch/{job_id}", response_class=HTMLResponse)
@@ -1313,7 +1354,7 @@ async def watch_page(request: Request, job_id: str):
         return _login_redirect()
     job = download_manager.get(job_id)
     if not job or job["status"] != "done":
-        return RedirectResponse("/downloads", status_code=303)
+        return RedirectResponse("/library", status_code=303)
     description = download_manager.description(job)
     return templates.TemplateResponse(
         request, "watch.html",
@@ -1594,11 +1635,11 @@ def _nudge_target() -> dict:
     if started:
         n = len(started)
         return {"text": f"Looking for something specific? Your Keep list has {n} video{'s' if n != 1 else ''} you started.",
-                "label": "Open Continue watching", "href": "/downloads?tab=keep"}
+                "label": "Open Continue watching", "href": "/library?tab=keep"}
     if waiting:
         n = len(waiting)
         return {"text": f"Looking for something specific? {n} downloaded video{'s are' if n != 1 else ' is'} waiting for you.",
-                "label": "Open my downloads", "href": "/downloads"}
+                "label": "Open my Library", "href": "/library"}
     if favourites.ids() and not favourites.view_on:
         return {"text": "Looking for something specific? Your favourite channels are a shorter list.",
                 "label": "Open Favourites", "href": "/?fav=1"}
@@ -2193,7 +2234,7 @@ def _intent_options() -> list[dict]:
     for g in status["goals"][:2]:
         goal_whats.add(g["what"])
         if g["kind"] == "cat":
-            href, how = f"/downloads?cat={g['cat_id']}", "opens the category"
+            href, how = f"/library?cat={g['cat_id']}", "opens the category"
         else:
             href, how = f"/?type={g['type_id']}", f"feed shows only {g['name']} channels"
         opts.append({"kind": "goal", "id": g["id"], "emoji": g["emoji"] or "🎯", "color": g["color"],
@@ -2202,7 +2243,7 @@ def _intent_options() -> list[dict]:
     done = [j for j in download_manager.list() if j["status"] == "done"]
     if any(j.get("kept") and (j.get("position") or 0) > 0 and not j.get("watched") for j in done):
         opts.append({"kind": "continue", "emoji": "▶️", "color": "var(--accent)", "title": "Continue watching",
-                     "sub": "opens your Keep list", "href": "/downloads?tab=keep"})
+                     "sub": "opens your Keep list", "href": "/library?tab=keep"})
     learn = video_types.get("learn")
     if learn["id"] and "type:learn" not in goal_whats and "learn" in video_types.channels.values():
         opts.append({"kind": "learn", "emoji": learn["emoji"], "color": learn["color"], "title": "Learn something",

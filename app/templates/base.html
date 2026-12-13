@@ -52,11 +52,12 @@
       <nav class="tabs" aria-label="Main">
         <a href="/search" class="tab {% if section == 'search' %}active{% endif %}"><svg><use href="#i-search"/></svg><span>Search</span></a>
         <a href="/" class="tab {% if section == 'feed' %}active{% endif %}"><svg><use href="#i-home"/></svg><span>Feed</span></a>
-        {% set n_active = active_downloads() %}{% set n_new = new_downloads() %}<a href="/downloads" id="downloads-tab" class="tab {% if section == 'downloads' %}active{% endif %}{% if n_active %} busy{% endif %}"{% if n_active %} title="{{ n_active }} downloading or waiting"{% endif %}><span class="tab-icon"><svg><use href="#i-download"/></svg><b class="corner-badge" data-active-count {% if not n_active %}hidden{% endif %}>{{ n_active }}</b></span><span>Downloads</span><b class="pill new-pill" data-new-count title="New downloads you haven’t seen yet" {% if not n_new %}hidden{% endif %}>{{ n_new }}</b></a>
+        {% set n_active = active_downloads() %}{% set n_new = new_downloads() %}<a href="/library" id="library-tab" class="tab {% if section == 'library' %}active{% endif %}"><svg><use href="#i-folder"/></svg><span>Library</span><b class="pill new-pill" data-new-count title="New downloads you haven’t seen yet" {% if not n_new %}hidden{% endif %}>{{ n_new }}</b></a>
         <a href="/channels" class="tab {% if section == 'channels' %}active{% endif %}"><svg><use href="#i-list"/></svg><span>Channels</span></a>
         <a href="/settings" class="tab {% if section == 'settings' %}active{% endif %}"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
       </nav>
       <a href="/time" id="usage-chip" class="usage-chip{% if section == 'time' %} active{% endif %}" title="Your time today. Tap to see more." aria-label="Your time today"><svg><use href="#i-clock"/></svg><b>{{ usage_today() }}</b><span class="usage-today"> today</span></a>
+      <a href="/downloading" id="downloading-btn" class="dl-top{% if section == 'downloading' %} active{% endif %}{% if n_active %} busy{% endif %}" title="{{ n_active ~ ' downloading or waiting' if n_active else 'Downloading' }}" aria-label="Downloading"><svg><use href="#i-download"/></svg><b class="corner-badge" data-active-count {% if not n_active %}hidden{% endif %}>{{ n_active }}</b></a>
       <form method="post" action="/logout" class="logout"><button class="icon-btn" title="Log out" aria-label="Log out"><svg><use href="#i-logout"/></svg></button></form>
     </div>
   </header>
@@ -131,21 +132,25 @@
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check); else check();
     })();
 
-    // Downloads: keep the badge on the Downloads tab and the buttons on video cards up to date.
+    // Downloads: keep the red number on the Downloading button (top bar), the green number on the
+    // Library tab and the buttons on video cards up to date.
     // Asks the NAS every 2 seconds while something is downloading (or a card still shows the
     // spinner) and stops when nothing is. Call watchDownloads() right after starting a download.
     (function () {
       let timer;
       const CHECK = '<svg><use href="#i-check"/></svg>', RETRY = '<svg><use href="#i-refresh"/></svg>', DL = '<svg><use href="#i-download"/></svg>';
-      // The small number on the arrow = downloading + waiting. The number after "Downloads" =
-      // finished videos not seen yet on the Downloads page (on any device).
+      // The red number on the Downloading button = downloading + waiting. The green number after
+      // "Library" = finished videos not seen yet on the Library page (on any device).
       function setBadge(active, fresh) {
-        const tab = document.getElementById('downloads-tab');
+        const btn = document.getElementById('downloading-btn');
+        if (btn) {
+          const corner = btn.querySelector('[data-active-count]');
+          corner.textContent = active; corner.hidden = !active;
+          btn.classList.toggle('busy', active > 0);
+          btn.title = active ? `${active} downloading or waiting` : 'Downloading';
+        }
+        const tab = document.getElementById('library-tab');
         if (!tab) return;
-        const corner = tab.querySelector('[data-active-count]');
-        corner.textContent = active; corner.hidden = !active;
-        tab.classList.toggle('busy', active > 0);
-        tab.title = active ? `${active} downloading or waiting` : '';
         const pill = tab.querySelector('[data-new-count]');
         if (tab.classList.contains('active')) fresh = 0;  // already looking at them
         pill.textContent = fresh; pill.hidden = !fresh;
@@ -154,7 +159,7 @@
         if (st === 'done') {
           btn.className = 'btn dl-btn done'; btn.title = 'Downloaded'; btn.setAttribute('aria-label', 'Downloaded'); btn.innerHTML = CHECK;
         } else if (st === 'failed') {
-          btn.className = 'btn dl-btn failed'; btn.title = 'Download failed, see Downloads';
+          btn.className = 'btn dl-btn failed'; btn.title = 'Download failed, see Downloading';
           btn.setAttribute('aria-label', btn.title); btn.innerHTML = RETRY;
         } else if (!st) {  // removed from Downloads meanwhile
           btn.className = 'btn dl-btn'; btn.title = 'Not downloaded'; btn.setAttribute('aria-label', btn.title); btn.innerHTML = DL;
@@ -168,6 +173,7 @@
           if (!r.ok) return;
           const s = await r.json();
           setBadge(s.active, s.new || 0);
+          document.dispatchEvent(new CustomEvent('downloads:status', {detail: s}));
           for (const btn of document.querySelectorAll('.dl-btn.queued')) {
             const card = btn.closest('[data-id]');
             if (card) setButton(btn, s.status[card.dataset.id]);
@@ -179,7 +185,7 @@
       window.watchDownloads = () => { clearTimeout(timer); timer = setTimeout(check, 800); };
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
       window.addEventListener('pageshow', e => { if (e.persisted) check(); });  // back button on iPhone
-      if (document.getElementById('downloads-tab')?.classList.contains('busy') || document.querySelector('.dl-btn.queued')) watchDownloads();
+      if (document.getElementById('downloading-btn')?.classList.contains('busy') || document.querySelector('.dl-btn.queued')) watchDownloads();
     })();
 
     // Your time: while you scroll the feed or a channel (data-usage="scroll") or play a downloaded

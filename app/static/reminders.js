@@ -18,7 +18,7 @@
   if (body.classList.contains('login-page')) return;
   const job = body.dataset.usageJob || '';
   const onSettings = location.pathname.startsWith('/settings');
-  const onDownloads = location.pathname.startsWith('/downloads');
+  const onDownloads = /^\/(library|downloading|downloads)/.test(location.pathname);
   const page = body.dataset.usage || '';
   const canAsk = !job && !onSettings;  // "What are you here for?" never interrupts a video or Settings
   const LEAF = '🌿', MOON = '🌙';
@@ -173,7 +173,7 @@
       ${v && title ? `<div class="rem-saved">${poster ? `<img src="${esc(poster)}" alt="">` : ''}<div><span>Saved for tomorrow</span><b>${esc(title)}</b>${v.currentTime > 5 ? `<span>resume at ${clock(v.currentTime)}</span>` : ''}</div></div>` : ''}
       <button type="button" class="rem-primary" data-act="night">Good night</button>
       ${v && left ? `<button type="button" class="rem-secondary" data-act="finish"><span>Let me finish this video (${left} min left)${hold}</span></button>` : ''}
-      ${strict ? (allowed ? `<p class="rem-tip">Strict: only ${esc(allowed)} videos play now.</p><a class="rem-secondary rem-btn" href="/downloads">Watch a ${esc(allowedOr)} video</a>` : '')
+      ${strict ? (allowed ? `<p class="rem-tip">Strict: only ${esc(allowed)} videos play now.</p><a class="rem-secondary rem-btn" href="/library">Watch a ${esc(allowedOr)} video</a>` : '')
         : `<button type="button" class="rem-link" data-act="more"><span>${b.more} more minutes${hold}</span></button>`}
       ${b.asks && !strict ? `<p class="rem-note">Asked for more time ${times(b.asks)} tonight</p>` : ''}
       <p class="rem-note">${preview ? 'Preview: nothing is saved. ' : ''}Videos are fine again after ${esc(b.end)}. <a href="/settings#reminders">Change bedtime</a></p>`,
@@ -322,7 +322,7 @@
       <h2>${what} is done for ${bu.per === 'week' ? 'this week' : 'today'}</h2>
       <p class="rem-sub">${budgetText(bu)}</p>
       <p class="rem-tip">Strict mode: ${bu.kind === 'scroll' ? 'the feed closes' : 'these videos won’t play'} until ${until}. ${others}</p>
-      ${!onDownloads ? '<a class="rem-primary rem-btn" href="/downloads">Open my downloads</a>' : ''}
+      ${!onDownloads ? '<a class="rem-primary rem-btn" href="/library">Open my Library</a>' : ''}
       <a class="rem-link rem-btn" href="/time">See Your time</a>
       <p class="rem-note">${preview ? 'Preview: nothing is saved. ' : ''}You can change this any time in <a href="/settings#budgets">Settings</a>.</p>`;
     } else {
@@ -453,7 +453,7 @@
     if (kind === 'nudge') {
       hideNudge();
       showNudge({minutes: o.nudge || 20, text: 'Looking for something specific? Your Keep list has 3 videos you started.',
-        label: 'Open Continue watching', href: '/downloads?tab=keep'});
+        label: 'Open Continue watching', href: '/library?tab=keep'});
       preview = null;
       return;
     }

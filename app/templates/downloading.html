@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% set section = "downloading" %}
+{% block title %}Downloading · YT Snatcher{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Downloading</h1>
+    <div class="sub muted">{% if now or waiting %}{{ now|length }} downloading · {{ waiting|length }} waiting{% else %}Nothing downloading right now{% endif %}{% if disk.total %} · {{ disk.free|size }} free on the NAS{% endif %}</div>
+  </div>
+</div>
+
+<form method="post" action="/downloads/add" class="paste-box" id="paste-form">
+  <svg><use href="#i-link"/></svg>
+  <input type="url" name="links" id="links" placeholder="Paste one or more YouTube links" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+  <button class="btn-primary"><svg><use href="#i-download"/></svg><span>Download</span></button>
+</form>
+{% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+
+{% macro job_row(j, n=none) %}
+  <div class="job" data-id="{{ j.id }}" data-status="{{ j.status }}">
+    {% if n %}<span class="job-num">{{ n }}</span>{% endif %}
+    <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
+    <div class="job-info">
+      <div class="job-title">{{ j.title or "Getting video details…" }}</div>
+      {% if j.status == "downloading" %}
+      <div class="bar"><div style="width: {{ j.progress or 0 }}%"></div></div>
+      <div class="job-sub status">{{ j.progress or 0 }}%{% if j.speed %} · {{ j.speed }}{% endif %}{% if j.eta %} · {{ j.eta }} left{% endif %}</div>
+      {% else %}
+      <div class="job-sub">{{ j.channel }}{% if j.channel and j.duration %} · {% endif %}{{ j.duration or "" }}</div>
+      {% endif %}
+    </div>
+    <form method="post" action="/downloads/{{ j.id }}/delete"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Cancel" aria-label="Cancel"><svg><use href="#i-x"/></svg></button></form>
+  </div>
+{% endmacro %}
+
+{% if now %}
+<section>
+  <h2 class="section-title">Downloading now</h2>
+  <div class="jobs">{% for j in now %}{{ job_row(j) }}{% endfor %}</div>
+</section>
+{% endif %}
+
+{% if waiting %}
+<section>
+  <h2 class="section-title">Waiting list <span class="title-note">· next one starts by itself</span></h2>
+  <div class="jobs">{% for j in waiting %}{{ job_row(j, loop.index) }}{% endfor %}</div>
+</section>
+{% endif %}
+
+{% if failed %}
+<section>
+  <h2 class="section-title">Couldn’t download</h2>
+  <div class="jobs">
+  {% for j in failed %}
+    <div class="job">
+      <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
+      <div class="job-info">
+        <div class="job-title">{{ j.title }}</div>
+        <div class="job-sub error">{{ j.error }}</div>
+      </div>
+      <form method="post" action="/downloads/{{ j.id }}/retry"><button class="icon-btn" title="Try again" aria-label="Try again"><svg><use href="#i-refresh"/></svg></button></form>
+      <form method="post" action="/downloads/{{ j.id }}/delete"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Remove" aria-label="Remove"><svg><use href="#i-x"/></svg></button></form>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if finished %}
+<section>
+  <h2 class="section-title">Finished today <span class="title-note">· now in your <a href="/library" class="link">Library</a></span></h2>
+  <div class="jobs">
+  {% for j in finished %}
+    <div class="job">
+      <a href="/watch/{{ j.id }}" class="job-thumb"><img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer" loading="lazy"></a>
+      <div class="job-info">
+        <a href="/watch/{{ j.id }}" class="job-title">{{ j.title }}</a>
+        <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>Ready</span> · in {{ "Keep" if j.kept else "Watch once" }} · {{ (j.size or 0)|size }}</div>
+      </div>
+      <a href="/watch/{{ j.id }}" class="btn job-play" title="Watch" aria-label="Watch"><svg><use href="#i-play"/></svg><span class="hide-narrow">Watch</span></a>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if not (now or waiting or failed or finished) %}
+<div class="empty">
+  <svg><use href="#i-download"/></svg>
+  <h3>Nothing downloading</h3>
+  <p>Paste a YouTube link above, or tap the download button on any video in your feed. Finished videos go to your Library.</p>
+  <a class="btn btn-primary" href="/library">Open Library</a>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Accept several links at once (pasted with spaces or new lines) and use a plain text field so
+// that pasting more than one link isn't rejected as an invalid URL.
+document.getElementById('links').type = 'text';
+document.getElementById('paste-form').addEventListener('submit', e => {
+  e.submitter && (e.submitter.disabled = true);
+});
+if (/[?&](msg|err)=/.test(location.search)) history.replaceState(null, '', '/downloading');
+
+// Live progress: poll while anything is downloading or waiting. When one finishes, the next one
+// starts, or one fails, reload so it moves to the right list.
+const rows = () => [...document.querySelectorAll('.job[data-status]')];
+async function poll() {
+  if (!rows().length) return;
+  try {
+    const jobs = await (await fetch('/api/downloads', {cache: 'no-store'})).json();
+    const byId = Object.fromEntries(jobs.map(j => [j.id, j]));
+    for (const el of rows()) {
+      const j = byId[el.dataset.id];
+      if (!j || j.status !== el.dataset.status) { location.replace('/downloading'); return; }
+      if (j.status !== 'downloading') continue;
+      el.querySelector('.bar div').style.width = (j.progress || 0) + '%';
+      el.querySelector('.status').textContent = [`${j.progress || 0}%`, j.speed, j.eta && `${j.eta} left`].filter(Boolean).join(' · ');
+    }
+  } catch {}
+  setTimeout(poll, 1500);
+}
+setTimeout(poll, 1500);
+</script>
+{% endblock %}
