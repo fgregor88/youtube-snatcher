@@ -36,6 +36,27 @@
       </div>
     </div>
 
+    <div class="panel" style="margin-top:16px" id="cleanup">
+      <h3>Auto-cleanup</h3>
+      <p class="muted small" style="margin:2px 0 6px">New downloads go to “Watch once” and clean themselves up. Videos you ☆ Keep are never touched. Cleaned-up videos stay in “Recently deleted” for 30 days, so you can download them again with one tap.</p>
+      <div class="setting">
+        <label class="label" for="cleanup_enabled"><strong>Clean up automatically</strong><span>Off = nothing is ever deleted by itself.</span></label>
+        <label class="switch"><input type="checkbox" name="cleanup_enabled" id="cleanup_enabled" {% if s.cleanup_enabled %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting">
+        <label class="label" for="cleanup_finished_days"><strong>After I finish a video</strong><span>Finished = watched to the end.</span></label>
+        {{ select("cleanup_finished_days", s.cleanup_finished_days, choices.cleanup_finished_days, day_labels(choices.cleanup_finished_days)) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="cleanup_partway_days"><strong>If I stop partway</strong><span>Counted from the last time I played it.</span></label>
+        {{ select("cleanup_partway_days", s.cleanup_partway_days, choices.cleanup_partway_days, day_labels(choices.cleanup_partway_days)) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="cleanup_new_days"><strong>If I never start it</strong><span>Counted from when it was downloaded.</span></label>
+        {{ select("cleanup_new_days", s.cleanup_new_days, choices.cleanup_new_days, day_labels(choices.cleanup_new_days)) }}
+      </div>
+    </div>
+
     <div class="panel" style="margin-top:16px">
       <h3>Appearance</h3>
       <div class="setting">

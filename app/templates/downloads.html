@@ -8,9 +8,18 @@
     <div class="sub muted">{{ done|length }} video{{ "s" if done|length != 1 }} · {{ used|size }}</div>
   </div>
   {% if disk.total %}
-  <div class="storage" title="Free space on the NAS">
-    <div class="bar"><div style="width: {{ (100 * (disk.total - disk.free) / disk.total)|round(1) }}%"></div></div>
-    <span>{{ disk.free|size }} free</span>
+  {% set pct = 100 / disk.total %}
+  <div class="storage-split" title="Space on the NAS">
+    <div class="split-bar">
+      <span class="seg keep" style="width: {{ (used_keep * pct)|round(2) }}%"></span>
+      <span class="seg watch" style="width: {{ (used_watch * pct)|round(2) }}%"></span>
+      <span class="seg other" style="width: {{ ((disk.total - disk.free - used_keep - used_watch) * pct)|round(2) if disk.total - disk.free > used_keep + used_watch else 0 }}%"></span>
+    </div>
+    <div class="split-legend">
+      <span><i class="dot keep"></i>Keep {{ used_keep|size }}</span>
+      <span><i class="dot watch"></i>Watch once {{ used_watch|size }}</span>
+      <span><i class="dot free"></i>Free {{ disk.free|size }}</span>
+    </div>
   </div>
   {% endif %}
 </div>
@@ -22,6 +31,7 @@
 </form>
 {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
 {% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+{% if cleaned_since %}<div class="notice ok"><svg><use href="#i-trash"/></svg><span>Cleaned up {{ cleaned_since|length }} watch-once video{{ "s" if cleaned_since|length != 1 }} ({{ cleaned_since|sum(attribute="size")|size }}) since your last visit. <a href="/downloads#recently-deleted" class="link">Get one back</a></span></div>{% endif %}
 
 <section id="active" {% if not active %}hidden{% endif %}>
   <h2 class="section-title">Downloading</h2>
@@ -59,10 +69,8 @@
 </section>
 {% endif %}
 
-{% if done %}
-<h2 class="section-title">Ready to watch</h2>
-<div class="grid">
-{% for j in done %}
+{% macro dl_card(j, tab) %}
+  {% set c = cleanup.get(j.id) %}
   <article class="card">
     <a href="/watch/{{ j.id }}" class="thumb">
       <img src="{{ j.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
@@ -78,15 +86,99 @@
       <div class="card-text">
         <h3 class="card-title"><a href="/watch/{{ j.id }}">{{ j.title }}</a></h3>
         <div class="card-meta">{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>
+        {% if c and c.on %}
+        <div class="chips">
+          {% if c.soon %}
+          <span class="chip danger"><svg><use href="#i-clock"/></svg>{% if c.days <= 0 %}Deletes today{% elif c.days == 1 %}Deletes tomorrow{% else %}Deletes in {{ c.days }} days{% endif %}</span>
+          <span class="chip">{{ c.label }}</span>
+          {% else %}
+          <span class="chip">{{ c.label }} · goes in {{ c.days }} days</span>
+          {% endif %}
+        </div>
+        {% endif %}
         <div class="card-actions">
+          <form method="post" action="/downloads/{{ j.id }}/keep">
+            <input type="hidden" name="tab" value="{{ tab }}">
+            {% if j.kept %}
+            <input type="hidden" name="keep" value="0">
+            <button class="btn-keep on" title="Kept forever. Tap to move it back to Watch once."><svg><use href="#i-star-fill"/></svg>Kept</button>
+            {% else %}
+            <input type="hidden" name="keep" value="1">
+            <button class="btn-keep" title="Keep forever: never cleaned up"><svg><use href="#i-star"/></svg>Keep</button>
+            {% endif %}
+          </form>
           <a class="btn btn-ghost" href="/media/{{ j.id }}?save=1"><svg><use href="#i-save"/></svg>Save</a>
-          <form method="post" action="/downloads/{{ j.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
+          <form method="post" action="/downloads/{{ j.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')"><input type="hidden" name="tab" value="{{ tab }}"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
         </div>
       </div>
     </div>
   </article>
-{% endfor %}
-</div>
+{% endmacro %}
+
+{% if done or deleted %}
+<nav class="segmented keep-tabs" aria-label="Downloads">
+  <a href="/downloads" {% if tab == "watch" %}class="on" aria-current="page"{% endif %}>Watch once <span class="count">{{ watch_once|length }}</span></a>
+  <a href="/downloads?tab=keep" {% if tab == "keep" %}class="on" aria-current="page"{% endif %}><svg><use href="#i-star-fill"/></svg>Keep <span class="count">{{ kept|length }}</span></a>
+</nav>
+
+{% if tab == "keep" %}
+  <p class="tab-hint muted">Kept videos are never cleaned up. Tap ★ Kept to move one back to Watch once.</p>
+  {% if kept %}
+  <div class="grid">{% for j in kept %}{{ dl_card(j, "keep") }}{% endfor %}</div>
+  {% else %}
+  <div class="empty">
+    <svg><use href="#i-star"/></svg>
+    <h3>Nothing kept yet</h3>
+    <p>Tap ☆ Keep on a video (here or in the player) and it stays forever. Everything else cleans itself up after you’ve watched it.</p>
+  </div>
+  {% endif %}
+{% else %}
+  {% if cleanup_on %}
+  <p class="tab-hint muted">Cleans itself up: {{ settings_days.finished }} day{{ "s" if settings_days.finished != 1 }} after you finish a video, {{ settings_days.partway }} days after you stop partway, {{ settings_days.new }} days if you never start it. <a class="link" href="/settings#cleanup">Change</a></p>
+  {% else %}
+  <p class="tab-hint muted">Auto-cleanup is off, so nothing is deleted by itself. <a class="link" href="/settings#cleanup">Turn it on</a></p>
+  {% endif %}
+  {% if leaving %}
+  <h2 class="section-title leaving-title"><svg><use href="#i-clock"/></svg>Leaving soon <span>· tap ☆ Keep to save one</span></h2>
+  <div class="grid">{% for j in leaving %}{{ dl_card(j, "watch") }}{% endfor %}</div>
+  {% endif %}
+  {% if others %}
+  {% if leaving %}<h2 class="section-title">Everything else</h2>{% else %}<div style="height:12px"></div>{% endif %}
+  <div class="grid">{% for j in others %}{{ dl_card(j, "watch") }}{% endfor %}</div>
+  {% endif %}
+  {% if not watch_once %}
+  <div class="empty">
+    <svg><use href="#i-download"/></svg>
+    <h3>Nothing to watch</h3>
+    <p>New downloads land here. {% if kept %}Your kept videos are in the Keep tab.{% endif %}</p>
+    <a class="btn btn-primary" href="/">Go to feed</a>
+  </div>
+  {% endif %}
+
+  {% if deleted %}
+  <details class="panel recently-deleted" id="recently-deleted">
+    <summary>
+      <div><strong>Recently deleted</strong>
+      <span class="muted">{{ deleted|length }} video{{ "s" if deleted|length != 1 }} · {{ deleted|sum(attribute="size")|size }} freed. Changed your mind? Get one back with one tap.</span></div>
+      <span class="btn btn-ghost show-list">Show list</span>
+    </summary>
+    <div class="jobs">
+    {% for d in deleted %}
+      <div class="job">
+        <img src="{{ d.thumbnail }}" alt="" referrerpolicy="no-referrer" loading="lazy">
+        <div class="job-info">
+          <div class="job-title">{{ d.title }}</div>
+          <div class="job-sub">{{ d.channel }}{% if d.duration %} · {{ d.duration }}{% endif %} · {% if d.reason == "auto" %}cleaned up{% else %}deleted{% endif %} {{ d.deleted_at|ago }}</div>
+        </div>
+        <form method="post" action="/downloads/redownload"><input type="hidden" name="video_id" value="{{ d.video_id }}"><button class="btn" title="Download it again from YouTube"><svg><use href="#i-download"/></svg><span class="hide-narrow">Download again</span></button></form>
+        <form method="post" action="/downloads/forget"><input type="hidden" name="video_id" value="{{ d.video_id }}"><button class="icon-btn" title="Remove from this list" aria-label="Remove from this list"><svg><use href="#i-x"/></svg></button></form>
+      </div>
+    {% endfor %}
+    </div>
+    <p class="muted small">Videos stay on this list for 30 days.</p>
+  </details>
+  {% endif %}
+{% endif %}
 {% elif not active and not failed %}
 <div class="empty">
   <svg><use href="#i-download"/></svg>
@@ -109,7 +201,7 @@ document.getElementById('paste-form').addEventListener('submit', e => {
 // NEW marks stay while the page refreshes itself after a download finishes, and clear on a
 // normal reload or the next visit. Drop the helper part of the address so a manual reload clears them.
 const SEEN_BEFORE = {{ seen_before | tojson }};
-if (location.search.includes('since=')) history.replaceState(null, '', '/downloads');
+if (/[?&](since|msg)=/.test(location.search)) history.replaceState(null, '', {{ ('/downloads?tab=keep' if tab == 'keep' else '/downloads') | tojson }} + location.hash);
 
 // Live progress: poll while anything is queued or downloading; reload when something finishes.
 const activeIds = () => [...document.querySelectorAll('#active-list .job')].map(e => e.dataset.id);
@@ -120,7 +212,7 @@ async function poll() {
     const byId = Object.fromEntries(jobs.map(j => [j.id, j]));
     for (const id of activeIds()) {
       const j = byId[id];
-      if (!j || !['queued', 'downloading'].includes(j.status)) { location.replace(`/downloads?since=${SEEN_BEFORE}`); return; }
+      if (!j || !['queued', 'downloading'].includes(j.status)) { location.replace(`/downloads?since=${SEEN_BEFORE}{{ '&tab=keep' if tab == 'keep' else '' }}`); return; }
       const el = document.querySelector(`.job[data-id="${id}"]`);
       el.querySelector('.bar div').style.width = (j.progress || 0) + '%';
       el.querySelector('.status').textContent = j.status === 'queued' ? 'Waiting in queue'
@@ -130,5 +222,13 @@ async function poll() {
   setTimeout(poll, 1500);
 }
 setTimeout(poll, 1500);
+
+// Coming from "Get one back": open the Recently deleted list.
+function openDeleted() {
+  const d = document.getElementById('recently-deleted');
+  if (location.hash === '#recently-deleted' && d) { d.open = true; d.scrollIntoView({block: 'start'}); }
+}
+openDeleted();
+window.addEventListener('hashchange', openDeleted);
 </script>
 {% endblock %}
