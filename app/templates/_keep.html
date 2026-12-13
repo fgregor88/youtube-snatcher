@@ -1,0 +1,31 @@
+{# A category path like "Guitar › Alternate picking › Speed".
+   Long paths shorten to "Music › … › Speed" (tail = how many items at the end always show); tap … for the rest. #}
+{% macro trail(crumbs, tail=1, links=False) -%}
+{%- set n = crumbs|length -%}
+{%- set short = n > 3 -%}
+<span class="trail">
+{%- for c in crumbs -%}
+  {%- set mid = short and not loop.first and loop.index0 < n - tail -%}
+  {%- if not loop.first %}<span class="seg{% if mid %} mid{% endif %}"><span class="sep">›</span>{% else %}<span class="seg">{% endif -%}
+  {%- if links %}<a href="/downloads?cat={{ c.id }}" data-drop-cat="{{ c.id }}">{% endif -%}
+  {%- if c.emoji %}<span class="emo">{{ c.emoji }}</span> {% endif %}{{ c.name }}
+  {%- if links %}</a>{% endif %}</span>
+  {%- if short and loop.first %}<button type="button" class="trail-more" title="Show the full path" aria-label="Show the full path"><span class="sep">›</span>…</button>{% endif -%}
+{%- endfor -%}
+</span>
+{%- endmacro %}
+
+{# A category as a folder tile: up to four thumbnails, name, how many videos and sub-categories. #}
+{% macro folder(i, show_path=False) -%}
+<a class="folder" href="/downloads?cat={{ i.cat.id }}" data-cat="{{ i.cat.id }}" data-drop-cat="{{ i.cat.id }}" draggable="true">
+  <span class="mosaic">
+    {%- for n in range(4) %}{% if i.thumbs[n] %}<img src="{{ i.thumbs[n] }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span style="background: {{ (i.cat.name ~ n)|avatar_color }}"></span>{% endif %}{% endfor -%}
+  </span>
+  <span class="folder-text">
+    <span class="folder-name">{% if i.cat.emoji %}<span class="emo">{{ i.cat.emoji }}</span>{% else %}<svg><use href="#i-folder"/></svg>{% endif %}<span>{{ i.cat.name }}</span></span>
+    {% if show_path and i.crumbs|length > 1 %}<span class="folder-path">in {{ trail(i.crumbs[:-1]) }}</span>{% endif %}
+    <span class="folder-meta">{{ i.count }} video{{ "s" if i.count != 1 }}{% if i.subs %} · ▸ {{ i.subs }} inside{% endif %}</span>
+  </span>
+  <svg class="chev"><use href="#i-chevron"/></svg>
+</a>
+{%- endmacro %}
