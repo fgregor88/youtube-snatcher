@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% set section = "feed" %}
+{% block title %}{{ pl.title }} · YT Snatcher{% endblock %}
+{% block usage %}data-usage="scroll"{% if cid %} data-channel="{{ cid }}"{% endif %}{% endblock %}
+{% block content %}
+<div class="playlist-page">
+  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('{{ '/channel/' ~ cid ~ '#playlists' if cid else '/' }}')"><svg><use href="#i-back"/></svg>{{ channel or "Back" }}</a>
+
+  {% if error %}
+  <div class="notice error">{{ error }}</div>
+  <div class="empty"><svg><use href="#i-list"/></svg><h3>Couldn't load this playlist</h3><p>YouTube didn't answer. It may be busy, or the playlist is private.</p><a class="btn" href="">Try again</a></div>
+  {% else %}
+  <div class="playlist-layout">
+    <aside class="playlist-info">
+      <div class="thumb playlist-hero">
+        {% if pl.thumbnail %}<img src="{{ pl.thumbnail }}" alt="" referrerpolicy="no-referrer">{% endif %}
+        {% if pl.count is not none %}<span class="badge">{{ pl.count }} video{{ "s" if pl.count != 1 }}</span>{% endif %}
+      </div>
+      <h1>{{ pl.title }}</h1>
+      {% if cid %}<a class="playlist-channel" href="/channel/{{ cid }}">{{ avatar(channel, cid) }}<span>{{ channel }}</span></a>{% elif channel %}<div class="playlist-channel"><span>{{ channel }}</span></div>{% endif %}
+      <div class="muted small">
+        {%- if pl.count is not none %}{{ pl.count }} video{{ "s" if pl.count != 1 }}{% endif %}
+        {%- if pl.updated %}{% if pl.count is not none %} · {% endif %}updated {{ pl.updated }}{% endif %}
+      </div>
+      {% if pl.description %}
+      <div class="channel-desc" id="desc"><p>{{ pl.description }}</p><button type="button" class="btn-ghost more-toggle" id="desc-toggle" hidden>More</button></div>
+      {% endif %}
+      <div class="playlist-actions">
+        <a class="btn" href="https://www.youtube.com/playlist?list={{ pid }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube</a>
+      </div>
+    </aside>
+
+    <section class="playlist-videos">
+      <div class="playlist-videos-head">
+        <h2 class="section-title">In playlist order</h2>
+        {% if downloaded %}<span class="muted small" id="pl-downloaded">{{ downloaded }} downloaded</span>{% endif %}
+      </div>
+      {% if pl.videos %}
+      <div class="pl-rows" id="pl-rows">
+        {% set videos = pl.videos %}{% include "_playlist_rows.html" %}
+      </div>
+      <div class="feed-end" id="pl-end">
+        {% if pl.has_more %}<button type="button" class="btn" id="pl-more">Show more</button>{% else %}<span>That's the whole playlist.</span>{% endif %}
+      </div>
+      {% else %}
+      <div class="empty"><svg><use href="#i-list"/></svg><h3>No videos</h3><p>This playlist is empty, or all its videos are private.</p></div>
+      {% endif %}
+    </section>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Long descriptions: show a few lines, tap "More" for the rest.
+(function () {
+  const d = document.getElementById('desc'), t = document.getElementById('desc-toggle');
+  if (!d) return;
+  const p = d.querySelector('p');
+  if (p.scrollHeight > p.clientHeight + 4) t.hidden = false;
+  t.onclick = () => { d.classList.toggle('open'); t.textContent = d.classList.contains('open') ? 'Less' : 'More'; };
+})();
+
+// Download buttons (also on rows added by "Show more").
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('.dl-form');
+  if (!f) return;
+  e.preventDefault();
+  const b = f.querySelector('button');
+  b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
+  try {
+    const r = await fetch('/download', {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+    if (!r.ok) throw new Error();
+    const a = document.createElement('a');
+    a.className = 'btn dl-btn queued'; a.href = '/downloading'; a.innerHTML = '<span class="spinner"></span>';
+    f.replaceWith(a); toast('Added to downloads'); window.watchDownloads?.();
+  } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>'; toast('Couldn’t add the download'); }
+});
+
+// Big playlists: 50 videos at a time. The next 50 only come when you tap "Show more".
+(function () {
+  const rows = document.getElementById('pl-rows'), end = document.getElementById('pl-end');
+  if (!rows || !end) return;
+  let next = {{ next_start }};
+  async function load() {
+    end.innerHTML = '<span class="spinner"></span><span>Loading the next videos…</span>';
+    try {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 60000);
+      const r = await fetch(`/api/playlist/{{ pid }}/more?start=${next}`, {signal: ctl.signal}).finally(() => clearTimeout(timer));
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const more = r.headers.get('X-Has-More') === '1';
+      next = +r.headers.get('X-Next-Start');
+      const tpl = document.createElement('template');
+      tpl.innerHTML = await r.text();
+      const have = new Set([...rows.querySelectorAll('.pl-row')].map(c => c.dataset.id));
+      tpl.content.querySelectorAll('.pl-row').forEach(c => { if (have.has(c.dataset.id)) c.remove(); });
+      rows.appendChild(tpl.content);
+      window.checkDurations?.();
+      end.innerHTML = more ? '<button type="button" class="btn" id="pl-more">Show more</button>' : '<span>That’s the whole playlist.</span>';
+      if (more) document.getElementById('pl-more').onclick = load;
+    } catch {
+      end.innerHTML = '<button type="button" class="btn" id="pl-more">Couldn’t reach YouTube · Try again</button>';
+      document.getElementById('pl-more').onclick = load;
+    }
+  }
+  const btn = document.getElementById('pl-more');
+  if (btn) btn.onclick = load;
+})();
+</script>
+{% endblock %}

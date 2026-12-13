@@ -68,6 +68,12 @@
   </dialog>
   {% endif %}
 
+  <div class="channel-switch segmented" id="channel-switch" role="tablist" aria-label="Show">
+    <button type="button" role="tab" class="on" aria-selected="true" data-view="videos">Videos</button>
+    <button type="button" role="tab" aria-selected="false" data-view="playlists">Playlists <span class="seg-count" id="pl-count"><span class="spinner"></span></span></button>
+  </div>
+  <div id="channel-playlists" hidden></div>
+
   <div class="channel-videos-head">
     <h2 class="section-title" id="videos-title">Videos</h2>
     <form class="search channel-search" role="search" id="channel-search">
@@ -218,6 +224,62 @@ document.addEventListener('submit', async e => {
     load();
   });
   input.addEventListener('input', () => { if (!input.value.trim() && q) close(); });
+})();
+// Videos | Playlists switch. The playlists are asked for in the background as the page opens;
+// the switch goes away if the channel has none. "#playlists" in the address opens that side,
+// so Back from a playlist lands on the playlists again.
+(function () {
+  const sw = document.getElementById('channel-switch'), box = document.getElementById('channel-playlists');
+  const count = document.getElementById('pl-count');
+  const videoParts = ['.channel-videos-head', '#channel-results', '#channel-search-end', '#channel-videos']
+    .map(q => document.querySelector(q));
+  const was = new Map();
+  let state = 'loading';  // loading | ready | failed
+  function show(view) {
+    const pl = view === 'playlists';
+    sw.querySelectorAll('button').forEach(b => {
+      const on = b.dataset.view === view;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    videoParts.forEach(el => {
+      if (!el) return;
+      if (pl) { if (!was.has(el)) was.set(el, el.hidden); el.hidden = true; }
+      else if (was.has(el)) { el.hidden = was.get(el); was.delete(el); }
+    });
+    box.hidden = !pl;
+    if (pl && state === 'loading') box.innerHTML = '<div class="feed-end"><span class="spinner"></span><span>Asking YouTube for this channel’s playlists…</span></div>';
+    history.replaceState(null, '', pl ? '#playlists' : location.pathname + location.search);
+    if (pl) window.checkDurations?.();
+  }
+  async function load() {
+    state = 'loading';
+    count.innerHTML = '<span class="spinner"></span>';
+    if (!box.hidden) show('playlists');
+    try {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 60000);
+      const r = await fetch('/api/channel/{{ cid }}/playlists', {signal: ctl.signal}).finally(() => clearTimeout(timer));
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const n = +r.headers.get('X-Count');
+      box.innerHTML = await r.text();
+      state = 'ready';
+      if (!n) {
+        // No playlists: no switch. Go back to the videos if that side was open.
+        if (!box.hidden) show('videos');
+        sw.remove(); box.remove();
+        return;
+      }
+      count.textContent = n;
+    } catch {
+      state = 'failed';
+      count.textContent = '!';
+      box.innerHTML = '<div class="feed-end"><button type="button" class="btn" id="pl-retry">Couldn’t reach YouTube · Try again</button></div>';
+      document.getElementById('pl-retry').onclick = load;
+    }
+  }
+  sw.addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.view); });
+  if (location.hash === '#playlists') show('playlists');
+  load();
 })();
 // Older videos come straight from YouTube, 30 at a time, when you near the bottom.
 (function () {
