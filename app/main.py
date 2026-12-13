@@ -661,6 +661,15 @@ async def api_downloads(request: Request):
     return [_job_json(j) for j in download_manager.list()]
 
 
+@app.get("/api/downloads/status")
+async def api_downloads_status(request: Request):
+    """Small summary for the nav badge and the feed's download buttons, polled from every page."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    status = download_manager.status_by_video()
+    return {"active": sum(1 for s in status.values() if s in ("queued", "downloading")), "status": status}
+
+
 @app.get("/downloads", response_class=HTMLResponse)
 async def downloads_page(request: Request, msg: str = "", err: str = ""):
     if not _logged_in(request):

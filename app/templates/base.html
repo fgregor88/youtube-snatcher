@@ -42,7 +42,7 @@
       <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="28" height="28"><span>YT Snatcher</span></a>
       <nav class="tabs" aria-label="Main">
         <a href="/" class="tab {% if section == 'feed' %}active{% endif %}"><svg><use href="#i-home"/></svg><span>Feed</span></a>
-        <a href="/downloads" class="tab {% if section == 'downloads' %}active{% endif %}"><svg><use href="#i-download"/></svg><span>Downloads</span>{% if active_downloads() %}<b class="pill" data-active-count>{{ active_downloads() }}</b>{% endif %}</a>
+        {% set n_active = active_downloads() %}<a href="/downloads" id="downloads-tab" class="tab {% if section == 'downloads' %}active{% endif %}{% if n_active %} busy{% endif %}"><svg><use href="#i-download"/></svg><span>Downloads</span><b class="pill" data-active-count {% if not n_active %}hidden{% endif %}>{{ n_active }}</b></a>
         <a href="/channels" class="tab {% if section == 'channels' %}active{% endif %}"><svg><use href="#i-list"/></svg><span>Channels</span></a>
         <a href="/settings" class="tab {% if section == 'settings' %}active{% endif %}"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
       </nav>
@@ -110,6 +110,52 @@
       }
       window.checkDurations = () => { tries = 0; check(); };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check); else check();
+    })();
+
+    // Downloads: keep the badge on the Downloads tab and the buttons on video cards up to date.
+    // Asks the NAS every 2 seconds while something is downloading (or a card still shows the
+    // spinner) and stops when nothing is. Call watchDownloads() right after starting a download.
+    (function () {
+      let timer;
+      const CHECK = '<svg><use href="#i-check"/></svg>', RETRY = '<svg><use href="#i-refresh"/></svg>', DL = '<svg><use href="#i-download"/></svg>';
+      function setBadge(n) {
+        const tab = document.getElementById('downloads-tab');
+        if (!tab) return;
+        const pill = tab.querySelector('[data-active-count]');
+        pill.textContent = n; pill.hidden = !n;
+        tab.classList.toggle('busy', n > 0);
+        tab.title = n ? `${n} download${n === 1 ? '' : 's'} in progress` : '';
+      }
+      function setButton(btn, st) {
+        if (st === 'done') {
+          btn.className = 'btn dl-btn done'; btn.title = 'Downloaded'; btn.setAttribute('aria-label', 'Downloaded'); btn.innerHTML = CHECK;
+        } else if (st === 'failed') {
+          btn.className = 'btn dl-btn failed'; btn.title = 'Download failed, see Downloads';
+          btn.setAttribute('aria-label', btn.title); btn.innerHTML = RETRY;
+        } else if (!st) {  // removed from Downloads meanwhile
+          btn.className = 'btn dl-btn'; btn.title = 'Not downloaded'; btn.setAttribute('aria-label', btn.title); btn.innerHTML = DL;
+        }
+      }
+      async function check() {
+        clearTimeout(timer);
+        let again = false;
+        try {
+          const r = await fetch('/api/downloads/status', {cache: 'no-store'});
+          if (!r.ok) return;
+          const s = await r.json();
+          setBadge(s.active);
+          for (const btn of document.querySelectorAll('.dl-btn.queued')) {
+            const card = btn.closest('[data-id]');
+            if (card) setButton(btn, s.status[card.dataset.id]);
+          }
+          again = s.active > 0 || !!document.querySelector('.dl-btn.queued');
+        } catch { again = true; }
+        if (again) timer = setTimeout(check, 2000);
+      }
+      window.watchDownloads = () => { clearTimeout(timer); timer = setTimeout(check, 800); };
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+      window.addEventListener('pageshow', e => { if (e.persisted) check(); });  // back button on iPhone
+      if (document.getElementById('downloads-tab')?.classList.contains('busy') || document.querySelector('.dl-btn.queued')) watchDownloads();
     })();
   </script>
   {% block scripts %}{% endblock %}
