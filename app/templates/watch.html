@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import avatar %}
 {% set section = "downloads" %}
-{% block title %}{{ job.title }} · Snatcher{% endblock %}
+{% block title %}{{ job.title }} · YT Snatcher{% endblock %}
 {% block body_class %}watching{% endblock %}
 {% block content %}
 <div class="watch">
@@ -13,7 +14,11 @@
     <button type="button" class="btn-ghost" id="start-over">Start over</button>
   </div>
   <h1>{{ job.title }}</h1>
-  <div class="muted">{{ job.channel }}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}{% if job.watched %} · Watched{% endif %}</div>
+  {% set jcid = job.channel_id or channel_id_for(job.channel) %}
+  <div class="watch-meta">
+    {% if jcid %}<a href="/channel/{{ jcid }}" class="avatar-link" title="Open {{ job.channel }}" aria-label="Open channel {{ job.channel }}">{{ avatar(job.channel, jcid, "lg") }}</a>{% else %}{{ avatar(job.channel, size="lg") }}{% endif %}
+    <div class="muted">{% if jcid %}<a class="channel-name" href="/channel/{{ jcid }}">{{ job.channel }}</a>{% else %}{{ job.channel }}{% endif %}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}{% if job.watched %} · Watched{% endif %}</div>
+  </div>
   <div class="actions">
     <a class="btn" href="/media/{{ job.id }}?save=1"><svg><use href="#i-save"/></svg>Save to device</a>
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>

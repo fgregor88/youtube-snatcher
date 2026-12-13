@@ -1,6 +1,6 @@
 {
-  "name": "Snatcher",
-  "short_name": "Snatcher",
+  "name": "YT Snatcher",
+  "short_name": "YT Snatcher",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0e0e10",

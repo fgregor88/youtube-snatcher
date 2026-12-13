@@ -181,6 +181,7 @@ document.addEventListener('submit', async e => {
       feed.appendChild(tpl.content);
       window.restoreStacks && window.restoreStacks(added);
       window.checkAvatars && window.checkAvatars();
+      window.checkDurations && window.checkDurations();
       setTrigger(added);
       if (!hasMore) end.innerHTML = '<span>You\'re all caught up. That\'s everything your channels posted recently.</span>';
     } catch {

@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>{% block title %}Snatcher{% endblock %}</title>
+  <title>{% block title %}YT Snatcher{% endblock %}</title>
   <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Snatcher">
+  <meta name="apple-mobile-web-app-title" content="YT Snatcher">
   <link rel="apple-touch-icon" href="/static/icon-180.png">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/manifest.webmanifest">
@@ -39,7 +39,7 @@
   {% block nav %}
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="28" height="28"><span>Snatcher</span></a>
+      <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="28" height="28"><span>YT Snatcher</span></a>
       <nav class="tabs" aria-label="Main">
         <a href="/" class="tab {% if section == 'feed' %}active{% endif %}"><svg><use href="#i-home"/></svg><span>Feed</span></a>
         <a href="/downloads" class="tab {% if section == 'downloads' %}active{% endif %}"><svg><use href="#i-download"/></svg><span>Downloads</span>{% if active_downloads() %}<b class="pill" data-active-count>{{ active_downloads() }}</b>{% endif %}</a>
@@ -84,6 +84,31 @@
         if (++tries < 60) timer = setTimeout(check, tries < 10 ? 3000 : 8000);
       }
       window.checkAvatars = () => { tries = 0; check(); };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check); else check();
+    })();
+
+    // Video lengths: the feed only knows them once the NAS has read the channel's page.
+    // Ask every few seconds for the missing ones and fill them in (stops after a few minutes).
+    // Call checkDurations() again after adding cards to the page.
+    (function () {
+      let timer, tries = 0;
+      async function check() {
+        clearTimeout(timer);
+        const badges = [...document.querySelectorAll('[data-duration-for][hidden]')];
+        if (!badges.length) return;
+        const ids = [...new Set(badges.map(b => b.dataset.durationFor))].slice(0, 300);
+        try {
+          const r = await fetch('/api/durations', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids})});
+          if (!r.ok) return;
+          const known = (await r.json()).durations || {};
+          for (const b of badges) {
+            const d = known[b.dataset.durationFor];
+            if (d) { b.textContent = d; b.hidden = false; }
+          }
+        } catch {}
+        if (++tries < 40) timer = setTimeout(check, tries < 10 ? 4000 : 10000);
+      }
+      window.checkDurations = () => { tries = 0; check(); };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check); else check();
     })();
   </script>

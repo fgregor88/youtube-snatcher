@@ -1,4 +1,4 @@
-# YouTube Snatcher
+# YT Snatcher
 
 A personal web app for browsing your YouTube subscriptions (and, soon, downloading videos for offline viewing). It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp) under the hood and runs as a single Docker container, for example on a Synology NAS.
 

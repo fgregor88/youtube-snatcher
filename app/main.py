@@ -1,4 +1,4 @@
-"""YouTube Snatcher: a personal web app for browsing YouTube subscriptions with yt-dlp."""
+"""YT Snatcher: a personal web app for browsing YouTube subscriptions with yt-dlp."""
 
 import asyncio
 import json
@@ -41,7 +41,7 @@ def _secret_key() -> str:
     return key_file.read_text().strip()
 
 
-app = FastAPI(title="YouTube Snatcher", docs_url=None, redoc_url=None)
+app = FastAPI(title="YT Snatcher", docs_url=None, redoc_url=None)
 app.add_middleware(
     SessionMiddleware,
     secret_key=_secret_key(),
@@ -272,6 +272,7 @@ async def feed_page(request: Request, shorts: bool | None = None):
         shorts = settings["show_shorts"]
     videos, has_more = youtube.feed_items(_feed["per_channel"], ids, shorts, FIRST_BATCH)
     channel_meta.want({v["channel_id"] for v in videos}, front=True)
+    _add_durations(videos)
     names = {c["id"]: c.get("title") or c["id"] for c in channels}
     failed = [names[cid] for cid in _feed["failed"] if cid in names]
     all_failed = _feed["loaded_at"] is not None and channels and len(failed) == len(channels)
@@ -296,6 +297,31 @@ async def feed_page(request: Request, shorts: bool | None = None):
     )
 
 
+def _add_durations(videos: list[dict]):
+    """Fill in video lengths we know from channel pages; ask for the rest in the background."""
+    missing: dict[str, str] = {}
+    for v in videos:
+        for x in [v, *v.get("stack", [])]:
+            if x.get("duration"):
+                continue
+            x["duration"] = channel_meta.duration(x["id"])
+            if not x["duration"] and not x["is_short"] and x["published"] > missing.get(x["channel_id"], ""):
+                missing[x["channel_id"]] = x["published"]
+    channel_meta.want_durations(missing)
+
+
+@app.post("/api/durations")
+async def durations_ready(request: Request):
+    """Lengths of these videos, for the ones known by now."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    try:
+        ids = [str(v) for v in (await request.json()).get("ids") or []][:300]
+    except (ValueError, AttributeError):
+        ids = []
+    return {"durations": {v: d for v in ids if (d := channel_meta.duration(v))}}
+
+
 # Endless feed: the first page has FIRST_BATCH items (a video, or a stack of one creator's
 # videos from the same day); the page then asks for more in batches sized to the screen
 # (see feed.html), never more than MAX_BATCH at once.
@@ -314,6 +340,7 @@ async def feed_more(
     videos, has_more = youtube.feed_items(
         _feed["per_channel"], ids, shorts, max(1, min(MAX_BATCH, limit)), (after_published, after_id)
     )
+    _add_durations(videos)
     resp = templates.TemplateResponse(
         request,
         "_cards.html",
