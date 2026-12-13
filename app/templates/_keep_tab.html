@@ -1,7 +1,7 @@
 {# The Keep tab: the top level, a category page, or search results. Included from downloads.html. #}
 {% macro sort_links(base) %}
 <nav class="segmented sort-links" aria-label="Sort">
-  {% for key, label in [("practised", "Recently practised"), ("newest", "Newest"), ("az", "A–Z")] %}
+  {% for key, label in [("practised", "Recently watched"), ("newest", "Newest"), ("az", "A–Z")] %}
   <a href="{{ base }}{{ '&' if '?' in base else '?' }}sort={{ key }}" {% if sort == key %}class="on" aria-current="true"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
@@ -122,7 +122,7 @@
   {% else %}
     {# ---------------- top of Keep ---------------- #}
     {% if practising %}
-    <h2 class="section-title">Continue practising</h2>
+    <h2 class="section-title">Continue watching</h2>
     <div class="practise-row">
       {% for j in practising %}
       <a class="practise" href="/watch/{{ j.id }}">
