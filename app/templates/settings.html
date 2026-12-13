@@ -38,7 +38,7 @@
 
     <div class="panel" style="margin-top:16px" id="cleanup">
       <h3>Auto-cleanup</h3>
-      <p class="muted small" style="margin:2px 0 6px">New downloads go to “Watch once” and clean themselves up. Videos you ☆ Keep are never touched. Cleaned-up videos stay in “Recently deleted” for 30 days, so you can download them again with one tap.</p>
+      <p class="muted small" style="margin:2px 0 6px">New downloads go to “Watch once” and clean themselves up. Videos you add to your ☆ Library are never touched. Cleaned-up videos stay in “Recently deleted” for 30 days, so you can download them again with one tap.</p>
       <div class="setting">
         <label class="label" for="cleanup_enabled"><strong>Clean up automatically</strong><span>Off = nothing is ever deleted by itself.</span></label>
         <label class="switch"><input type="checkbox" name="cleanup_enabled" id="cleanup_enabled" {% if s.cleanup_enabled %}checked{% endif %}><span></span></label>
@@ -199,11 +199,11 @@
     </div>
     {% endfor %}
     <form method="post" action="/goals/add" class="setting budget-add">
-      <span class="label"><strong>Add a goal</strong><span>For a type, or a kept category (with its sub-categories).</span></span>
+      <span class="label"><strong>Add a goal</strong><span>For a type, or a Library category (with its sub-categories).</span></span>
       <span class="budget-fields">
         <select name="what" aria-label="Goal for">
           <optgroup label="Types">{% for t in types %}<option value="type:{{ t.id }}">{{ t.emoji }} {{ t.name }}</option>{% endfor %}</optgroup>
-          {% if cat_paths %}<optgroup label="Kept categories">{% for r in cat_paths %}<option value="cat:{{ r.id }}">{% for p in r.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</optgroup>{% endif %}
+          {% if cat_paths %}<optgroup label="Library categories">{% for r in cat_paths %}<option value="cat:{{ r.id }}">{% for p in r.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</optgroup>{% endif %}
         </select>
         <select name="minutes" aria-label="How much" data-day="{{ choices.goal_day|join(',') }}" data-week="{{ choices.goal_week|join(',') }}" data-default="180">
           {% for m in choices.goal_week %}<option value="{{ m }}" {% if m == 180 %}selected{% endif %}>{{ min_labels([m])[m] }}</option>{% endfor %}
@@ -224,7 +224,7 @@
 
   <div class="panel" id="types">
     <h3>Video types</h3>
-    <p class="muted small" style="margin:2px 0 6px">Give a type to a channel or a kept category on its page, or to a single video in the player, and <a href="/time">Your time</a> shows what kind of time you spend. Rename, add or remove types here. Removing a type makes everything that had it Unsorted again.</p>
+    <p class="muted small" style="margin:2px 0 6px">Give a type to a channel or a Library category on its page, or to a single video in the player, and <a href="/time">Your time</a> shows what kind of time you spend. Rename, add or remove types here. Removing a type makes everything that had it Unsorted again.</p>
     {% for t in types %}
     <div class="setting type-edit">
       <span class="type-dot" style="background: {{ t.color }}"></span>
@@ -248,7 +248,7 @@
 
   <div class="panel" id="guess">
     <h3>Guess the type from YouTube</h3>
-    <p class="muted small" style="margin:2px 0 6px">Every YouTube video has a category label picked by the uploader. When a video has no type from you, its kept category or its channel, the app guesses from this table. The labels are often vague, so fix a wrong guess once on the channel's page. Changing the table also re-sorts past time on <a href="/time">Your time</a>.</p>
+    <p class="muted small" style="margin:2px 0 6px">Every YouTube video has a category label picked by the uploader. When a video has no type from you, its Library category or its channel, the app guesses from this table. The labels are often vague, so fix a wrong guess once on the channel's page. Changing the table also re-sorts past time on <a href="/time">Your time</a>.</p>
     <form method="post" action="/types/guess">
       {% for label in yt_labels %}
       <div class="setting guess-row">

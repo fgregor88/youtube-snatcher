@@ -52,7 +52,7 @@
       <nav class="tabs" aria-label="Main">
         <a href="/search" class="tab {% if section == 'search' %}active{% endif %}"><svg><use href="#i-search"/></svg><span>Search</span></a>
         <a href="/" class="tab {% if section == 'feed' %}active{% endif %}"><svg><use href="#i-home"/></svg><span>Feed</span></a>
-        {% set n_active = active_downloads() %}{% set n_new = new_downloads() %}<a href="/library" id="library-tab" class="tab {% if section == 'library' %}active{% endif %}"><svg><use href="#i-folder"/></svg><span>Library</span><b class="pill new-pill" data-new-count title="New downloads you haven’t seen yet" {% if not n_new %}hidden{% endif %}>{{ n_new }}</b></a>
+        {% set n_active = active_downloads() %}{% set n_new = new_downloads() %}<a href="/library" id="library-tab" class="tab {% if section == 'library' %}active{% endif %}"><svg><use href="#i-folder"/></svg><span>My videos</span><b class="pill new-pill" data-new-count title="New downloads you haven’t seen yet" {% if not n_new %}hidden{% endif %}>{{ n_new }}</b></a>
         <a href="/channels" class="tab {% if section == 'channels' %}active{% endif %}"><svg><use href="#i-list"/></svg><span>Channels</span></a>
         <a href="/settings" class="tab {% if section == 'settings' %}active{% endif %}"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
       </nav>

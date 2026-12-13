@@ -69,7 +69,7 @@
 
 {% if finished %}
 <section>
-  <h2 class="section-title">Finished today <span class="title-note">· now in your <a href="/library" class="link">Library</a></span></h2>
+  <h2 class="section-title">Finished today <span class="title-note">· now in <a href="/library" class="link">My videos</a></span></h2>
   <div class="jobs">
   {% for j in finished %}
     <div class="job">
@@ -89,8 +89,8 @@
 <div class="empty">
   <svg><use href="#i-download"/></svg>
   <h3>Nothing downloading</h3>
-  <p>Paste a YouTube link above, or tap the download button on any video in your feed. Finished videos go to your Library.</p>
-  <a class="btn btn-primary" href="/library">Open Library</a>
+  <p>Paste a YouTube link above, or tap the download button on any video in your feed. Finished videos go to My videos.</p>
+  <a class="btn btn-primary" href="/library">Open My videos</a>
 </div>
 {% endif %}
 {% endblock %}

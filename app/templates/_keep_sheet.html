@@ -3,7 +3,7 @@
    after something changed (detail = the video's new keep state). #}
 <dialog class="sheet keep-sheet" id="keep-sheet" aria-labelledby="ks-title">
   <div class="ks-head">
-    <h3 id="ks-title">Keep in…</h3>
+    <h3 id="ks-title">Add to Library…</h3>
     <span class="ks-status" id="ks-status"></span>
   </div>
   <div class="search ks-search">
@@ -50,7 +50,7 @@
   }
 
   function showStatus() {
-    statusEl.innerHTML = data.kept ? '<svg><use href="#i-star-fill"/></svg>Kept' : '';
+    statusEl.innerHTML = data.kept ? '<svg><use href="#i-star-fill"/></svg>In Library' : '';
     unkeepBtn.hidden = !data.kept;
   }
 
