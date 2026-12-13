@@ -33,6 +33,15 @@
       <span class="muted">{{ info.count }} video{{ "s" if info.count != 1 }}{% if info.size %} · {{ info.size|size }}{% endif %}</span>
       <button type="button" class="btn btn-ghost cat-edit-btn" id="cat-edit-open"><svg><use href="#i-edit"/></svg>Edit</button>
     </div>
+    {% set pt, psrc = parent_type %}
+    <div class="type-row cat-type-row">
+      <label for="cat-type" class="muted small">Video type</label>
+      <select id="cat-type" data-cat="{{ cat.id }}" class="type-select" style="--type-color: {{ cat_type.color if cat_type.id else pt.color }}">
+        <option value="" {% if not cat_type.id %}selected{% endif %} data-color="{{ pt.color }}">{% if psrc %}Same as {{ psrc.name }}: {{ (pt.emoji ~ " ") if pt.emoji }}{{ pt.name }}{% else %}Not set{% endif %}</option>
+        {% for t in types %}<option value="{{ t.id }}" {% if t.id == cat_type.id %}selected{% endif %} data-color="{{ t.color }}">{{ t.emoji }} {{ t.name }}</option>{% endfor %}
+      </select>
+      <span class="muted small type-hint">Videos in here count as this type{% if tiles %}, and so do sub-categories without their own type{% endif %}. A type set on a single video still wins.</span>
+    </div>
   </div>
 
   <h2 class="section-title">Inside {{ cat.name }}</h2>

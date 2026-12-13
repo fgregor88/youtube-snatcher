@@ -56,6 +56,12 @@ def video_id_from(text: str) -> str | None:
     return None
 
 
+def first_category(info: dict) -> str:
+    """YouTube's category label for a video, as yt-dlp reports it, e.g. "Education". "" if none."""
+    cats = info.get("categories") or []
+    return str(cats[0])[:60] if cats and cats[0] else ""
+
+
 def _safe_name(text: str, limit: int = 80) -> str:
     text = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", text).strip().strip(".")
     return (text[:limit].rstrip() or "untitled")
@@ -75,7 +81,7 @@ class DownloadManager:
         self._load()
         for n in range(MAX_WORKERS):
             threading.Thread(target=self._worker, args=(n,), daemon=True).start()
-        threading.Thread(target=self._backfill_descriptions, daemon=True).start()
+        threading.Thread(target=self._backfill_details, daemon=True).start()
         threading.Thread(target=self._cleanup_loop, daemon=True).start()
 
     # ------------------------------------------------------------ storage
@@ -139,6 +145,8 @@ class DownloadManager:
                 job["channel_id"] = job.get("channel_id") or gone.get("channel_id", "")
                 if gone.get("description") is not None and job.get("description") is None:
                     job["description"] = gone["description"]
+                if gone.get("yt_category") is not None and job.get("yt_category") is None:
+                    job["yt_category"] = gone["yt_category"]
             self._save()
         self._wake.set()
         return job
@@ -177,6 +185,7 @@ class DownloadManager:
                 "duration": job.get("duration", ""),
                 "size": job.get("size") or 0,
                 "description": self.description(job),
+                "yt_category": job.get("yt_category"),
                 "deleted_at": time.time(),
                 "reason": reason,
             })
@@ -334,42 +343,63 @@ class DownloadManager:
             except OSError:
                 pass
 
-    def _backfill_descriptions(self):
-        """Older downloads were saved without a description: fetch each one once, slowly, in the background."""
+    @staticmethod
+    def _needs_description(j: dict) -> bool:
+        return j.get("description") is None and j.get("description_tries", 0) < BACKFILL_MAX_TRIES
+
+    @staticmethod
+    def _needs_category(j: dict) -> bool:
+        return j.get("yt_category") is None and j.get("category_tries", 0) < BACKFILL_MAX_TRIES
+
+    def _backfill_details(self):
+        """Older downloads were saved without a description or YouTube's category label (used to
+        guess the video type): fetch them once, slowly, in the background."""
         time.sleep(BACKFILL_START_DELAY)
         with self._lock:
             todo = [j for j in self.jobs.values()
-                    if j["status"] == "done" and j.get("description") is None
-                    and j.get("description_tries", 0) < BACKFILL_MAX_TRIES]
+                    if j["status"] == "done" and (self._needs_description(j) or self._needs_category(j))]
         for job in todo:
-            # A .description file may already be there (e.g. downloads.json was restored from a backup).
-            path = self._description_path(job)
             text = None
-            if path and path.is_file():
-                try:
-                    text = path.read_text(encoding="utf-8")
-                except OSError:
-                    pass
-            if text is None:
-                text = self._fetch_description(job["video_id"])
+            if self._needs_description(job):
+                # A .description file may already be there (e.g. downloads.json was restored from a backup).
+                path = self._description_path(job)
+                if path and path.is_file():
+                    try:
+                        text = path.read_text(encoding="utf-8")
+                    except OSError:
+                        pass
+            meta = None
+            if (text is None and self._needs_description(job)) or self._needs_category(job):
+                meta = self._fetch_details(job["video_id"])
                 time.sleep(BACKFILL_PAUSE)  # be gentle with YouTube
             with self._lock:
                 if job["id"] not in self.jobs:
                     continue  # deleted meanwhile
-                if text is None:
-                    job["description_tries"] = job.get("description_tries", 0) + 1
-                else:
-                    self._store_description(job, text)
-                    job.pop("description_tries", None)
+                if self._needs_description(job):
+                    if text is None and meta is not None:
+                        text = meta["description"]
+                    if text is None:
+                        job["description_tries"] = job.get("description_tries", 0) + 1
+                    else:
+                        self._store_description(job, text)
+                        job.pop("description_tries", None)
+                if self._needs_category(job):
+                    if meta is None:
+                        job["category_tries"] = job.get("category_tries", 0) + 1
+                    else:
+                        job["yt_category"] = meta["category"]
+                        job.pop("category_tries", None)
                 self._save()
 
     @staticmethod
-    def _fetch_description(video_id: str) -> str | None:
+    def _fetch_details(video_id: str) -> dict | None:
+        """The description and YouTube's category label ("Education", "Music", ...) of one video."""
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False, process=False)
-            return (info or {}).get("description") or ""
+            info = info or {}
+            return {"description": info.get("description") or "", "category": first_category(info)}
         except Exception:  # noqa: BLE001 - video gone, private, offline...: try again next start
             return None
 
@@ -475,6 +505,7 @@ class DownloadManager:
                     speed="",
                     eta="",
                 )
+                job["yt_category"] = first_category(info)
                 self._store_description(job, info.get("description") or "")
                 self._save()
         except Exception as e:  # noqa: BLE001 - any failure is shown to the user

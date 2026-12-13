@@ -74,7 +74,7 @@
 
   <div class="panel" id="types">
     <h3>Video types</h3>
-    <p class="muted small" style="margin:2px 0 6px">Give each channel a type on its page, and <a href="/time">Your time</a> shows what kind of time you spend. Rename, add or remove types here. Removing a type makes its channels Unsorted again.</p>
+    <p class="muted small" style="margin:2px 0 6px">Give a type to a channel or a kept category on its page, or to a single video in the player, and <a href="/time">Your time</a> shows what kind of time you spend. Rename, add or remove types here. Removing a type makes everything that had it Unsorted again.</p>
     {% for t in types %}
     <div class="setting type-edit">
       <span class="type-dot" style="background: {{ t.color }}"></span>
@@ -93,6 +93,23 @@
       <input name="emoji" placeholder="🙂" class="emoji-input" aria-label="Emoji for the new type" maxlength="8">
       <input name="name" placeholder="New type, e.g. News" aria-label="New type name" maxlength="30" required>
       <button class="btn"><svg><use href="#i-plus"/></svg>Add</button>
+    </form>
+  </div>
+
+  <div class="panel" id="guess">
+    <h3>Guess the type from YouTube</h3>
+    <p class="muted small" style="margin:2px 0 6px">Every YouTube video has a category label picked by the uploader. When a video has no type from you, its kept category or its channel, the app guesses from this table. The labels are often vague, so fix a wrong guess once on the channel's page. Changing the table also re-sorts past time on <a href="/time">Your time</a>.</p>
+    <form method="post" action="/types/guess">
+      {% for label in yt_labels %}
+      <div class="setting guess-row">
+        <label class="label" for="g-{{ loop.index }}"><strong>{{ label }}</strong></label>
+        <select name="g:{{ label }}" id="g-{{ loop.index }}">
+          <option value="" {% if not guess.get(label) %}selected{% endif %}>No guess</option>
+          {% for t in types %}<option value="{{ t.id }}" {% if guess.get(label) == t.id %}selected{% endif %}>{{ t.emoji }} {{ t.name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+      <div class="save-bar" style="margin-top:12px"><button class="btn-primary">Save guesses</button></div>
     </form>
   </div>
 

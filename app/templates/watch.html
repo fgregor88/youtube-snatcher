@@ -21,6 +21,15 @@
     {% if jcid %}<a href="/channel/{{ jcid }}" class="avatar-link" title="Open {{ job.channel }}" aria-label="Open channel {{ job.channel }}">{{ avatar(job.channel, jcid, "lg") }}</a>{% else %}{{ avatar(job.channel, size="lg") }}{% endif %}
     <div class="muted">{% if jcid %}<a class="channel-name" href="/channel/{{ jcid }}">{{ job.channel }}</a>{% else %}{{ job.channel }}{% endif %}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}{% if job.watched %} · Watched{% endif %}</div>
   </div>
+  {% set vt = video_type.type %}
+  <div class="type-row video-type-row">
+    <label for="video-type" class="muted small">Video type</label>
+    <select id="video-type" class="type-select" style="--type-color: {{ vt.color }}" data-auto-color="{{ auto_type.type.color }}">
+      <option value="" {% if not own_type %}selected{% endif %} data-color="{{ auto_type.type.color }}">Automatic: {{ (auto_type.type.emoji ~ " ") if auto_type.type.emoji }}{{ auto_type.type.name }}</option>
+      {% for t in types %}<option value="{{ t.id }}" {% if t.id == own_type %}selected{% endif %} data-color="{{ t.color }}">{{ t.emoji }} {{ t.name }}</option>{% endfor %}
+    </select>
+    <span class="muted small" id="video-type-why">{{ video_type.why[:1]|upper }}{{ video_type.why[1:] }}</span>
+  </div>
   <div class="actions">
     <button type="button" class="btn-keep{% if job.kept %} on{% endif %}" id="keep-btn" aria-pressed="{{ 'true' if job.kept else 'false' }}"
       title="{{ 'Kept forever. Tap to file it in categories.' if job.kept else 'Keep forever: never cleaned up' }}">
@@ -168,6 +177,20 @@
     const filed = document.getElementById('filed-in');
     filed.innerHTML = s.filed.map(f => `<a class="chip filed-tag" href="/downloads?cat=${f.id}"><svg><use href="#i-folder"/></svg>${trailHtml(f.crumbs)}</a>`).join('');
     filed.hidden = !(s.kept && s.filed.length);
+  });
+
+  // Video type for just this video. "Automatic" = from its kept category, channel or YouTube's label.
+  const typeSel = document.getElementById('video-type');
+  typeSel.addEventListener('change', async () => {
+    const opt = typeSel.selectedOptions[0];
+    try {
+      const r = await fetch('/api/video-type/{{ job.id }}', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({type: typeSel.value})});
+      if (!r.ok) throw 0;
+      const d = await r.json();
+      typeSel.style.setProperty('--type-color', d.type.color);
+      document.getElementById('video-type-why').textContent = d.why.charAt(0).toUpperCase() + d.why.slice(1);
+      toast(typeSel.value ? `This video counts as ${opt.textContent.trim()}` : 'Back to automatic');
+    } catch { toast("Couldn't save the type. Try again."); }
   });
 
   document.getElementById('start-over').addEventListener('click', () => {

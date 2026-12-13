@@ -123,6 +123,34 @@ usage = usage_mod.Usage(DATA_DIR / "usage.json", lambda: youtube.LOCAL_TZ)
 video_types = usage_mod.VideoTypes(DATA_DIR / "video_types.json")
 
 
+def _category_type(cat_id: str) -> tuple[dict, dict | None]:
+    """A kept category's type, inherited from the nearest parent that has one.
+    Returns (type, the category it comes from), or (Unsorted, None)."""
+    for c in reversed(categories.path(cat_id)):
+        tid = video_types.categories.get(c["id"])
+        if tid and video_types.get(tid)["id"]:
+            return video_types.get(tid), c
+    return usage_mod.UNSORTED, None
+
+
+def _video_type(video_id: str, cid: str = "", label: str = "", own: bool = True) -> dict:
+    """The type a video counts as. First match wins: set on the video > its kept category (or a
+    parent category) > its channel > guessed from YouTube's category label > Unsorted.
+    Returns {"type", "source", "why"}; own=False skips the video's own setting (to show what
+    "Automatic" would be)."""
+    if own and video_types.get(video_types.videos.get(video_id, ""))["id"]:
+        return {"type": video_types.get(video_types.videos[video_id]), "source": "video", "why": "set on this video"}
+    for cat_id in categories.of_video(video_id):
+        t, src = _category_type(cat_id)
+        if src:
+            return {"type": t, "source": "category", "why": f"from the category {src['name']}"}
+    if cid and video_types.of_channel(cid)["id"]:
+        return {"type": video_types.of_channel(cid), "source": "channel", "why": "from the channel"}
+    if label and video_types.guess_for(label)["id"]:
+        return {"type": video_types.guess_for(label), "source": "guess", "why": f"guessed from YouTube's label “{label}”"}
+    return {"type": usage_mod.UNSORTED, "source": "", "why": f"YouTube's label “{label}” has no type yet" if label else "no type yet"}
+
+
 def _fmt_dur(secs) -> str:
     """52m, 1h 05m. Anything above zero but under a minute shows as <1m."""
     m = int((secs or 0) // 60)
@@ -905,6 +933,8 @@ def _keep_context(kept: list[dict], cat: str, q: str, sort: str) -> dict:
             videos=videos, tags=tags_for(videos, cat),
             # For the edit sheet: where it can move or merge to (not into itself or anything inside it).
             targets=[r for r in categories.all_paths() if r["id"] not in categories.subtree(cat)],
+            types=video_types.all(), cat_type=video_types.get(video_types.categories.get(cat, "")),
+            parent_type=_category_type(c["parent"]) if c.get("parent") else (usage_mod.UNSORTED, None),
         )
     else:
         practising = [j for j in kept if (j.get("position") or 0) > 0]
@@ -1121,7 +1151,7 @@ async def watch_page(request: Request, job_id: str):
     return templates.TemplateResponse(
         request, "watch.html",
         {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
-         "filed": _keep_state(job)["filed"]},
+         "filed": _keep_state(job)["filed"], "types": video_types.all(), **_video_type_info(job)},
     )
 
 
@@ -1178,6 +1208,10 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
         "s": settings.all(),
         "types": video_types.all(),
         "type_counts": {t["id"]: sum(1 for v in video_types.channels.values() if v == t["id"]) for t in video_types.all()},
+        "guess": video_types.guess,
+        # YouTube's labels, plus any other label seen on a download.
+        "yt_labels": usage_mod.YT_CATEGORIES + sorted(
+            {j.get("yt_category") for j in download_manager.list() if j.get("yt_category")} - set(usage_mod.YT_CATEGORIES)),
         "msg": msg,
         "err": err,
         "choices": {
@@ -1306,7 +1340,8 @@ async def usage_beat(request: Request):
             kind = None
         else:
             video = {"video_id": job["video_id"], "cid": job.get("channel_id") or _channel_id_for(job.get("channel") or ""),
-                     "channel": job.get("channel"), "title": job.get("title"), "watched": job.get("watched")}
+                     "channel": job.get("channel"), "title": job.get("title"), "watched": job.get("watched"),
+                     "yc": job.get("yt_category") or ""}
     total = await asyncio.to_thread(usage.add_time, kind, secs, video) if kind in ("watch", "scroll") else usage.today_seconds()
     return {"today": _fmt_dur(total)}
 
@@ -1341,6 +1376,49 @@ async def set_channel_type(request: Request, cid: str):
     return {"type": video_types.of_channel(cid)}
 
 
+def _video_type_info(job: dict) -> dict:
+    cid = job.get("channel_id") or _channel_id_for(job.get("channel") or "")
+    label = job.get("yt_category") or ""
+    return {"video_type": _video_type(job["video_id"], cid, label),
+            "auto_type": _video_type(job["video_id"], cid, label, own=False),
+            "own_type": video_types.videos.get(job["video_id"], "")}
+
+
+@app.post("/api/video-type/{job_id}")
+async def set_video_type(request: Request, job_id: str):
+    """Type set on one video ("" = Automatic: category, channel or guess)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    job = download_manager.get(job_id)
+    if not job:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    video_types.set_video(job["video_id"], str((await _json_body(request)).get("type") or ""))
+    info = _video_type_info(job)
+    return {"type": info["video_type"]["type"], "why": info["video_type"]["why"]}
+
+
+@app.post("/api/category-type/{cat_id}")
+async def set_category_type(request: Request, cat_id: str):
+    """Type of a kept category; its sub-categories without their own type inherit it."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not categories.get(cat_id):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    video_types.set_category(cat_id, str((await _json_body(request)).get("type") or ""))
+    t, src = _category_type(cat_id)
+    return {"type": t, "from": src["name"] if src and src["id"] != cat_id else ""}
+
+
+@app.post("/types/guess")
+async def save_guesses(request: Request):
+    """Settings: which type each YouTube category label is guessed as."""
+    if not _logged_in(request):
+        return _login_redirect()
+    form = await request.form()
+    video_types.set_guesses({k[2:]: str(v) for k, v in form.items() if k.startswith("g:")})
+    return RedirectResponse("/settings?" + urlencode({"msg": "Guesses saved."}) + "#guess", status_code=303)
+
+
 def _bedtime_hours() -> set[int]:
     """Hours of the day that fall in bedtime, e.g. 21:00-06:00 -> 21, 22, 23, 0 ... 5."""
     try:
@@ -1358,6 +1436,10 @@ def _usage_summary(days: list[dict]) -> dict:
     channels: dict[str, dict] = {}
     cats: dict[str, float] = {}
     out = {"watch": 0, "scroll": 0, "videos": 0, "finished": 0, "yt": 0, "picks": 0, "sessions": 0, "hours": [0] * 24}
+    # YouTube's category label per video, for the guess (downloads first, then what the usage file remembered).
+    labels = {d["video_id"]: d.get("yt_category") or "" for d in download_manager.recently_deleted()}
+    labels.update({j["video_id"]: j.get("yt_category") or "" for j in download_manager.list()})
+    unsorted_cids: set[str] = set()
     for d in days:
         out["watch"] += d["watch"]
         out["scroll"] += d["scroll"]
@@ -1368,10 +1450,13 @@ def _usage_summary(days: list[dict]) -> dict:
             out["videos"] += 1
             out["finished"] += bool(v.get("done"))
             cid = v.get("cid") or _channel_id_for(v.get("ch") or "") or "?" + (v.get("ch") or "")
-            tid = video_types.channels.get(cid, "")
+            tid = _video_type(vid, cid, labels.get(vid) or v.get("yc") or "")["type"]["id"]
             by_type[tid] = by_type.get(tid, 0) + v["s"]
+            if not tid:
+                unsorted_cids.add(cid)
             ch = channels.setdefault(cid, {"cid": cid, "name": names.get(cid) or v.get("ch") or "Unknown channel", "secs": 0, "yt": 0})
             ch["secs"] += v["s"]
+            ch.setdefault("by_type", {})[tid] = ch.get("by_type", {}).get(tid, 0) + v["s"]
             tops = {categories.path(c)[0]["id"] for c in categories.of_video(vid) if categories.path(c)}
             for t in tops:
                 cats[t] = cats.get(t, 0) + v["s"]
@@ -1389,9 +1474,13 @@ def _usage_summary(days: list[dict]) -> dict:
     out["segments"] = [s for s in segs if s["secs"] >= 1]
     for ch in channels.values():
         ch["type"] = video_types.of_channel(ch["cid"])
+        # No channel type: show what most of its watched time counted as (guess or category), dimmed.
+        mix = {k: s for k, s in ch.get("by_type", {}).items() if k}
+        ch["auto"] = video_types.get(max(mix, key=mix.get)) if mix and not ch["type"]["id"] else None
         ch["real"] = bool(CHANNEL_ID_RE.fullmatch(ch["cid"]))
     out["channels"] = sorted(channels.values(), key=lambda c: (c["secs"], c["yt"]), reverse=True)
-    out["unsorted_channels"] = sum(1 for c in channels.values() if c["real"] and not c["type"]["id"])
+    # Channels with Unsorted watching and no channel type: picking one there sorts those videos.
+    out["unsorted_channels"] = sum(1 for c in channels.values() if c["real"] and not c["type"]["id"] and c["cid"] in unsorted_cids)
     out["categories"] = sorted(({"cat": categories.get(k), "secs": s} for k, s in cats.items()), key=lambda r: -r["secs"])
     out["picked"] = out["picks"] + out["yt"]
     return out
