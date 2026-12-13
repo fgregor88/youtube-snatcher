@@ -15,6 +15,10 @@ THEMES = ["system", "light", "dark"]
 CLEANUP_FINISHED_CHOICES = [1, 2, 3, 7, 14, 30]
 CLEANUP_PARTWAY_CHOICES = [3, 7, 14, 30, 60]
 CLEANUP_NEW_CHOICES = [7, 14, 30, 60, 90]
+BREAK_CHOICES = [15, 20, 30, 45, 60, 90, 120]
+BREAK_AWAY_CHOICES = [5, 10, 15, 20, 30]
+BEDTIME_WARN_CHOICES = [0, 5, 10, 15, 30]
+STRICTNESS = ["gentle", "firm"]
 TIMEZONES = [
     "Europe/Ljubljana", "Europe/London", "Europe/Berlin", "Europe/Athens",
     "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney", "UTC",
@@ -41,10 +45,14 @@ DEFAULTS = {
     "cleanup_finished_days": 7,
     "cleanup_partway_days": 14,
     "cleanup_new_days": 30,
-    # Mindful use. Reminders arrive in a later update; these are the chosen defaults.
+    # Mindful use: break and bedtime reminders, shown in the app only (see reminders.py).
+    "bedtime_enabled": True,
     "bedtime_start": "21:00",  # no videos after 21:00
     "bedtime_end": "06:00",
+    "bedtime_warn_minutes": 15,  # small banner this long before bedtime
+    "break_enabled": True,
     "break_minutes": 45,
+    "break_away_minutes": 10,  # a pause this long counts as a break
     "strictness_day": "gentle",
     "strictness_night": "firm",
 }

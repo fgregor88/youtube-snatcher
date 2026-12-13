@@ -53,6 +53,16 @@ The **⏱** counter in the top bar shows how long you've used the app today, on 
 - Which type wins: the video's own > its kept category > its channel > the guess > Unsorted.
 - Saved in `/data/usage.json` and `/data/video_types.json`. Nothing leaves the NAS.
 
+
+## Break and bedtime reminders
+
+Shown inside the app only (no emails or notifications), on the PC and the iPhone alike. Set them up in **Settings → Break and bedtime reminders**; the **Try them out** buttons there show each one.
+
+- **Break:** after 45 minutes of watching and feed scrolling without a 10-minute pause (all devices together), the video pauses and a card offers *Take a break*, *Finish this video first* or *Snooze 15 min*.
+- **Bedtime** (21:00–06:00 by default): a wind-down banner 15 minutes before, then a calm full-screen card that pauses the video and keeps your place for tomorrow. It shows again whenever the app is opened before morning. *10 more minutes* and *Let me finish this video* give extra time.
+- **Gentle or Firm**, separately for day and bedtime: Gentle cards are dismissed with a tap; Firm is a full-screen pause where more time needs a 3-second hold and is counted.
+- The Settings page never shows the cards, so you can always change or switch them off there. State is kept in `/data/reminders.json`.
+
 ## Keep vs. Watch once
 
 Every download starts in **Watch once** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Keep** in the player or on the Downloads page and a video is never cleaned up. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap. When this feature first starts, existing downloads get a fresh clock from that moment.
