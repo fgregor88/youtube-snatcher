@@ -29,7 +29,13 @@ AVATAR_PAUSE = 0.3
 AVATAR_RETRY_SECONDS = 6 * 3600
 DURATION_RETRY_SECONDS = 600
 DURATIONS_KEEP = 30000
+# Single-video length lookups: 2 at a time; a video still without a length is tried again
+# after these pauses (premieres, scheduled uploads, live streams), then given up.
+VIDEO_WORKERS = 2
+VIDEO_RETRY_WAITS = (0, 600, 1800, 3 * 3600, 12 * 3600)
+VIDEO_MAX_TRIES = 8
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+_LENGTH_SECONDS = re.compile(r'"lengthSeconds":"(\d+)"')
 _OG_IMAGE = re.compile(r'<meta property="og:image" content="([^"]+)"')
 _JSON_AVATAR = re.compile(r'"channelMetadataRenderer":\{.{0,4000}?"avatar":\{"thumbnails":\[\{"url":"(https://yt3[^"]+)"', re.S)
 
@@ -68,6 +74,10 @@ def _sized(url: str, size: int) -> str:
     return url
 
 
+def _fmt_duration(sec: int) -> str:
+    return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60}:{sec % 60:02d}"
+
+
 def _video_from_entry(entry: dict, channel_id: str, channel_title: str) -> dict | None:
     vid = entry.get("id")
     if not vid or len(vid) != 11:
@@ -86,8 +96,7 @@ def _video_from_entry(entry: dict, channel_id: str, channel_title: str) -> dict 
         "thumbnail": thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
         "views": entry.get("view_count"),
         "published": published,
-        "duration": (f"{int(dur) // 3600}:{int(dur) % 3600 // 60:02d}:{int(dur) % 60:02d}" if dur and dur >= 3600
-                     else f"{int(dur) // 60}:{int(dur) % 60:02d}" if dur else ""),
+        "duration": _fmt_duration(int(dur)) if dur else "",
     }
 
 
@@ -117,11 +126,17 @@ class ChannelMeta:
             self.durations: dict[str, str] = json.loads(self.durations_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.durations = {}
-        self._dtried: dict[str, float] = {}
+        self._dtried: dict[str, float] = {}  # channel id -> last Videos-tab read for lengths
+        self._vtried: dict[str, tuple[float, int]] = {}  # video id -> (last try, tries)
+        self._vqueue: deque[str] = deque()
+        self._vqueued: set[str] = set()
+        self._vwake = threading.Event()
         for _ in range(WORKERS):
             threading.Thread(target=self._worker, daemon=True).start()
         for _ in range(AVATAR_WORKERS):
             threading.Thread(target=self._avatar_worker, daemon=True).start()
+        for _ in range(VIDEO_WORKERS):
+            threading.Thread(target=self._video_worker, daemon=True).start()
 
     # ------------------------------------------------------------ lookups
 
@@ -152,28 +167,34 @@ class ChannelMeta:
             tmp.write_text(json.dumps(self.durations), encoding="utf-8")
             tmp.replace(self.durations_path)
 
-    def want_durations(self, missing: dict[str, str]):
-        """missing = {channel id: publish time (ISO) of its newest video without a length}.
+    def want_durations(self, missing: list[tuple[str, str, str]]):
+        """missing = [(video id, channel id, publish time ISO)] of feed videos without a length.
 
-        Re-reads a channel's Videos tab (the same single request as its details) only when that
-        video came out after the channel was last read, and at most every few minutes. Videos
-        that have no length even then (live streams, premieres) are left alone.
+        First choice: re-read the channel's Videos tab (one request gives ~30 lengths), when it
+        hasn't been read since the video came out. Otherwise (the video wasn't on the tab yet,
+        e.g. a scheduled upload or premiere, or reading the tab failed) look the single video up
+        on its own page. Each video is tried again later with growing pauses, then given up.
         """
         now = time.time()
-        due = []
-        for cid, published in missing.items():
+        scan, single = [], []
+        for vid, cid, published in missing:
+            if vid in self.durations:
+                continue
+            last, tries = self._vtried.get(vid, (0.0, 0))
+            if now - last < VIDEO_RETRY_WAITS[min(tries, len(VIDEO_RETRY_WAITS) - 1)] or tries >= VIDEO_MAX_TRIES:
+                continue
             try:
                 pub = datetime.fromisoformat(published).timestamp()
             except (TypeError, ValueError):
-                continue
-            if self.get(cid).get("fetched_at", 0) > pub or now - self._dtried.get(cid, 0) < DURATION_RETRY_SECONDS:
-                continue
-            self._dtried[cid] = now
-            due.append(cid)
-        if not due:
-            return
+                pub = now
+            self._vtried[vid] = (now, tries + 1)
+            if cid and self.get(cid).get("fetched_at", 0) < pub and now - self._dtried.get(cid, 0) >= DURATION_RETRY_SECONDS:
+                self._dtried[cid] = now
+                scan.append(cid)
+            elif cid not in scan:
+                single.append(vid)
         with self._lock:
-            for cid in reversed(due):
+            for cid in reversed(scan):
                 if cid in self._queued:
                     try:
                         self._queue.remove(cid)
@@ -181,7 +202,48 @@ class ChannelMeta:
                         pass
                 self._queued.add(cid)
                 self._queue.appendleft(cid)
-        self._wake.set()
+            for vid in single:
+                if vid not in self._vqueued:
+                    self._vqueued.add(vid)
+                    self._vqueue.append(vid)
+        if scan:
+            self._wake.set()
+        if single:
+            self._vwake.set()
+
+    def _video_worker(self):
+        while True:
+            with self._lock:
+                vid = self._vqueue.popleft() if self._vqueue else None
+            if vid is None:
+                self._vwake.wait(timeout=30)
+                self._vwake.clear()
+                continue
+            try:
+                if vid not in self.durations:
+                    self.fetch_video_duration(vid)
+            except Exception as e:  # noqa: BLE001 - tried again later (see want_durations)
+                log.warning("video length for %s failed: %s", vid, e)
+            finally:
+                with self._lock:
+                    self._vqueued.discard(vid)
+            time.sleep(AVATAR_PAUSE)
+
+    def fetch_video_duration(self, vid: str) -> str:
+        """Read one video's length from its watch page. Empty while it's live or not out yet."""
+        req = urllib.request.Request(
+            f"https://www.youtube.com/watch?v={vid}",
+            headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9", "Cookie": "SOCS=CAI; CONSENT=YES+cb"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            html = resp.read(6_000_000).decode("utf-8", "replace")
+        m = _LENGTH_SECONDS.search(html)
+        if not m or int(m.group(1)) <= 0 or '"isLiveContent":true' in html and '"isLive":true' in html or '"isUpcoming":true' in html:
+            log.info("no length yet for video %s", vid)
+            return ""
+        dur = _fmt_duration(int(m.group(1)))
+        self._remember_durations([{"id": vid, "duration": dur}])
+        return dur
 
     # ------------------------------------------------------------ background filling
 

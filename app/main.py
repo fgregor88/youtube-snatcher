@@ -316,22 +316,22 @@ def _known_durations() -> dict[str, str]:
 
 
 def _add_durations(videos: list[dict]):
-    """Fill in video lengths we know from channel pages; ask for the rest in the background."""
-    missing: dict[str, str] = {}
+    """Fill in video lengths we know; ask for the rest in the background."""
     downloaded = _known_durations()
+    missing = []
     for v in videos:
         for x in [v, *v.get("stack", [])]:
             if x.get("duration"):
                 continue
             x["duration"] = channel_meta.duration(x["id"]) or downloaded.get(x["id"], "")
-            if not x["duration"] and not x["is_short"] and x["published"] > missing.get(x["channel_id"], ""):
-                missing[x["channel_id"]] = x["published"]
+            if not x["duration"] and not x["is_short"]:
+                missing.append((x["id"], x["channel_id"], x["published"]))
     channel_meta.want_durations(missing)
 
 
 @app.post("/api/durations")
 async def durations_ready(request: Request):
-    """Lengths of these videos, for the ones known by now."""
+    """Lengths of these videos, for the ones known by now. Missing ones keep being looked up."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     try:
@@ -339,7 +339,14 @@ async def durations_ready(request: Request):
     except (ValueError, AttributeError):
         ids = []
     downloaded = _known_durations()
-    return {"durations": {v: d for v in ids if (d := channel_meta.duration(v) or downloaded.get(v))}}
+    known = {v: d for v in ids if (d := channel_meta.duration(v) or downloaded.get(v))}
+    wanted = set(ids) - set(known)
+    if wanted:
+        channel_meta.want_durations([
+            (v["id"], cid, v["published"])
+            for cid, vids in _feed["per_channel"].items() for v in vids if v["id"] in wanted
+        ])
+    return {"durations": known}
 
 
 # Endless feed: the first page has FIRST_BATCH items (a video, or a stack of one creator's
