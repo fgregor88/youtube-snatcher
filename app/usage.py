@@ -178,6 +178,9 @@ class Usage:
             data = {}
         self.days: dict[str, dict] = data.get("days") or {}
         self.last_active: float = data.get("last_active") or 0
+        # "You're all caught up": when the feed was last looked at, and the line drawn for this visit.
+        self.feed_seen: float = data.get("feed_seen") or 0
+        self.feed_mark: float = data.get("feed_mark") or 0
 
     def _now(self) -> datetime:
         return datetime.now(self._tz())
@@ -192,7 +195,8 @@ class Usage:
         cutoff = (self._now().date() - timedelta(days=KEEP_DAYS)).isoformat()
         for k in [k for k in self.days if k < cutoff]:
             del self.days[k]
-        _save_json(self.path, {"days": self.days, "last_active": self.last_active})
+        _save_json(self.path, {"days": self.days, "last_active": self.last_active,
+                               "feed_seen": self.feed_seen, "feed_mark": self.feed_mark})
 
     def _touch(self, d: dict, now: float):
         if now - self.last_active > NEW_SESSION_GAP or not d["sessions"]:
@@ -209,6 +213,8 @@ class Usage:
                 self._touch(d, now.timestamp())
                 d[kind] += secs
                 d["hours"][now.hour] += secs
+                if kind == "scroll":
+                    self.feed_seen = now.timestamp()
                 if kind == "watch" and video:
                     v = d["videos"].setdefault(video["video_id"], {"s": 0})
                     v["s"] += secs
@@ -229,6 +235,19 @@ class Usage:
             if channel:
                 e["ch"] = channel[:200]
             self._save()
+
+    def feed_visit(self) -> float:
+        """The feed was opened. Returns the time of the previous visit: videos published after it are
+        new to you. A reload or coming back within half an hour keeps the same line."""
+        with self._lock:
+            now = time.time()
+            if not self.feed_seen:
+                self.feed_mark = now - 2 * 86400  # first time: the last two days count as new
+            elif now - self.feed_seen > NEW_SESSION_GAP:
+                self.feed_mark = self.feed_seen
+            self.feed_seen = now
+            self._save()
+            return self.feed_mark
 
     def picked_download(self):
         with self._lock:

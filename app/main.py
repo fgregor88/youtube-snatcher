@@ -347,7 +347,7 @@ def _favourites_new(subscribed: set[str]) -> int:
 
 
 @app.get("/", response_class=HTMLResponse)
-async def feed_page(request: Request, shorts: bool | None = None, fav: bool | None = None):
+async def feed_page(request: Request, shorts: bool | None = None, fav: bool | None = None, review: str = ""):
     if not _logged_in(request):
         return _login_redirect()
     channels = channel_store.all()
@@ -375,6 +375,7 @@ async def feed_page(request: Request, shorts: bool | None = None, fav: bool | No
     _add_durations(videos)
     names = {c["id"]: c.get("title") or c["id"] for c in channels}
     failed = [names[cid] for cid in _feed["failed"] if cid in names]
+    caught_mark = await asyncio.to_thread(usage.feed_visit)
     all_failed = _feed["loaded_at"] is not None and channels and len(failed) == len(channels)
     return templates.TemplateResponse(
         request,
@@ -396,6 +397,8 @@ async def feed_page(request: Request, shorts: bool | None = None, fav: bool | No
             "done": _feed["done"],
             "total": _feed["total"] or len(channels),
             "error": "Couldn't reach YouTube for any channel. Check the NAS's internet connection." if all_failed else None,
+            "review": _weekly_review(preview=review == "preview"),
+            "caught_mark": int(caught_mark),
         },
     )
 
@@ -773,6 +776,7 @@ async def add_download(
     job = download_manager.add(video_id, title[:300], channel[:200], thumbnail[:500])
     if not already:
         usage.picked_download()  # a video picked from the feed or a channel page
+        reminders.picked()
     if "application/json" in request.headers.get("accept", ""):
         return _job_json(job)
     return RedirectResponse("/downloads", status_code=303)
@@ -1234,6 +1238,7 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "cleanup_new_days": settings_mod.CLEANUP_NEW_CHOICES,
             "break_minutes": settings_mod.BREAK_CHOICES,
             "break_away_minutes": settings_mod.BREAK_AWAY_CHOICES,
+            "nudge_minutes": settings_mod.NUDGE_CHOICES,
             "bedtime_warn_minutes": settings_mod.BEDTIME_WARN_CHOICES,
         },
         "about": {
@@ -1290,6 +1295,8 @@ async def save_settings(
     bedtime_warn_minutes: str = Form("15"),
     strictness_day: str = Form("gentle"),
     strictness_night: str = Form("firm"),
+    nudge_minutes: str = Form("20"),
+    weekly_review: str = Form(""),
 ):
     if not _logged_in(request):
         return _login_redirect()
@@ -1315,6 +1322,8 @@ async def save_settings(
         "bedtime_warn_minutes": _pick(bedtime_warn_minutes, settings_mod.BEDTIME_WARN_CHOICES, cur["bedtime_warn_minutes"]),
         "strictness_day": strictness_day if strictness_day in settings_mod.STRICTNESS else cur["strictness_day"],
         "strictness_night": strictness_night if strictness_night in settings_mod.STRICTNESS else cur["strictness_night"],
+        "nudge_minutes": _pick(nudge_minutes, settings_mod.NUDGE_CHOICES, cur["nudge_minutes"]),
+        "weekly_review": weekly_review == "on",
     }
     if new["cleanup_enabled"] and not cur["cleanup_enabled"]:
         # Switched back on: give every Watch once video a fresh clock instead of deleting a backlog at once.
@@ -1390,7 +1399,37 @@ async def reminders_state(request: Request, job: str = ""):
         return JSONResponse({"error": "login"}, status_code=401)
     out = reminders.state(job[:40])
     out["today"] = _fmt_dur(usage.today_seconds())
+    if out["nudge"]["due"]:
+        out["nudge"].update(_nudge_target())
     return out
+
+
+def _nudge_target() -> dict:
+    """Where the feed nudge points: what you already wanted to watch, if there is anything."""
+    done = [j for j in download_manager.list() if j["status"] == "done"]
+    started = [j for j in done if j.get("kept") and (j.get("position") or 0) > 0]
+    waiting = [j for j in done if not j.get("kept") and not j.get("watched")]
+    if started:
+        n = len(started)
+        return {"text": f"Looking for something specific? Your Keep list has {n} video{'s' if n != 1 else ''} you started.",
+                "label": "Open Continue watching", "href": "/downloads?tab=keep"}
+    if waiting:
+        n = len(waiting)
+        return {"text": f"Looking for something specific? {n} downloaded video{'s are' if n != 1 else ' is'} waiting for you.",
+                "label": "Open my downloads", "href": "/downloads"}
+    if favourites.ids() and not favourites.view_on:
+        return {"text": "Looking for something specific? Your favourite channels are a shorter list.",
+                "label": "Open Favourites", "href": "/?fav=1"}
+    return {"text": "Nothing has caught your eye. Maybe this is a good moment to stop.", "label": "", "href": ""}
+
+
+@app.post("/api/nudge")
+async def nudge_action(request: Request):
+    """Feed nudge buttons: {action: "keep" (Keep scrolling) | "open" (went where it pointed)}."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    await asyncio.to_thread(reminders.nudge_action, str((await _json_body(request)).get("action") or ""))
+    return {"ok": True}
 
 
 @app.post("/api/reminders/{which}")
@@ -1428,6 +1467,7 @@ async def usage_youtube(request: Request):
     cid = cid if CHANNEL_ID_RE.fullmatch(cid) else ""
     channel = next((c.get("title", "") for c in channel_store.all() if c["id"] == cid), "") if cid else ""
     await asyncio.to_thread(usage.opened_on_youtube, str(body.get("video") or "")[:20], cid, channel)
+    await asyncio.to_thread(reminders.picked)
     return {"ok": True}
 
 
@@ -1612,6 +1652,138 @@ async def your_time(request: Request, view: str = "today", back: int = 0):
         ctx.update(s=s, title=title, range_label=f"{monday.strftime('%-d')}–{end.strftime('%-d %b %Y')}" if monday.month == end.month
                    else f"{monday.strftime('%-d %b')} – {end.strftime('%-d %b %Y')}", is_now=not back)
     return templates.TemplateResponse(request, "time.html", ctx)
+
+
+# ---------------------------------------------------------------- mindful use: weekly review
+
+REVIEW_DAYS = 3  # the review of last week waits at the top of the feed from Monday until Wednesday
+
+
+def _bed_nights(day_list: list, next_day) -> tuple[int, int]:
+    """How many of these nights you were off the app by bedtime (less than 5 minutes inside it),
+    out of the nights that had tracking. A night runs from bedtime on one day into the next morning."""
+    start = reminders_mod.parse_hhmm(settings["bedtime_start"])
+    end = reminders_mod.parse_hhmm(settings["bedtime_end"])
+    if start is None or end is None or start == end:
+        return 0, 0
+    first = min(usage.days) if usage.days else None
+    s_hour = -(-start // 60)  # 21:30 counts from 22:00, so time before bedtime never counts against you
+    e_hour = -(-end // 60)
+    off = total = 0
+    for i, (d, raw) in enumerate(day_list):
+        if first is None or d.isoformat() < first or d > usage.today():
+            continue
+        now = usage._now()
+        if d == usage.today() and start > end and now.hour * 60 + now.minute < start:
+            continue  # tonight hasn't started yet
+        after = day_list[i + 1][1] if i + 1 < len(day_list) else (usage.get(next_day) or EMPTY_DAY)
+        if start > end:  # over midnight: the evening of d and the early hours of the next day
+            secs = sum(raw["hours"][s_hour:]) + sum(after["hours"][:e_hour])
+        else:
+            secs = sum(raw["hours"][s_hour:e_hour])
+        total += 1
+        off += secs < 5 * 60
+    return off, total
+
+
+def _suggestion(s: dict, late: int) -> dict | None:
+    """One small change for next week, picked from what the week looked like. Each one is a setting
+    you can change back in Settings."""
+    if late >= 2:
+        if not settings["bedtime_enabled"]:
+            return {"id": "bed_on", "label": "Turn on the bedtime reminder", "why": f"You were on the app after {settings['bedtime_start']} on {late} nights."}
+        if settings["strictness_night"] != "firm":
+            return {"id": "bed_firm", "label": "Make bedtime Firm", "why": f"You were on the app after bedtime on {late} nights."}
+        if int(settings["bedtime_warn_minutes"]) < 30:
+            return {"id": "bed_warn", "label": "Wind-down banner 30 min before bedtime", "why": f"You were on the app after bedtime on {late} nights."}
+    if s["scroll"] >= 30 * 60 and s["scroll"] >= 0.35 * s["total"]:
+        mins = int(settings["nudge_minutes"] or 0)
+        if not mins or mins > 10:
+            return {"id": "nudge_10", "label": "Nudge me after 10 min of scrolling", "why": f"Scrolling the feed was {round(100 * s['scroll'] / s['total'])}% of your time."}
+        if favourites.ids() and not favourites.view_on:
+            return {"id": "fav_view", "label": "Open the feed on Favourites", "why": f"Scrolling the feed was {round(100 * s['scroll'] / s['total'])}% of your time."}
+    if s["total"] >= 10 * 3600:
+        if not settings["break_enabled"]:
+            return {"id": "break_on", "label": "Turn on break reminders", "why": f"That's {_fmt_dur(s['total'] / 7)} a day on average."}
+        if int(settings["break_minutes"]) > 30:
+            return {"id": "break_30", "label": "Break reminder after 30 min", "why": f"That's {_fmt_dur(s['total'] / 7)} a day on average."}
+    return None
+
+
+SUGGESTIONS = {
+    "bed_on": ({"bedtime_enabled": True}, "The bedtime reminder is on."),
+    "bed_firm": ({"strictness_night": "firm"}, "Bedtime is Firm now."),
+    "bed_warn": ({"bedtime_warn_minutes": 30}, "The wind-down banner now comes 30 minutes before bedtime."),
+    "nudge_10": ({"nudge_minutes": 10}, "The feed nudge now comes after 10 minutes of scrolling."),
+    "fav_view": (None, "The feed now opens on Favourites."),
+    "break_on": ({"break_enabled": True}, "Break reminders are on."),
+    "break_30": ({"break_minutes": 30}, "The break reminder now comes after 30 minutes."),
+}
+
+
+def _weekly_review(preview: bool = False) -> dict | None:
+    """The card at the top of the feed: last week (Monday to Sunday) in a few lines.
+    In preview, it shows even on other days; with no data for last week it shows this week so far."""
+    from datetime import timedelta
+
+    today = usage.today()
+    this_monday = today - timedelta(days=today.weekday())
+    monday = this_monday - timedelta(days=7)
+    if not preview:
+        if not settings["weekly_review"] or today.weekday() >= REVIEW_DAYS or settings["review_dismissed"] == monday.isoformat():
+            return None
+    dates = [monday + timedelta(days=i) for i in range(7)]
+    per_day = [usage.get(d) or EMPTY_DAY for d in dates]
+    s = _usage_summary(per_day)
+    so_far = False
+    if s["total"] < 60:
+        if not preview:
+            return None
+        so_far = True  # preview before there's a whole week of data: use this week so far
+        monday, dates = this_monday, [this_monday + timedelta(days=i) for i in range(7)]
+        per_day = [usage.get(d) or EMPTY_DAY for d in dates]
+        s = _usage_summary(per_day)
+    before = _usage_summary([usage.get(d - timedelta(days=7)) or EMPTY_DAY for d in dates])
+    diff = (s["total"] - before["total"]) // 60
+    change = ""
+    if before["total"] >= 60 and not so_far:
+        change = "same as the week before" if abs(diff) < 5 else f"{'down' if diff < 0 else 'up'} {_fmt_dur(abs(diff) * 60)}"
+    off, nights = _bed_nights(list(zip(dates, per_day)), dates[-1] + timedelta(days=1))
+    total = s["total"] or 1
+    segs = [{**g, "pct": round(100 * g["secs"] / total)} for g in s["segments"]]
+    top = next((c for c in s["channels"] if c["secs"] >= 60), None)
+    return {
+        "week": monday.isoformat(), "preview": preview, "so_far": so_far,
+        "range": f"{dates[0].strftime('%-d %b')} – {dates[-1].strftime('%-d %b')}",
+        "total": s["total"], "change": change, "down": diff < 0 and bool(change) and abs(diff) >= 5,
+        "segments": segs, "scroll": s["scroll"], "picked": s["picked"],
+        "per_pick": _fmt_dur(s["scroll"] / s["picked"]) if s["picked"] and s["scroll"] >= 60 else "",
+        "bed_off": off, "bed_nights": nights, "bed_enabled": settings["bedtime_enabled"],
+        "top": top, "back": 0 if so_far else 1,
+        "suggestion": _suggestion(s, nights - off),
+    }
+
+
+@app.post("/api/review")
+async def review_action(request: Request):
+    """Weekly review buttons: {week, action: "dismiss" | "keep" | one of SUGGESTIONS}."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    action, week = str(body.get("action") or ""), str(body.get("week") or "")[:10]
+    msg = ""
+    if action in SUGGESTIONS:
+        change, msg = SUGGESTIONS[action]
+        if change:
+            settings.update(change)
+        elif action == "fav_view":
+            favourites.set_view(True)
+        msg += " You can change it any time in Settings."
+    elif action == "keep":
+        msg = "Keeping things as they are."
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", week):
+        settings.update({"review_dismissed": week})
+    return {"ok": True, "msg": msg}
 
 
 # ---------------------------------------------------------------- video types (Settings)

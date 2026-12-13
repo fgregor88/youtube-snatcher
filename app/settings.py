@@ -19,6 +19,7 @@ BREAK_CHOICES = [15, 20, 30, 45, 60, 90, 120]
 BREAK_AWAY_CHOICES = [5, 10, 15, 20, 30]
 BEDTIME_WARN_CHOICES = [0, 5, 10, 15, 30]
 STRICTNESS = ["gentle", "firm"]
+NUDGE_CHOICES = [0, 10, 15, 20, 30, 45]  # 0 = off
 TIMEZONES = [
     "Europe/Ljubljana", "Europe/London", "Europe/Berlin", "Europe/Athens",
     "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney", "UTC",
@@ -55,6 +56,10 @@ DEFAULTS = {
     "break_away_minutes": 10,  # a pause this long counts as a break
     "strictness_day": "gentle",
     "strictness_night": "firm",
+    # Feed nudge and weekly review (see reminders.py and review.py).
+    "nudge_minutes": 20,  # scrolling with nothing picked before the feed nudge shows; 0 = off
+    "weekly_review": True,  # a review of last week at the top of the feed on Monday
+    "review_dismissed": "",  # the Monday whose review was closed (so it shows once, on every device)
 }
 
 

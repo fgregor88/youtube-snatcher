@@ -106,6 +106,25 @@
       </div>
     </div>
 
+    <div class="panel" style="margin-top:16px" id="nudges">
+      <h3>Feed nudge and weekly review</h3>
+      <div class="setting">
+        <label class="label" for="nudge_minutes"><strong>Feed nudge</strong><span>After this much scrolling with nothing picked, a banner points you to what you already wanted to watch. Downloading a video, opening one on YouTube or watching one starts the count again.</span></label>
+        {{ select("nudge_minutes", s.nudge_minutes, choices.nudge_minutes, {0: "Off", 10: "After 10 min", 15: "After 15 min", 20: "After 20 min", 30: "After 30 min", 45: "After 45 min"}) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="weekly_review"><strong>Weekly review</strong><span>On Monday, a card at the top of the feed sums up last week and suggests one small change. It stays until you close it (or until Wednesday).</span></label>
+        <label class="switch"><input type="checkbox" name="weekly_review" id="weekly_review" {% if s.weekly_review %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting preview-row">
+        <span class="label"><strong>Try them out</strong><span>See how they look. Nothing is saved.</span></span>
+        <span class="preview-btns">
+          <button type="button" class="btn" data-preview="nudge">Feed nudge</button>
+          <a class="btn" href="/?review=preview">Weekly review</a>
+        </span>
+      </div>
+    </div>
+
     <div class="panel" style="margin-top:16px">
       <h3>Appearance</h3>
       <div class="setting">
@@ -202,6 +221,7 @@ document.querySelectorAll('[data-preview]').forEach(b => b.addEventListener('cli
     dayStrict: f.strictness_day.value, nightStrict: f.strictness_night.value,
     breakMinutes: +f.break_minutes.value, away: +f.break_away_minutes.value,
     start: f.bedtime_start.value, end: f.bedtime_end.value, warn: +f.bedtime_warn_minutes.value || 15,
+    nudge: +f.nudge_minutes.value || 20,
   });
 }));
 document.getElementById('max_height').addEventListener('change', e => {

@@ -4,7 +4,8 @@
 // - a break card after a long stretch without a pause (Gentle: a card you can dismiss;
 //   Firm: a full-screen pause where "more time" needs a 3-second hold),
 // - a small wind-down banner shortly before bedtime,
-// - the bedtime screen during bedtime, which saves your place for tomorrow.
+// - the bedtime screen during bedtime, which saves your place for tomorrow,
+// - on the feed and channel pages, a feed nudge after a long scroll with nothing picked.
 // Settings never shows the cards, so you can always change or switch them off there.
 (function () {
   const body = document.body;
@@ -207,6 +208,35 @@
   }
   function hideBanner() { if (banner) banner.remove(); banner = null; }
 
+  // ---------------------------------------------------------------- feed nudge
+
+  const scrolling = body.dataset.usage === 'scroll';
+  let nudge;
+  function showNudge(n) {
+    if (nudge) return;
+    nudge = document.createElement('div');
+    nudge.className = 'rem-nudge'; nudge.setAttribute('role', 'status');
+    nudge.innerHTML = `<span class="rem-nudge-ico">🧭</span><div>
+      <p><b>${Math.max(n.minutes, 1)} minutes of scrolling, nothing picked yet.</b></p>
+      <p class="rem-nudge-sub">${esc(n.text || '')}</p>
+      <div class="rem-nudge-btns">
+        ${n.href ? `<a class="rem-primary" href="${esc(n.href)}" data-act="open">${esc(n.label)}</a>` : ''}
+        <button type="button" class="rem-secondary" data-act="keep">Keep scrolling</button>
+      </div>${preview ? '<p class="rem-note">Preview: nothing is saved.</p>' : ''}</div>`;
+    document.body.appendChild(nudge);
+    const wasPreview = !!preview;
+    if (wasPreview) nudge.dataset.preview = '1';
+    nudge.querySelector('[data-act=keep]').addEventListener('click', () => {
+      if (!wasPreview) fetch('/api/nudge', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'keep'})}).catch(() => {});
+      hideNudge();
+    });
+    nudge.querySelector('[data-act=open]')?.addEventListener('click', e => {
+      if (wasPreview) { e.preventDefault(); hideNudge(); return; }
+      navigator.sendBeacon('/api/nudge', new Blob([JSON.stringify({action: 'open'})], {type: 'text/plain'}));
+    });
+  }
+  function hideNudge() { if (nudge) nudge.remove(); nudge = null; }
+
   // ---------------------------------------------------------------- deciding what to show
 
   function apply(s) {
@@ -219,6 +249,7 @@
     if (shown === 'bed') close(false);
     if (s.break.due && !onSettings && !s.bed.on) { if (shown !== 'break') showBreak(s); }
     else if (shown === 'break') close(false);
+    if (s.nudge?.due && scrolling && !onSettings && !shown) showNudge(s.nudge); else if (!s.nudge?.due && !nudge?.dataset.preview) hideNudge();
   }
 
   poll();
@@ -240,6 +271,13 @@
         away: o.away, snooze: 15, strict: o.dayStrict, asks: o.dayStrict === 'firm' ? 1 : 0, finishing: false},
       bed: {on: true, soon: o.warn, start: o.start, end: o.end, strict: o.nightStrict, more: 10, asks: o.nightStrict === 'firm' ? 1 : 0, night: 'preview'},
     };
+    if (kind === 'nudge') {
+      hideNudge();
+      showNudge({minutes: o.nudge || 20, text: 'Looking for something specific? Your Keep list has 3 videos you started.',
+        label: 'Open Continue watching', href: '/downloads?tab=keep'});
+      preview = null;
+      return;
+    }
     if (kind === 'break') showBreak(fake);
     else if (kind === 'bed') showBed(fake);
     else { showBanner(fake.bed); preview = null; }
