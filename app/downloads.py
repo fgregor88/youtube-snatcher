@@ -15,6 +15,11 @@ MAX_WORKERS = 3
 BACKFILL_START_DELAY = 60  # seconds after start-up, so the app is responsive first
 BACKFILL_PAUSE = 3  # seconds between YouTube look-ups
 BACKFILL_MAX_TRIES = 3  # app starts; after that a video (e.g. removed from YouTube) is left alone
+CLEANUP_START_DELAY = 120  # seconds after start-up before the first auto-cleanup
+CLEANUP_EVERY = 15 * 60  # then every 15 minutes
+LEAVING_SOON_DAYS = 3  # "Leaving soon" = will be cleaned up within this many days
+RECENTLY_DELETED_DAYS = 30  # how long a deleted video stays in "Recently deleted"
+DAY = 86400
 
 
 def format_for(max_height: int) -> str:
@@ -62,6 +67,8 @@ class DownloadManager:
         self.download_dir = download_dir
         self.download_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = data_dir / "downloads.json"
+        self.deleted_path = data_dir / "deleted.json"
+        self.deleted: list[dict] = []  # "Recently deleted": no file, but enough to download it again
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self.jobs: dict[str, dict] = {}
@@ -69,6 +76,7 @@ class DownloadManager:
         for n in range(MAX_WORKERS):
             threading.Thread(target=self._worker, args=(n,), daemon=True).start()
         threading.Thread(target=self._backfill_descriptions, daemon=True).start()
+        threading.Thread(target=self._cleanup_loop, daemon=True).start()
 
     # ------------------------------------------------------------ storage
 
@@ -82,6 +90,16 @@ class DownloadManager:
                     self.jobs[job["id"]] = job
             except (json.JSONDecodeError, OSError, KeyError):
                 pass
+        if self.deleted_path.exists():
+            try:
+                self.deleted = json.loads(self.deleted_path.read_text())
+            except (json.JSONDecodeError, OSError):
+                self.deleted = []
+
+    def _save_deleted(self):
+        tmp = self.deleted_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.deleted, indent=1, ensure_ascii=False))
+        tmp.replace(self.deleted_path)
 
     def _save(self):
         tmp = self.db_path.with_suffix(".tmp")
@@ -92,6 +110,11 @@ class DownloadManager:
 
     def add(self, video_id: str, title: str = "", channel: str = "", thumbnail: str = "") -> dict:
         with self._lock:
+            # Downloading it again takes it off the "Recently deleted" list.
+            gone = next((d for d in self.deleted if d["video_id"] == video_id), None)
+            if gone:
+                self.deleted.remove(gone)
+                self._save_deleted()
             for job in self.jobs.values():
                 if job["video_id"] == video_id and job["status"] != "failed":
                     return job
@@ -112,6 +135,10 @@ class DownloadManager:
                 file="",
                 size=0,
             )
+            if gone:
+                job["channel_id"] = job.get("channel_id") or gone.get("channel_id", "")
+                if gone.get("description") is not None and job.get("description") is None:
+                    job["description"] = gone["description"]
             self._save()
         self._wake.set()
         return job
@@ -135,9 +162,122 @@ class DownloadManager:
             if job["status"] == "downloading":
                 job["cancel"] = True  # worker removes it when it notices
                 return
-            self._remove_files(job)
-            del self.jobs[job_id]
+            self._delete_locked(job, "manual")
+
+    def _delete_locked(self, job: dict, reason: str):
+        """Remove the video file; finished videos go to "Recently deleted" so they can come back."""
+        if job["status"] == "done":
+            self.deleted = [d for d in self.deleted if d["video_id"] != job["video_id"]]
+            self.deleted.insert(0, {
+                "video_id": job["video_id"],
+                "title": job.get("title") or job["video_id"],
+                "channel": job.get("channel", ""),
+                "channel_id": job.get("channel_id", ""),
+                "thumbnail": job.get("thumbnail", ""),
+                "duration": job.get("duration", ""),
+                "size": job.get("size") or 0,
+                "description": self.description(job),
+                "deleted_at": time.time(),
+                "reason": reason,
+            })
+            self._save_deleted()
+        self._remove_files(job)
+        del self.jobs[job["id"]]
+        self._save()
+
+    # ------------------------------------------------------------ keep / watch once
+
+    def set_kept(self, job_id: str, kept: bool) -> dict | None:
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return None
+            if kept:
+                job["kept"] = True
+                job["kept_at"] = time.time()
+            elif job.get("kept"):
+                job["kept"] = False
+                job["clock_start"] = time.time()  # back to Watch once with a fresh clock, never deleted on the spot
             self._save()
+            return job
+
+    def _cleanup_settings(self) -> dict:
+        return {
+            "on": bool(self._setting("cleanup_enabled", True)),
+            "finished": int(self._setting("cleanup_finished_days", 7)),
+            "partway": int(self._setting("cleanup_partway_days", 14)),
+            "new": int(self._setting("cleanup_new_days", 30)),
+            "floor": float(self._setting("cleanup_floor", 0) or 0),
+        }
+
+    def cleanup_info(self, job: dict, now: float | None = None, rules: dict | None = None) -> dict | None:
+        """When a Watch once video will be cleaned up, and why. None for kept or unfinished downloads."""
+        if job.get("status") != "done" or job.get("kept"):
+            return None
+        rules = rules or self._cleanup_settings()
+        now = now or time.time()
+        length = job.get("length") or 0
+        position = job.get("position") or 0
+        if position > 0:
+            state = "partway"
+            ref = job.get("position_at") or job.get("finished_at") or job["added_at"]
+            label = f"Stopped at {round(100 * position / length)}%" if length else "Started"
+        elif job.get("watched"):
+            state = "finished"
+            ref = job.get("watched_at") or job.get("position_at") or job.get("finished_at") or job["added_at"]
+            label = "Watched"
+        else:
+            state = "new"
+            ref = job.get("finished_at") or job["added_at"]
+            label = "Never started"
+        # The clock never starts before the update that added cleanup (or cleanup being switched on),
+        # nor before the video was last taken out of Keep.
+        ref = max(ref, rules["floor"], job.get("clock_start") or 0)
+        due = ref + rules[state] * DAY
+        days = max(0, int((due - now + DAY - 1) // DAY))  # whole days left, rounded up
+        return {"state": state, "label": label, "due": due, "days": days, "on": rules["on"],
+                "soon": rules["on"] and due - now <= LEAVING_SOON_DAYS * DAY}
+
+    def recently_deleted(self) -> "list[dict]":
+        with self._lock:
+            return list(self.deleted)
+
+    def forget_deleted(self, video_id: str):
+        with self._lock:
+            self.deleted = [d for d in self.deleted if d["video_id"] != video_id]
+            self._save_deleted()
+
+    def deleted_entry(self, video_id: str) -> dict | None:
+        return next((d for d in self.deleted if d["video_id"] == video_id), None)
+
+    def run_cleanup(self, now: float | None = None) -> "list[dict]":
+        """Delete Watch once videos whose time is up. Returns what was cleaned up."""
+        now = now or time.time()
+        rules = self._cleanup_settings()
+        cleaned = []
+        with self._lock:
+            # Recently deleted entries are forgotten after 30 days.
+            keep_after = now - RECENTLY_DELETED_DAYS * DAY
+            if any(d.get("deleted_at", 0) < keep_after for d in self.deleted):
+                self.deleted = [d for d in self.deleted if d.get("deleted_at", 0) >= keep_after]
+                self._save_deleted()
+            if not rules["on"]:
+                return cleaned
+            for job in list(self.jobs.values()):
+                info = self.cleanup_info(job, now, rules)
+                if info and info["due"] <= now:
+                    self._delete_locked(job, "auto")
+                    cleaned.append(job)
+        return cleaned
+
+    def _cleanup_loop(self):
+        time.sleep(CLEANUP_START_DELAY)
+        while True:
+            try:
+                self.run_cleanup()
+            except Exception:  # noqa: BLE001 - never let a bad entry stop future cleanups
+                pass
+            time.sleep(CLEANUP_EVERY)
 
     def set_position(self, job_id: str, position: float, length: float | None = None) -> dict | None:
         """Remember where playback got to, so any device can resume from there."""
@@ -152,6 +292,7 @@ class DownloadManager:
             # Within the last 15 seconds (or 97%) counts as finished: next time start from the beginning.
             if length and (position >= length - 15 or position >= length * 0.97):
                 job["watched"] = True
+                job["watched_at"] = time.time()  # Watch once: the "after I finish" clock starts here
                 position = 0.0
             job["position"] = round(position, 1)
             job["position_at"] = time.time()
@@ -242,8 +383,9 @@ class DownloadManager:
     # ------------------------------------------------------------ worker
 
     def _remove_files(self, job: dict):
-        folder = self.download_dir / job.get("folder", "")
-        if job.get("folder") and folder.is_dir():
+        name = job.get("folder") or (Path(job["file"]).parent.name if job.get("file") else "")
+        folder = self.download_dir / name
+        if name and folder.is_dir():
             for f in folder.glob(f"*[[]{job['video_id']}[]]*"):
                 f.unlink(missing_ok=True)
             try:
@@ -262,7 +404,10 @@ class DownloadManager:
             return job
 
     def _setting(self, key, default):
-        return self.settings[key] if self.settings is not None else default
+        if self.settings is None:
+            return default
+        value = self.settings[key]
+        return default if value is None else value
 
     def _worker(self, n: int):
         while True:

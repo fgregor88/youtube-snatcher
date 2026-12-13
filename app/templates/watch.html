@@ -20,10 +20,15 @@
     <div class="muted">{% if jcid %}<a class="channel-name" href="/channel/{{ jcid }}">{{ job.channel }}</a>{% else %}{{ job.channel }}{% endif %}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}{% if job.watched %} · Watched{% endif %}</div>
   </div>
   <div class="actions">
+    <button type="button" class="btn-keep{% if job.kept %} on{% endif %}" id="keep-btn" aria-pressed="{{ 'true' if job.kept else 'false' }}"
+      title="{{ 'Kept forever. Tap to move it back to Watch once.' if job.kept else 'Keep forever: never cleaned up' }}">
+      <svg><use href="{{ '#i-star-fill' if job.kept else '#i-star' }}"/></svg><span>{{ "Kept" if job.kept else "Keep" }}</span>
+    </button>
     <a class="btn" href="/media/{{ job.id }}?save=1"><svg><use href="#i-save"/></svg>Save to device</a>
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
     <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
+  <p class="keep-note muted" id="keep-note">{% if job.kept %}Kept: this video is never cleaned up.{% elif cleanup and cleanup.on %}Watch once: {% if cleanup.days <= 0 %}cleaned up today{% elif cleanup.days == 1 %}cleaned up tomorrow{% else %}cleaned up in {{ cleanup.days }} days{% endif %}, unless you keep it.{% else %}Watch once (auto-cleanup is off).{% endif %}</p>
   {% if description.strip() %}
   <div class="description" id="description">
     <div class="description-text" id="description-text">{{ description.strip()|description_html }}</div>
@@ -129,6 +134,28 @@
       v.scrollIntoView({behavior: 'smooth', block: 'center'});
     });
   }
+
+  // ☆ Keep: saved straight away, without reloading, so the video keeps playing.
+  const keepBtn = document.getElementById('keep-btn');
+  keepBtn.addEventListener('click', async () => {
+    const keep = keepBtn.getAttribute('aria-pressed') !== 'true';
+    keepBtn.disabled = true;
+    try {
+      const r = await fetch('/api/keep/{{ job.id }}', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({keep})});
+      if (!r.ok) throw new Error();
+      const s = await r.json();
+      keepBtn.classList.toggle('on', s.kept);
+      keepBtn.setAttribute('aria-pressed', s.kept);
+      keepBtn.querySelector('use').setAttribute('href', s.kept ? '#i-star-fill' : '#i-star');
+      keepBtn.querySelector('span').textContent = s.kept ? 'Kept' : 'Keep';
+      keepBtn.title = s.kept ? 'Kept forever. Tap to move it back to Watch once.' : 'Keep forever: never cleaned up';
+      const c = s.cleanup;
+      document.getElementById('keep-note').textContent = s.kept ? 'Kept: this video is never cleaned up.'
+        : !c || !c.on ? 'Watch once (auto-cleanup is off).'
+        : `Watch once: cleaned up ${c.days <= 0 ? 'today' : c.days === 1 ? 'tomorrow' : 'in ' + c.days + ' days'}, unless you keep it.`;
+    } catch { alert('Couldn’t save that. Check the connection and try again.'); }
+    keepBtn.disabled = false;
+  });
 
   document.getElementById('start-over').addEventListener('click', () => {
     resumeAt = 0; v.currentTime = 0; document.getElementById('resume-note').hidden = true; save(true); v.play();

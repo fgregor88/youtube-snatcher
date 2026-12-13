@@ -20,7 +20,7 @@ Then open http://localhost:8080, log in with your `APP_PASSWORD`, and follow the
 
 ## Settings
 
-Most behaviour is set on the app's **Settings** page (saved in `/data/settings.json`): videos shown, check interval, Shorts, download quality, parallel downloads, theme, time zone and the login password. The environment variables below are only the starting defaults.
+Most behaviour is set on the app's **Settings** page (saved in `/data/settings.json`): videos shown, check interval, Shorts, download quality, parallel downloads, theme, time zone, auto-cleanup and the login password. The environment variables below are only the starting defaults.
 
 ### Environment variables
 
@@ -36,6 +36,10 @@ Most behaviour is set on the app's **Settings** page (saved in `/data/settings.j
 | `HTTPS_ONLY`   | `false` | Set to `true` when the app is served only over HTTPS |
 
 Everything the app stores (channel list, download list, session key, and by default the videos) lives in the `/data` volume. Videos are saved as `downloads/<channel>/<title> [<id>].mp4`.
+
+## Keep vs. Watch once
+
+Every download starts in **Watch once** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Keep** in the player or on the Downloads page and a video is never cleaned up. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap. When this feature first starts, existing downloads get a fresh clock from that moment.
 
 The image is rebuilt every Monday with the newest yt-dlp, because YouTube changes often and older versions stop working. Update the image on the NAS if downloads start failing.
 

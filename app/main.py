@@ -77,6 +77,10 @@ templates.env.filters["description_html"] = description_mod.to_html
 
 channel_store = youtube.ChannelStore(DATA_DIR / "channels.json")
 unsubs = unsubscribe.Unsubscribes(DATA_DIR)
+# Auto-cleanup arrived in an update: existing downloads start with a fresh clock from that moment,
+# so nothing already downloaded is deleted right after updating.
+if settings["cleanup_floor"] is None:
+    settings.update({"cleanup_floor": time.time()})
 download_manager = downloads.DownloadManager(
     DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads"))), settings
 )
@@ -628,9 +632,18 @@ def _human_size(n: int) -> str:
 templates.env.filters["size"] = _human_size
 
 
+def _ago(ts: float) -> str:
+    days = int((time.time() - (ts or 0)) // 86400)
+    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago"
+
+
+templates.env.filters["ago"] = _ago
+templates.env.globals["day_labels"] = lambda options: {o: f"{o} day{'s' if o != 1 else ''}" for o in options}
+
+
 def _job_json(job: dict) -> dict:
     keys = ("id", "video_id", "title", "channel", "thumbnail", "status", "progress", "speed", "eta", "error", "size",
-            "duration", "position", "length", "watched", "position_at")
+            "duration", "position", "length", "watched", "position_at", "kept")
     return {k: job.get(k) for k in keys}
 
 
@@ -698,7 +711,9 @@ async def api_downloads_status(request: Request):
 
 
 @app.get("/downloads", response_class=HTMLResponse)
-async def downloads_page(request: Request, msg: str = "", err: str = "", since: float | None = None):
+async def downloads_page(
+    request: Request, msg: str = "", err: str = "", since: float | None = None, tab: str = "watch"
+):
     if not _logged_in(request):
         return _login_redirect()
     # Videos that finished since the last visit get a NEW mark, and opening the page clears the
@@ -708,15 +723,37 @@ async def downloads_page(request: Request, msg: str = "", err: str = "", since: 
     new_ids = {j["id"] for j in _new_downloads(seen_before)}
     settings.update({"downloads_seen_at": time.time()})
     jobs = download_manager.list()
+    done = [j for j in jobs if j["status"] == "done"]
+    kept = sorted((j for j in done if j.get("kept")), key=lambda j: j.get("kept_at") or 0, reverse=True)
+    watch_once = [j for j in done if not j.get("kept")]
+    now = time.time()
+    cleanup = {j["id"]: download_manager.cleanup_info(j, now) for j in watch_once}
+    leaving = sorted((j for j in watch_once if cleanup[j["id"]]["soon"]), key=lambda j: cleanup[j["id"]]["due"])
+    deleted = download_manager.recently_deleted()
+    cleaned_since = [d for d in deleted if d.get("reason") == "auto" and d.get("deleted_at", 0) > seen_before]
+    disk = download_manager.disk_usage()
     return templates.TemplateResponse(
         request,
         "downloads.html",
         {
             "active": sorted((j for j in jobs if j["status"] in ("queued", "downloading")), key=lambda j: (j["status"] != "downloading", j["added_at"])),
             "failed": [j for j in jobs if j["status"] == "failed"],
-            "done": [j for j in jobs if j["status"] == "done"],
-            "used": sum(j.get("size") or 0 for j in jobs if j["status"] == "done"),
-            "disk": download_manager.disk_usage(),
+            "done": done,
+            "tab": "keep" if tab == "keep" else "watch",
+            "kept": kept,
+            "watch_once": watch_once,
+            "leaving": leaving,
+            "others": [j for j in watch_once if not cleanup[j["id"]]["soon"]],
+            "cleanup": cleanup,
+            "cleanup_on": settings["cleanup_enabled"],
+            "settings_days": {"finished": settings["cleanup_finished_days"], "partway": settings["cleanup_partway_days"],
+                              "new": settings["cleanup_new_days"]},
+            "deleted": deleted,
+            "cleaned_since": cleaned_since,
+            "used_keep": sum(j.get("size") or 0 for j in kept),
+            "used_watch": sum(j.get("size") or 0 for j in watch_once),
+            "used": sum(j.get("size") or 0 for j in done),
+            "disk": disk,
             "new_ids": new_ids,
             "seen_before": seen_before,
             "msg": msg,
@@ -725,12 +762,67 @@ async def downloads_page(request: Request, msg: str = "", err: str = "", since: 
     )
 
 
+def _downloads_url(tab: str = "", anchor: str = "", **params) -> str:
+    if tab == "keep":
+        params["tab"] = "keep"
+    q = urlencode({k: v for k, v in params.items() if v})
+    return "/downloads" + (f"?{q}" if q else "") + (f"#{anchor}" if anchor else "")
+
+
+@app.post("/downloads/{job_id}/keep")
+async def keep_download(request: Request, job_id: str, keep: str = Form("1"), tab: str = Form("")):
+    """☆ Keep / un-keep from the Downloads page (a plain form, so it works everywhere)."""
+    if not _logged_in(request):
+        return _login_redirect()
+    job = download_manager.set_kept(job_id, keep == "1")
+    msg = ""
+    if job:
+        msg = "Kept. It won’t be cleaned up." if keep == "1" else "Moved back to Watch once, with a fresh clock."
+    return RedirectResponse(_downloads_url(tab, msg=msg), status_code=303)
+
+
+@app.post("/api/keep/{job_id}")
+async def api_keep(request: Request, job_id: str):
+    """☆ Keep toggle on the player page, without reloading (so the video keeps playing)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    try:
+        keep = bool(json.loads(await request.body() or b"{}").get("keep"))
+    except (ValueError, AttributeError):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    job = download_manager.set_kept(job_id, keep)
+    if not job:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    info = download_manager.cleanup_info(job)
+    return {"kept": bool(job.get("kept")), "cleanup": info}
+
+
+@app.post("/downloads/redownload")
+async def redownload(request: Request, video_id: str = Form(...)):
+    """Get a video back from "Recently deleted": download it again from YouTube."""
+    if not _logged_in(request):
+        return _login_redirect()
+    entry = download_manager.deleted_entry(video_id)
+    if not entry:
+        return RedirectResponse("/downloads", status_code=303)
+    download_manager.add(entry["video_id"], entry.get("title", ""), entry.get("channel", ""), entry.get("thumbnail", ""))
+    return RedirectResponse(_downloads_url(msg=f"Downloading “{entry.get('title') or video_id}” again."), status_code=303)
+
+
+@app.post("/downloads/forget")
+async def forget_deleted(request: Request, video_id: str = Form(...)):
+    if not _logged_in(request):
+        return _login_redirect()
+    download_manager.forget_deleted(video_id)
+    return RedirectResponse(_downloads_url(anchor="recently-deleted"), status_code=303)
+
+
 @app.post("/downloads/{job_id}/delete")
-async def delete_download(request: Request, job_id: str):
+async def delete_download(request: Request, job_id: str, tab: str = Form("")):
     if not _logged_in(request):
         return _login_redirect()
     download_manager.delete(job_id)
-    return RedirectResponse("/downloads", status_code=303)
+    return RedirectResponse(_downloads_url(tab), status_code=303)
 
 
 @app.post("/downloads/{job_id}/retry")
@@ -751,7 +843,10 @@ async def watch_page(request: Request, job_id: str):
     if not job or job["status"] != "done":
         return RedirectResponse("/downloads", status_code=303)
     description = download_manager.description(job)
-    return templates.TemplateResponse(request, "watch.html", {"job": job, "description": description})
+    return templates.TemplateResponse(
+        request, "watch.html",
+        {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job)},
+    )
 
 
 @app.get("/api/watch/{job_id}")
@@ -813,6 +908,9 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "max_height": settings_mod.QUALITY_CHOICES,
             "parallel_downloads": settings_mod.PARALLEL_CHOICES,
             "timezone": settings_mod.TIMEZONES,
+            "cleanup_finished_days": settings_mod.CLEANUP_FINISHED_CHOICES,
+            "cleanup_partway_days": settings_mod.CLEANUP_PARTWAY_CHOICES,
+            "cleanup_new_days": settings_mod.CLEANUP_NEW_CHOICES,
         },
         "about": {
             "app_version": APP_VERSION,
@@ -850,6 +948,10 @@ async def save_settings(
     parallel_downloads: str = Form("1"),
     theme: str = Form("system"),
     timezone_name: str = Form("Europe/Ljubljana"),
+    cleanup_enabled: str = Form(""),
+    cleanup_finished_days: str = Form("7"),
+    cleanup_partway_days: str = Form("14"),
+    cleanup_new_days: str = Form("30"),
 ):
     if not _logged_in(request):
         return _login_redirect()
@@ -862,7 +964,14 @@ async def save_settings(
         "parallel_downloads": _pick(parallel_downloads, settings_mod.PARALLEL_CHOICES, cur["parallel_downloads"]),
         "theme": theme if theme in settings_mod.THEMES else cur["theme"],
         "timezone": timezone_name if timezone_name in settings_mod.TIMEZONES else cur["timezone"],
+        "cleanup_enabled": cleanup_enabled == "on",
+        "cleanup_finished_days": _pick(cleanup_finished_days, settings_mod.CLEANUP_FINISHED_CHOICES, cur["cleanup_finished_days"]),
+        "cleanup_partway_days": _pick(cleanup_partway_days, settings_mod.CLEANUP_PARTWAY_CHOICES, cur["cleanup_partway_days"]),
+        "cleanup_new_days": _pick(cleanup_new_days, settings_mod.CLEANUP_NEW_CHOICES, cur["cleanup_new_days"]),
     }
+    if new["cleanup_enabled"] and not cur["cleanup_enabled"]:
+        # Switched back on: give every Watch once video a fresh clock instead of deleting a backlog at once.
+        new["cleanup_floor"] = time.time()
     settings.update(new)
     youtube.set_timezone(new["timezone"])
     return RedirectResponse("/settings?" + urlencode({"msg": "Settings saved."}), status_code=303)

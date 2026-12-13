@@ -12,6 +12,9 @@ INTERVAL_CHOICES = [5, 15, 30, 60, 180, 360]
 FEED_SIZE_CHOICES = [50, 100, 200, 300]
 PARALLEL_CHOICES = [1, 2, 3]
 THEMES = ["system", "light", "dark"]
+CLEANUP_FINISHED_CHOICES = [1, 2, 3, 7, 14, 30]
+CLEANUP_PARTWAY_CHOICES = [3, 7, 14, 30, 60]
+CLEANUP_NEW_CHOICES = [7, 14, 30, 60, 90]
 TIMEZONES = [
     "Europe/Ljubljana", "Europe/London", "Europe/Berlin", "Europe/Athens",
     "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney", "UTC",
@@ -33,6 +36,11 @@ DEFAULTS = {
     "parallel_downloads": max(1, min(3, _env_int("PARALLEL_DOWNLOADS", 1))),
     "theme": "system",
     "timezone": os.environ.get("TZ") or "Europe/Ljubljana",
+    # Auto-cleanup of "Watch once" downloads (kept videos are never touched).
+    "cleanup_enabled": True,
+    "cleanup_finished_days": 7,
+    "cleanup_partway_days": 14,
+    "cleanup_new_days": 30,
 }
 
 
