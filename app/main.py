@@ -297,14 +297,20 @@ async def feed_page(request: Request, shorts: bool | None = None):
     )
 
 
+def _known_durations() -> dict[str, str]:
+    """Lengths of downloaded videos, which the download itself recorded."""
+    return {j["video_id"]: j["duration"] for j in download_manager.list() if j.get("duration")}
+
+
 def _add_durations(videos: list[dict]):
     """Fill in video lengths we know from channel pages; ask for the rest in the background."""
     missing: dict[str, str] = {}
+    downloaded = _known_durations()
     for v in videos:
         for x in [v, *v.get("stack", [])]:
             if x.get("duration"):
                 continue
-            x["duration"] = channel_meta.duration(x["id"])
+            x["duration"] = channel_meta.duration(x["id"]) or downloaded.get(x["id"], "")
             if not x["duration"] and not x["is_short"] and x["published"] > missing.get(x["channel_id"], ""):
                 missing[x["channel_id"]] = x["published"]
     channel_meta.want_durations(missing)
@@ -319,7 +325,8 @@ async def durations_ready(request: Request):
         ids = [str(v) for v in (await request.json()).get("ids") or []][:300]
     except (ValueError, AttributeError):
         ids = []
-    return {"durations": {v: d for v in ids if (d := channel_meta.duration(v))}}
+    downloaded = _known_durations()
+    return {"durations": {v: d for v in ids if (d := channel_meta.duration(v) or downloaded.get(v))}}
 
 
 # Endless feed: the first page has FIRST_BATCH items (a video, or a stack of one creator's
