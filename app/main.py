@@ -97,6 +97,19 @@ templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 )
 
+# "New" downloads = finished since the Downloads page was last opened (on any device).
+# The time it was last opened is kept in settings.json so the PC and the iPhone agree.
+if settings["downloads_seen_at"] is None:
+    settings.update({"downloads_seen_at": time.time()})  # first start: nothing counts as new
+
+
+def _new_downloads(since: float | None = None) -> list[dict]:
+    since = settings["downloads_seen_at"] if since is None else since
+    return [j for j in download_manager.list() if j["status"] == "done" and (j.get("finished_at") or 0) > since]
+
+
+templates.env.globals["new_downloads"] = lambda: len(_new_downloads())
+
 # In-memory cache of the last feed fetch; refreshed when older than CACHE_SECONDS.
 _feed: dict = {
     "per_channel": {},  # channel id -> recent videos (kept from the last successful load)
@@ -667,13 +680,23 @@ async def api_downloads_status(request: Request):
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     status = download_manager.status_by_video()
-    return {"active": sum(1 for s in status.values() if s in ("queued", "downloading")), "status": status}
+    return {
+        "active": sum(1 for s in status.values() if s in ("queued", "downloading")),
+        "new": len(_new_downloads()),
+        "status": status,
+    }
 
 
 @app.get("/downloads", response_class=HTMLResponse)
-async def downloads_page(request: Request, msg: str = "", err: str = ""):
+async def downloads_page(request: Request, msg: str = "", err: str = "", since: float | None = None):
     if not _logged_in(request):
         return _login_redirect()
+    # Videos that finished since the last visit get a NEW mark, and opening the page clears the
+    # count on the tab. When the page reloads itself because a download just finished, it passes
+    # the previous visit's time along so the marks already shown don't vanish.
+    seen_before = settings["downloads_seen_at"] if since is None else min(since, settings["downloads_seen_at"])
+    new_ids = {j["id"] for j in _new_downloads(seen_before)}
+    settings.update({"downloads_seen_at": time.time()})
     jobs = download_manager.list()
     return templates.TemplateResponse(
         request,
@@ -684,6 +707,8 @@ async def downloads_page(request: Request, msg: str = "", err: str = ""):
             "done": [j for j in jobs if j["status"] == "done"],
             "used": sum(j.get("size") or 0 for j in jobs if j["status"] == "done"),
             "disk": download_manager.disk_usage(),
+            "new_ids": new_ids,
+            "seen_before": seen_before,
             "msg": msg,
             "err": err,
         },

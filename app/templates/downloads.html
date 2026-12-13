@@ -67,6 +67,7 @@
     <a href="/watch/{{ j.id }}" class="thumb">
       <img src="{{ j.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
       <span class="play-overlay"><span><svg><use href="#i-play"/></svg></span></span>
+      {% if j.id in new_ids %}<span class="badge new">NEW</span>{% endif %}
       {% if j.watched and not j.position %}<span class="badge left">Watched</span>{% endif %}
       {% if j.duration %}<span class="badge">{{ j.duration }}</span>{% endif %}
       {% if j.position and j.length %}<span class="watch-progress"><span style="width: {{ (100 * j.position / j.length)|round(1) }}%"></span></span>{% endif %}
@@ -105,6 +106,11 @@ document.getElementById('paste-form').addEventListener('submit', e => {
   e.submitter && (e.submitter.disabled = true);
 });
 
+// NEW marks stay while the page refreshes itself after a download finishes, and clear on a
+// normal reload or the next visit. Drop the helper part of the address so a manual reload clears them.
+const SEEN_BEFORE = {{ seen_before | tojson }};
+if (location.search.includes('since=')) history.replaceState(null, '', '/downloads');
+
 // Live progress: poll while anything is queued or downloading; reload when something finishes.
 const activeIds = () => [...document.querySelectorAll('#active-list .job')].map(e => e.dataset.id);
 async function poll() {
@@ -114,7 +120,7 @@ async function poll() {
     const byId = Object.fromEntries(jobs.map(j => [j.id, j]));
     for (const id of activeIds()) {
       const j = byId[id];
-      if (!j || !['queued', 'downloading'].includes(j.status)) { location.reload(); return; }
+      if (!j || !['queued', 'downloading'].includes(j.status)) { location.replace(`/downloads?since=${SEEN_BEFORE}`); return; }
       const el = document.querySelector(`.job[data-id="${id}"]`);
       el.querySelector('.bar div').style.width = (j.progress || 0) + '%';
       el.querySelector('.status').textContent = j.status === 'queued' ? 'Waiting in queue'
