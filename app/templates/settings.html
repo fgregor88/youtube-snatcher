@@ -57,6 +57,55 @@
       </div>
     </div>
 
+    <div class="panel" style="margin-top:16px" id="reminders">
+      <h3>Break and bedtime reminders</h3>
+      <p class="muted small" style="margin:2px 0 6px">Shown inside the app only, on every device: no emails, no notifications. The timer counts watching and feed scrolling together, so 20 minutes on the PC plus 30 on the iPhone is 50.</p>
+      <div class="setting">
+        <label class="label" for="break_enabled"><strong>Remind me to take a break</strong><span>The video pauses and a card suggests a break.</span></label>
+        <label class="switch"><input type="checkbox" name="break_enabled" id="break_enabled" {% if s.break_enabled %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting">
+        <label class="label" for="break_minutes"><strong>After</strong><span>Of use without a break.</span></label>
+        {{ select("break_minutes", s.break_minutes, choices.break_minutes, min_labels(choices.break_minutes)) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="break_away_minutes"><strong>Counts as a break</strong><span>Time away from the app (or with the video paused) that starts the clock again.</span></label>
+        {{ select("break_away_minutes", s.break_away_minutes, choices.break_away_minutes, min_labels(choices.break_away_minutes, " away")) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="bedtime_enabled"><strong>Bedtime reminder</strong><span>At bedtime a calm screen saves your place for tomorrow. It comes back whenever you open the app before morning.</span></label>
+        <label class="switch"><input type="checkbox" name="bedtime_enabled" id="bedtime_enabled" {% if s.bedtime_enabled %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting">
+        <label class="label" for="bedtime_start"><strong>Bedtime</strong><span>No videos after this time.</span></label>
+        <input type="time" name="bedtime_start" id="bedtime_start" value="{{ s.bedtime_start }}" required>
+      </div>
+      <div class="setting">
+        <label class="label" for="bedtime_end"><strong>Until</strong><span>The morning time when videos are fine again.</span></label>
+        <input type="time" name="bedtime_end" id="bedtime_end" value="{{ s.bedtime_end }}" required>
+      </div>
+      <div class="setting">
+        <label class="label" for="bedtime_warn_minutes"><strong>Wind-down banner</strong><span>A small heads-up before bedtime.</span></label>
+        {{ select("bedtime_warn_minutes", s.bedtime_warn_minutes, choices.bedtime_warn_minutes, {0: "Off", 5: "5 min before", 10: "10 min before", 15: "15 min before", 30: "30 min before"}) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="strictness_day"><strong>How strict by day</strong><span>Gentle = a card you can dismiss. Firm = a full-screen pause, and more time needs a 3-second hold.</span></label>
+        {{ select("strictness_day", s.strictness_day, ["gentle", "firm"], {"gentle": "Gentle", "firm": "Firm"}) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="strictness_night"><strong>How strict at bedtime</strong><span>Used by the bedtime screen and any break reminder during bedtime.</span></label>
+        {{ select("strictness_night", s.strictness_night, ["gentle", "firm"], {"gentle": "Gentle", "firm": "Firm"}) }}
+      </div>
+      <div class="setting preview-row">
+        <span class="label"><strong>Try them out</strong><span>See how the reminders look with the choices above (not saved, nothing is counted).</span></span>
+        <span class="preview-btns">
+          <button type="button" class="btn" data-preview="break">Break</button>
+          <button type="button" class="btn" data-preview="soon">Wind-down</button>
+          <button type="button" class="btn" data-preview="bed">Bedtime</button>
+        </span>
+      </div>
+    </div>
+
     <div class="panel" style="margin-top:16px">
       <h3>Appearance</h3>
       <div class="setting">
@@ -146,6 +195,15 @@ document.getElementById('theme').addEventListener('change', e => {
   if (v === 'system') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', v);
 });
+// Preview the break and bedtime reminders with the choices on screen (nothing is saved or counted).
+document.querySelectorAll('[data-preview]').forEach(b => b.addEventListener('click', () => {
+  const f = document.getElementById('settings-form');
+  previewReminder(b.dataset.preview, {
+    dayStrict: f.strictness_day.value, nightStrict: f.strictness_night.value,
+    breakMinutes: +f.break_minutes.value, away: +f.break_away_minutes.value,
+    start: f.bedtime_start.value, end: f.bedtime_end.value, warn: +f.bedtime_warn_minutes.value || 15,
+  });
+}));
 document.getElementById('max_height').addEventListener('change', e => {
   document.getElementById('quality-hint').textContent = +e.target.value > 1080
     ? 'Above 1080p, videos may not play on iPhone or in Safari.' : 'Plays on every device, including iPhone.';

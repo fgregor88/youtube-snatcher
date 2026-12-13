@@ -217,6 +217,7 @@
           const v = document.getElementById('player');
           return v && !v.paused && !v.ended && !v.seeking && v.readyState > 2;
         }
+        if (document.documentElement.classList.contains('rem-open')) return false;  // a reminder is on screen
         return document.visibilityState === 'visible' && Date.now() - lastInput < 60000;
       }
       setInterval(() => {
@@ -240,6 +241,7 @@
       window.addEventListener('pagehide', () => flush(true));
     })();
   </script>
+  <script src="/static/reminders.js?v={{ asset_version }}"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

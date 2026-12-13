@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, reminders as reminders_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -121,6 +121,7 @@ templates.env.globals["new_downloads"] = lambda: len(_new_downloads())
 # Mindful use: time spent in the app, and what kind of videos (see usage.py).
 usage = usage_mod.Usage(DATA_DIR / "usage.json", lambda: youtube.LOCAL_TZ)
 video_types = usage_mod.VideoTypes(DATA_DIR / "video_types.json")
+reminders = reminders_mod.Reminders(DATA_DIR / "reminders.json", settings, lambda: youtube.LOCAL_TZ)
 
 
 def _category_type(cat_id: str) -> tuple[dict, dict | None]:
@@ -160,6 +161,14 @@ def _fmt_dur(secs) -> str:
 
 
 templates.env.filters["dur"] = _fmt_dur
+
+
+def _min_labels(options, suffix: str = "") -> dict:
+    """[30, 90] -> {30: "30 min", 90: "1 h 30 min"} for the Settings drop-downs."""
+    return {o: (f"{o} min" if o < 60 else f"{o // 60} h" + (f" {o % 60} min" if o % 60 else "")) + suffix for o in options}
+
+
+templates.env.globals["min_labels"] = _min_labels
 templates.env.globals["usage_today"] = lambda: _fmt_dur(usage.today_seconds())
 
 # In-memory cache of the last feed fetch; refreshed when older than CACHE_SECONDS.
@@ -1223,6 +1232,9 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "cleanup_finished_days": settings_mod.CLEANUP_FINISHED_CHOICES,
             "cleanup_partway_days": settings_mod.CLEANUP_PARTWAY_CHOICES,
             "cleanup_new_days": settings_mod.CLEANUP_NEW_CHOICES,
+            "break_minutes": settings_mod.BREAK_CHOICES,
+            "break_away_minutes": settings_mod.BREAK_AWAY_CHOICES,
+            "bedtime_warn_minutes": settings_mod.BEDTIME_WARN_CHOICES,
         },
         "about": {
             "app_version": APP_VERSION,
@@ -1250,6 +1262,11 @@ def _pick(value, choices, default):
     return v if v in choices else default
 
 
+def _hhmm(value: str, default: str) -> str:
+    m = reminders_mod.parse_hhmm(value)
+    return f"{m // 60:02d}:{m % 60:02d}" if m is not None else default
+
+
 @app.post("/settings")
 async def save_settings(
     request: Request,
@@ -1264,6 +1281,15 @@ async def save_settings(
     cleanup_finished_days: str = Form("7"),
     cleanup_partway_days: str = Form("14"),
     cleanup_new_days: str = Form("30"),
+    break_enabled: str = Form(""),
+    break_minutes: str = Form("45"),
+    break_away_minutes: str = Form("10"),
+    bedtime_enabled: str = Form(""),
+    bedtime_start: str = Form("21:00"),
+    bedtime_end: str = Form("06:00"),
+    bedtime_warn_minutes: str = Form("15"),
+    strictness_day: str = Form("gentle"),
+    strictness_night: str = Form("firm"),
 ):
     if not _logged_in(request):
         return _login_redirect()
@@ -1280,6 +1306,15 @@ async def save_settings(
         "cleanup_finished_days": _pick(cleanup_finished_days, settings_mod.CLEANUP_FINISHED_CHOICES, cur["cleanup_finished_days"]),
         "cleanup_partway_days": _pick(cleanup_partway_days, settings_mod.CLEANUP_PARTWAY_CHOICES, cur["cleanup_partway_days"]),
         "cleanup_new_days": _pick(cleanup_new_days, settings_mod.CLEANUP_NEW_CHOICES, cur["cleanup_new_days"]),
+        "break_enabled": break_enabled == "on",
+        "break_minutes": _pick(break_minutes, settings_mod.BREAK_CHOICES, cur["break_minutes"]),
+        "break_away_minutes": _pick(break_away_minutes, settings_mod.BREAK_AWAY_CHOICES, cur["break_away_minutes"]),
+        "bedtime_enabled": bedtime_enabled == "on",
+        "bedtime_start": _hhmm(bedtime_start, cur["bedtime_start"]),
+        "bedtime_end": _hhmm(bedtime_end, cur["bedtime_end"]),
+        "bedtime_warn_minutes": _pick(bedtime_warn_minutes, settings_mod.BEDTIME_WARN_CHOICES, cur["bedtime_warn_minutes"]),
+        "strictness_day": strictness_day if strictness_day in settings_mod.STRICTNESS else cur["strictness_day"],
+        "strictness_night": strictness_night if strictness_night in settings_mod.STRICTNESS else cur["strictness_night"],
     }
     if new["cleanup_enabled"] and not cur["cleanup_enabled"]:
         # Switched back on: give every Watch once video a fresh clock instead of deleting a backlog at once.
@@ -1343,7 +1378,37 @@ async def usage_beat(request: Request):
                      "channel": job.get("channel"), "title": job.get("title"), "watched": job.get("watched"),
                      "yc": job.get("yt_category") or ""}
     total = await asyncio.to_thread(usage.add_time, kind, secs, video) if kind in ("watch", "scroll") else usage.today_seconds()
+    if kind in ("watch", "scroll"):
+        await asyncio.to_thread(reminders.on_time, kind, secs, str(body.get("job") or "") if kind == "watch" else "")
     return {"today": _fmt_dur(total)}
+
+
+@app.get("/api/reminders")
+async def reminders_state(request: Request, job: str = ""):
+    """What the page should show now: a break card, the bedtime screen or the wind-down banner."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    out = reminders.state(job[:40])
+    out["today"] = _fmt_dur(usage.today_seconds())
+    return out
+
+
+@app.post("/api/reminders/{which}")
+async def reminders_action(request: Request, which: str):
+    """{action, job?, secs?}: break = take|finish|snooze|done|ended, bedtime = more|finish."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    action, job = str(body.get("action") or ""), str(body.get("job") or "")[:40]
+    if which == "break":
+        await asyncio.to_thread(reminders.break_action, action, job)
+    elif which == "bedtime":
+        await asyncio.to_thread(reminders.bed_action, action, body.get("secs") or 0)
+    else:
+        return JSONResponse({"error": "unknown"}, status_code=404)
+    out = reminders.state(job)
+    out["today"] = _fmt_dur(usage.today_seconds())
+    return out
 
 
 @app.get("/api/usage")
