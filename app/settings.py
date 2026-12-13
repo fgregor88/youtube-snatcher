@@ -18,8 +18,13 @@ CLEANUP_NEW_CHOICES = [7, 14, 30, 60, 90]
 BREAK_CHOICES = [15, 20, 30, 45, 60, 90, 120]
 BREAK_AWAY_CHOICES = [5, 10, 15, 20, 30]
 BEDTIME_WARN_CHOICES = [0, 5, 10, 15, 30]
-STRICTNESS = ["gentle", "firm"]
+STRICTNESS = ["gentle", "firm", "strict"]
 NUDGE_CHOICES = [0, 10, 15, 20, 30, 45]  # 0 = off
+BUDGET_DAY_CHOICES = [10, 15, 20, 30, 45, 60, 90, 120, 180]
+BUDGET_WEEK_CHOICES = [60, 120, 180, 240, 300, 420, 600, 840]
+GOAL_DAY_CHOICES = [10, 15, 20, 30, 45, 60, 90, 120]
+GOAL_WEEK_CHOICES = [30, 60, 90, 120, 180, 240, 300, 420, 600]
+INTENTION_CHOICES = ["off", "evening", "always"]
 TIMEZONES = [
     "Europe/Ljubljana", "Europe/London", "Europe/Berlin", "Europe/Athens",
     "America/New_York", "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney", "UTC",
@@ -60,6 +65,14 @@ DEFAULTS = {
     "nudge_minutes": 20,  # scrolling with nothing picked before the feed nudge shows; 0 = off
     "weekly_review": True,  # a review of last week at the top of the feed on Monday
     "review_dismissed": "",  # the Monday whose review was closed (so it shows once, on every device)
+    # Budgets (limits) and goals (targets), see main.py "budgets and goals".
+    # A budget: {"id", "what": "type:<type id>" | "scroll" | "total", "minutes", "per": "day" | "week"}.
+    # A goal: {"id", "what": "type:<type id>" | "cat:<kept category id>", "minutes", "per": "day" | "week"}.
+    "budgets": [{"id": "fun-day", "what": "type:fun", "minutes": 45, "per": "day"}],
+    "goals": [],
+    "strict_allowed": ["learn", "hobby"],  # types that still play in Strict mode (past a budget or at bedtime)
+    "worth_it": True,  # ask "Was it worth it?" when a video ends
+    "intention": "off",  # ask "What are you here for?" on opening the app: off | evening | always
 }
 
 

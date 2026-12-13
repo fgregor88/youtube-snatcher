@@ -181,6 +181,9 @@ class Usage:
         # "You're all caught up": when the feed was last looked at, and the line drawn for this visit.
         self.feed_seen: float = data.get("feed_seen") or 0
         self.feed_mark: float = data.get("feed_mark") or 0
+        # "Was it worth it?" after a video ends: video id -> {"r": 1 worth it | -1 meh | 0 skipped,
+        # "day", "cid", "ch", "t"}.
+        self.ratings: dict[str, dict] = data.get("ratings") or {}
 
     def _now(self) -> datetime:
         return datetime.now(self._tz())
@@ -195,8 +198,10 @@ class Usage:
         cutoff = (self._now().date() - timedelta(days=KEEP_DAYS)).isoformat()
         for k in [k for k in self.days if k < cutoff]:
             del self.days[k]
+        for k in [k for k, r in self.ratings.items() if r.get("day", "") < cutoff]:
+            del self.ratings[k]
         _save_json(self.path, {"days": self.days, "last_active": self.last_active,
-                               "feed_seen": self.feed_seen, "feed_mark": self.feed_mark})
+                               "feed_seen": self.feed_seen, "feed_mark": self.feed_mark, "ratings": self.ratings})
 
     def _touch(self, d: dict, now: float):
         if now - self.last_active > NEW_SESSION_GAP or not d["sessions"]:
@@ -248,6 +253,16 @@ class Usage:
             self.feed_seen = now
             self._save()
             return self.feed_mark
+
+    def rate(self, video_id: str, rating: int, cid: str = "", channel: str = "", title: str = ""):
+        with self._lock:
+            self.ratings[video_id] = {"r": max(-1, min(1, int(rating))), "day": self._now().date().isoformat(),
+                                      "cid": cid, "ch": (channel or "")[:200], "t": (title or "")[:200]}
+            self._save()
+
+    def ratings_between(self, first: date, last: date) -> list[dict]:
+        a, b = first.isoformat(), last.isoformat()
+        return [{"video_id": k, **r} for k, r in self.ratings.items() if a <= r.get("day", "") <= b and r.get("r")]
 
     def picked_download(self):
         with self._lock:

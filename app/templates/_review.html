@@ -21,6 +21,12 @@
     {% if r.scroll >= 60 %}
     <li><span class="review-ico">📜</span><span>Scrolling the feed</span><b>{{ r.scroll|dur }}{% if r.per_pick %} · {{ r.per_pick }} per pick{% elif not r.picked %} · nothing picked{% endif %}</b></li>
     {% endif %}
+    {% for g in r.goal_rows %}
+    <li><span class="review-ico">{{ g.emoji }}</span><span>{{ g.text }}</span><b>{{ g.val }}{% if g.ok %} ✓{% endif %}</b></li>
+    {% endfor %}
+    {% if r.worth.up or r.worth.down %}
+    <li><span class="review-ico">👍</span><span>Worth it?</span><b>{{ r.worth.up }} yes · {{ r.worth.down }} meh{% if r.worth.meh %} · most meh: {{ r.worth.meh[0].name }}{% endif %}</b></li>
+    {% endif %}
     {% if r.top %}
     <li><span class="review-ico">📺</span><span>Most watched</span><b>{% if r.top.real %}<a href="/channel/{{ r.top.cid }}">{{ r.top.name }}</a>{% else %}{{ r.top.name }}{% endif %} · {{ r.top.secs|dur }}</b></li>
     {% endif %}

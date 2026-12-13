@@ -89,12 +89,18 @@
         {{ select("bedtime_warn_minutes", s.bedtime_warn_minutes, choices.bedtime_warn_minutes, {0: "Off", 5: "5 min before", 10: "10 min before", 15: "15 min before", 30: "30 min before"}) }}
       </div>
       <div class="setting">
-        <label class="label" for="strictness_day"><strong>How strict by day</strong><span>Gentle = a card you can dismiss. Firm = a full-screen pause, and more time needs a 3-second hold.</span></label>
-        {{ select("strictness_day", s.strictness_day, ["gentle", "firm"], {"gentle": "Gentle", "firm": "Firm"}) }}
+        <label class="label" for="strictness_day"><strong>How strict by day</strong><span>Gentle = a card you can dismiss. Firm = a full-screen pause, and more time needs a 3-second hold. Strict = like Firm, but past a budget those videos won't play until tomorrow.</span></label>
+        {{ select("strictness_day", s.strictness_day, ["gentle", "firm", "strict"], {"gentle": "Gentle", "firm": "Firm", "strict": "Strict"}) }}
       </div>
       <div class="setting">
-        <label class="label" for="strictness_night"><strong>How strict at bedtime</strong><span>Used by the bedtime screen and any break reminder during bedtime.</span></label>
-        {{ select("strictness_night", s.strictness_night, ["gentle", "firm"], {"gentle": "Gentle", "firm": "Firm"}) }}
+        <label class="label" for="strictness_night"><strong>How strict at bedtime</strong><span>Used by the bedtime screen, budgets and any break reminder during bedtime. Strict = no “more time” at bedtime: only the types below still play.</span></label>
+        {{ select("strictness_night", s.strictness_night, ["gentle", "firm", "strict"], {"gentle": "Gentle", "firm": "Firm", "strict": "Strict"}) }}
+      </div>
+      <div class="setting strict-allowed">
+        <span class="label"><strong>Strict still plays</strong><span>In Strict, these types keep playing at bedtime and past the overall budget. A budget set on a type itself still counts.</span></span>
+        <span class="check-list">
+          {% for t in types %}<label class="check-chip"><input type="checkbox" name="strict_allowed" value="{{ t.id }}" {% if t.id in s.strict_allowed %}checked{% endif %}><span>{{ t.emoji }} {{ t.name }}</span></label>{% endfor %}
+        </span>
       </div>
       <div class="setting preview-row">
         <span class="label"><strong>Try them out</strong><span>See how the reminders look with the choices above (not saved, nothing is counted).</span></span>
@@ -125,6 +131,26 @@
       </div>
     </div>
 
+    <div class="panel" style="margin-top:16px" id="extras">
+      <h3>Worth it and intentions</h3>
+      <div class="setting">
+        <label class="label" for="worth_it"><strong>Ask “Was it worth it?”</strong><span>When a downloaded video ends, one tap: 👍 Worth it or 👎 Meh. Your time and the weekly review show which channels you often call Meh.</span></label>
+        <label class="switch"><input type="checkbox" name="worth_it" id="worth_it" {% if s.worth_it %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting">
+        <label class="label" for="intention"><strong>Ask “What are you here for?”</strong><span>When you open the app after half an hour away, pick what you came for: work on a goal, learn something, relax for 30 minutes (with a timer) or just check what's new (with an earlier feed nudge).</span></label>
+        {{ select("intention", s.intention, ["off", "evening", "always"], {"off": "Off", "evening": "Evenings (from 18:00)", "always": "Every time"}) }}
+      </div>
+      <div class="setting preview-row">
+        <span class="label"><strong>Try them out</strong><span>See how they look. Nothing is saved.</span></span>
+        <span class="preview-btns">
+          <button type="button" class="btn" data-preview="ask">What are you here for?</button>
+          <button type="button" class="btn" data-preview="worth">Worth it?</button>
+          <button type="button" class="btn" data-preview="relax">Relax timer ends</button>
+        </span>
+      </div>
+    </div>
+
     <div class="panel" style="margin-top:16px">
       <h3>Appearance</h3>
       <div class="setting">
@@ -139,6 +165,62 @@
 
     <div class="save-bar" style="margin-top:16px"><button class="btn-primary">Save settings</button></div>
   </form>
+
+  <div class="panel" id="budgets">
+    <h3>Budgets and goals</h3>
+    <p class="muted small" style="margin:2px 0 6px">A <b>budget</b> is a limit (Fun under 45 min a day). Past it, you get a card, as strict as the time of day (see “How strict” above): Gentle you can dismiss, Firm needs a 3-second hold for 15 more minutes, Strict won't play those videos until tomorrow. The ⏱ counter turns amber at 80% and red past a budget. A <b>goal</b> is a target (3 h a week of Guitar): it's only shown as progress on <a href="/time">Your time</a> and in the weekly review, never as a nag.</p>
+    {% for b in status.budgets %}
+    <div class="setting budget-row">
+      <span class="goal-ico">{{ b.emoji }}</span>
+      <span class="label"><strong>{{ b.name }}</strong><span>Limit {{ min_labels([b.minutes])[b.minutes] }} {{ "a week" if b.per == "week" else "a day" }} · {{ b.used|dur }} used {{ b.period }}</span></span>
+      <form method="post" action="/budgets/{{ b.id }}/delete" style="margin:0"><button class="icon-btn" title="Remove this budget" aria-label="Remove the {{ b.name }} budget"><svg><use href="#i-trash"/></svg></button></form>
+    </div>
+    {% endfor %}
+    <form method="post" action="/budgets/add" class="setting budget-add">
+      <span class="label"><strong>Add a budget</strong></span>
+      <span class="budget-fields">
+        <select name="what" aria-label="Budget for">
+          {% for t in types %}<option value="type:{{ t.id }}">{{ t.emoji }} {{ t.name }}</option>{% endfor %}
+          <option value="scroll">📜 Scrolling the feed</option>
+          <option value="total">⏱ All time in the app</option>
+        </select>
+        <select name="minutes" aria-label="How much" data-day="{{ choices.budget_day|join(',') }}" data-week="{{ choices.budget_week|join(',') }}" data-default="45">
+          {% for m in choices.budget_day %}<option value="{{ m }}" {% if m == 45 %}selected{% endif %}>{{ min_labels([m])[m] }}</option>{% endfor %}
+        </select>
+        <select name="per" aria-label="Per"><option value="day">a day</option><option value="week">a week</option></select>
+        <button class="btn"><svg><use href="#i-plus"/></svg>Add</button>
+      </span>
+    </form>
+    {% for g in status.goals %}
+    <div class="setting budget-row">
+      <span class="goal-ico">{{ g.emoji }}</span>
+      <span class="label"><strong>{{ g.name }}</strong><span>Goal {{ min_labels([g.minutes])[g.minutes] }} {{ "a week" if g.per == "week" else "a day" }} · {{ g.used|dur }} {{ g.period }}</span></span>
+      <form method="post" action="/goals/{{ g.id }}/delete" style="margin:0"><button class="icon-btn" title="Remove this goal" aria-label="Remove the {{ g.name }} goal"><svg><use href="#i-trash"/></svg></button></form>
+    </div>
+    {% endfor %}
+    <form method="post" action="/goals/add" class="setting budget-add">
+      <span class="label"><strong>Add a goal</strong><span>For a type, or a kept category (with its sub-categories).</span></span>
+      <span class="budget-fields">
+        <select name="what" aria-label="Goal for">
+          <optgroup label="Types">{% for t in types %}<option value="type:{{ t.id }}">{{ t.emoji }} {{ t.name }}</option>{% endfor %}</optgroup>
+          {% if cat_paths %}<optgroup label="Kept categories">{% for r in cat_paths %}<option value="cat:{{ r.id }}">{% for p in r.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</optgroup>{% endif %}
+        </select>
+        <select name="minutes" aria-label="How much" data-day="{{ choices.goal_day|join(',') }}" data-week="{{ choices.goal_week|join(',') }}" data-default="180">
+          {% for m in choices.goal_week %}<option value="{{ m }}" {% if m == 180 %}selected{% endif %}>{{ min_labels([m])[m] }}</option>{% endfor %}
+        </select>
+        <select name="per" aria-label="Per"><option value="week">a week</option><option value="day">a day</option></select>
+        <button class="btn"><svg><use href="#i-plus"/></svg>Add</button>
+      </span>
+    </form>
+    <div class="setting preview-row">
+      <span class="label"><strong>Try the budget card</strong><span>How it looks past a budget at each level. Nothing is saved.</span></span>
+      <span class="preview-btns">
+        <button type="button" class="btn" data-preview="budget" data-level="gentle">Gentle</button>
+        <button type="button" class="btn" data-preview="budget" data-level="firm">Firm</button>
+        <button type="button" class="btn" data-preview="budget" data-level="strict">Strict</button>
+      </span>
+    </div>
+  </div>
 
   <div class="panel" id="types">
     <h3>Video types</h3>
@@ -215,9 +297,22 @@ document.getElementById('theme').addEventListener('change', e => {
   else document.documentElement.setAttribute('data-theme', v);
 });
 // Preview the break and bedtime reminders with the choices on screen (nothing is saved or counted).
+// Budgets and goals: the "how much" list depends on "a day" or "a week".
+document.querySelectorAll('.budget-add').forEach(f => {
+  const mins = f.querySelector('[name=minutes]'), per = f.querySelector('[name=per]');
+  const label = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
+  per.addEventListener('change', () => {
+    const list = mins.dataset[per.value].split(',').map(Number), old = +mins.value;
+    const pick = list.includes(old) ? old : list.reduce((a, b) => Math.abs(b - (per.value === 'week' ? old * 5 : old / 5)) < Math.abs(a - (per.value === 'week' ? old * 5 : old / 5)) ? b : a);
+    mins.innerHTML = list.map(m => `<option value="${m}"${m === pick ? ' selected' : ''}>${label(m)}</option>`).join('');
+  });
+});
+const firstBudget = {{ (status.budgets[0] if status.budgets else {"name": "Fun", "emoji": "🍿", "minutes": 45, "per": "day", "kind": "type", "period": "today"})|tojson }};
 document.querySelectorAll('[data-preview]').forEach(b => b.addEventListener('click', () => {
   const f = document.getElementById('settings-form');
+  const allowed = [...f.querySelectorAll('[name=strict_allowed]:checked')].map(c => c.nextElementSibling.textContent.trim());
   previewReminder(b.dataset.preview, {
+    level: b.dataset.level, budget: firstBudget, allowed,
     dayStrict: f.strictness_day.value, nightStrict: f.strictness_night.value,
     breakMinutes: +f.break_minutes.value, away: +f.break_away_minutes.value,
     start: f.bedtime_start.value, end: f.bedtime_end.value, warn: +f.bedtime_warn_minutes.value || 15,

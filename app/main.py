@@ -163,6 +163,15 @@ def _fmt_dur(secs) -> str:
 templates.env.filters["dur"] = _fmt_dur
 
 
+def _fmt_limit(secs) -> str:
+    """A budget or goal amount: 45m, 3h, 1h 30m."""
+    m = int((secs or 0) // 60)
+    return f"{m // 60}h" + (f" {m % 60}m" if m % 60 else "") if m >= 60 else f"{m}m"
+
+
+templates.env.filters["limit"] = _fmt_limit
+
+
 def _min_labels(options, suffix: str = "") -> dict:
     """[30, 90] -> {30: "30 min", 90: "1 h 30 min"} for the Settings drop-downs."""
     return {o: (f"{o} min" if o < 60 else f"{o // 60} h" + (f" {o % 60} min" if o % 60 else "")) + suffix for o in options}
@@ -319,7 +328,9 @@ async def feed_status(request: Request):
     fav = bool(body.get("fav"))
     ids = {c["id"] for c in channel_store.all()}
     fav_new = 0 if fav else _favourites_new(ids)
-    if fav:
+    if tf := _type_channels(str(body.get("type") or "")):
+        ids &= tf["ids"]
+    elif fav:
         ids, shorts = ids & favourites.ids(), True
     view, _ = youtube.merge_feed(_feed["per_channel"], ids, shorts, max(len(shown), FIRST_BATCH))
     new = [v for v in view if v["id"] not in shown]
@@ -337,6 +348,14 @@ async def feed_status(request: Request):
     }
 
 
+def _type_channels(tid: str) -> dict | None:
+    """{"type", "ids"} for the feed filter ?type=<type id>, or None."""
+    t = video_types.get(tid) if tid else usage_mod.UNSORTED
+    if not t["id"]:
+        return None
+    return {"type": t, "ids": {cid for cid, v in video_types.channels.items() if v == t["id"]}}
+
+
 def _favourite_videos(subscribed: set[str]) -> list[dict]:
     """Every known video (Shorts too) from favourite channels that are still in the feed."""
     return [v for cid in subscribed & favourites.ids() for v in _feed["per_channel"].get(cid, [])]
@@ -347,7 +366,7 @@ def _favourites_new(subscribed: set[str]) -> int:
 
 
 @app.get("/", response_class=HTMLResponse)
-async def feed_page(request: Request, shorts: bool | None = None, fav: bool | None = None, review: str = ""):
+async def feed_page(request: Request, shorts: bool | None = None, fav: bool | None = None, review: str = "", type: str = ""):
     if not _logged_in(request):
         return _login_redirect()
     channels = channel_store.all()
@@ -356,11 +375,17 @@ async def feed_page(request: Request, shorts: bool | None = None, fav: bool | No
     if _feed["loaded_at"] is None and not _feed["running"]:
         _spawn(_refresh_feed())
     ids = {c["id"] for c in channels}
+    # Only channels of one video type (from "What are you here for?" → "Learn something"). Not remembered.
+    type_filter = _type_channels(type)
     # Favourites only, or everything? Picking Videos / + Shorts / Favourites is remembered,
     # so the feed opens the same way next time (on any device).
-    if fav is None:
-        fav = False if shorts is not None else favourites.view_on
-    favourites.set_view(fav)
+    if type_filter:
+        fav = False
+        ids &= type_filter["ids"]
+    else:
+        if fav is None:
+            fav = False if shorts is not None else favourites.view_on
+        favourites.set_view(fav)
     if shorts is None:
         shorts = settings["show_shorts"]
     fav_count = len(ids & favourites.ids())
@@ -399,6 +424,7 @@ async def feed_page(request: Request, shorts: bool | None = None, fav: bool | No
             "error": "Couldn't reach YouTube for any channel. Check the NAS's internet connection." if all_failed else None,
             "review": _weekly_review(preview=review == "preview"),
             "caught_mark": int(caught_mark),
+            "type_filter": type_filter,
         },
     )
 
@@ -452,13 +478,15 @@ MAX_BATCH = 60
 @app.get("/api/feed/more", response_class=HTMLResponse)
 async def feed_more(
     request: Request, after_published: str, after_id: str, limit: int = 36, shorts: bool = False, prev_day: str = "",
-    fav: bool = False,
+    fav: bool = False, type: str = "",
 ):
     """The next batch of older videos, as ready-to-insert cards."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     ids = {c["id"] for c in channel_store.all()}
-    if fav:
+    if tf := _type_channels(type):
+        ids &= tf["ids"]
+    elif fav:
         ids, shorts = ids & favourites.ids(), True
     videos, has_more = youtube.feed_items(
         _feed["per_channel"], ids, shorts, max(1, min(MAX_BATCH, limit)), (after_published, after_id)
@@ -1164,7 +1192,8 @@ async def watch_page(request: Request, job_id: str):
     return templates.TemplateResponse(
         request, "watch.html",
         {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
-         "filed": _keep_state(job)["filed"], "types": video_types.all(), **_video_type_info(job)},
+         "filed": _keep_state(job)["filed"], "types": video_types.all(), **_video_type_info(job),
+         "worth_ask": bool(settings["worth_it"]) and job["video_id"] not in usage.ratings},
     )
 
 
@@ -1240,7 +1269,13 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "break_away_minutes": settings_mod.BREAK_AWAY_CHOICES,
             "nudge_minutes": settings_mod.NUDGE_CHOICES,
             "bedtime_warn_minutes": settings_mod.BEDTIME_WARN_CHOICES,
+            "budget_day": settings_mod.BUDGET_DAY_CHOICES,
+            "budget_week": settings_mod.BUDGET_WEEK_CHOICES,
+            "goal_day": settings_mod.GOAL_DAY_CHOICES,
+            "goal_week": settings_mod.GOAL_WEEK_CHOICES,
         },
+        "status": _budget_status(),
+        "cat_paths": categories.all_paths(),
         "about": {
             "app_version": APP_VERSION,
             "ytdlp_version": yt_dlp.version.__version__,
@@ -1297,6 +1332,9 @@ async def save_settings(
     strictness_night: str = Form("firm"),
     nudge_minutes: str = Form("20"),
     weekly_review: str = Form(""),
+    strict_allowed: list[str] = Form([]),
+    worth_it: str = Form(""),
+    intention: str = Form("off"),
 ):
     if not _logged_in(request):
         return _login_redirect()
@@ -1324,6 +1362,9 @@ async def save_settings(
         "strictness_night": strictness_night if strictness_night in settings_mod.STRICTNESS else cur["strictness_night"],
         "nudge_minutes": _pick(nudge_minutes, settings_mod.NUDGE_CHOICES, cur["nudge_minutes"]),
         "weekly_review": weekly_review == "on",
+        "strict_allowed": [t["id"] for t in video_types.all() if t["id"] in set(strict_allowed)],
+        "worth_it": worth_it == "on",
+        "intention": intention if intention in settings_mod.INTENTION_CHOICES else cur["intention"],
     }
     if new["cleanup_enabled"] and not cur["cleanup_enabled"]:
         # Switched back on: give every Watch once video a fresh clock instead of deleting a backlog at once.
@@ -1393,14 +1434,29 @@ async def usage_beat(request: Request):
 
 
 @app.get("/api/reminders")
-async def reminders_state(request: Request, job: str = ""):
-    """What the page should show now: a break card, the bedtime screen or the wind-down banner."""
+async def reminders_state(request: Request, job: str = "", page: str = "", ask: int = 0):
+    """What the page should show now: a break card, the bedtime screen, the wind-down banner,
+    a budget card, the relax timer, or "What are you here for?" (ask=1 on pages where it may show)."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     out = reminders.state(job[:40])
     out["today"] = _fmt_dur(usage.today_seconds())
     if out["nudge"]["due"]:
         out["nudge"].update(_nudge_target())
+    out.update(await asyncio.to_thread(_mindful_extras, job[:40], page, bool(ask)))
+    return out
+
+
+def _mindful_extras(job_id: str, page: str, ask: bool) -> dict:
+    status = _budget_status()
+    j = download_manager.get(job_id) if job_id else None
+    allowed = _allowed_types()
+    out = {"level": status["level"], "budget": _budget_check(status, j, page),
+           "allowed": [f"{t['emoji']} {t['name']}".strip() for t in allowed],
+           "job_allowed": bool(j) and _job_type(j)["id"] in {t["id"] for t in allowed}}
+    if ask and reminders.intent_should_ask(settings["intention"], usage.last_active):
+        reminders.intent_asked()
+        out["ask"] = {"options": _intent_options()}
     return out
 
 
@@ -1447,6 +1503,7 @@ async def reminders_action(request: Request, which: str):
         return JSONResponse({"error": "unknown"}, status_code=404)
     out = reminders.state(job)
     out["today"] = _fmt_dur(usage.today_seconds())
+    out.update(await asyncio.to_thread(_mindful_extras, job, str(body.get("page") or ""), False))
     return out
 
 
@@ -1624,7 +1681,7 @@ async def your_time(request: Request, view: str = "today", back: int = 0):
         s["compare"] = _compare(s["total"], sum(prev) / len(prev), "your average day") if prev else ""
         s["max_hour"] = max(s["hours"]) or 1
         title = "Today" if not back else "Yesterday" if back == 1 else day.strftime("%A %-d %b")
-        ctx.update(s=s, title=title, weekday=day.strftime("%A"), is_now=not back)
+        ctx.update(s=s, title=title, weekday=day.strftime("%A"), is_now=not back, worth=_worth_summary(day, day))
     else:
         monday = today - timedelta(days=today.weekday() + 7 * back)
         dates = [monday + timedelta(days=i) for i in range(7)]
@@ -1650,7 +1707,10 @@ async def your_time(request: Request, view: str = "today", back: int = 0):
         end = dates[-1]
         title = "This week" if not back else "Last week" if back == 1 else f"{monday.strftime('%-d %b')} – {end.strftime('%-d %b')}"
         ctx.update(s=s, title=title, range_label=f"{monday.strftime('%-d')}–{end.strftime('%-d %b %Y')}" if monday.month == end.month
-                   else f"{monday.strftime('%-d %b')} – {end.strftime('%-d %b %Y')}", is_now=not back)
+                   else f"{monday.strftime('%-d %b')} – {end.strftime('%-d %b %Y')}", is_now=not back,
+                   worth=_worth_summary(monday, end))
+    if not back:
+        ctx["status"] = await asyncio.to_thread(_budget_status)
     return templates.TemplateResponse(request, "time.html", ctx)
 
 
@@ -1753,6 +1813,7 @@ def _weekly_review(preview: bool = False) -> dict | None:
     segs = [{**g, "pct": round(100 * g["secs"] / total)} for g in s["segments"]]
     top = next((c for c in s["channels"] if c["secs"] >= 60), None)
     return {
+        "goal_rows": _review_goal_rows(dates, per_day), "worth": _worth_summary(dates[0], dates[-1]),
         "week": monday.isoformat(), "preview": preview, "so_far": so_far,
         "range": f"{dates[0].strftime('%-d %b')} – {dates[-1].strftime('%-d %b')}",
         "total": s["total"], "change": change, "down": diff < 0 and bool(change) and abs(diff) >= 5,
@@ -1762,6 +1823,35 @@ def _weekly_review(preview: bool = False) -> dict | None:
         "top": top, "back": 0 if so_far else 1,
         "suggestion": _suggestion(s, nights - off),
     }
+
+
+def _review_goal_rows(dates: list, per_day: list) -> list[dict]:
+    """Budgets and goals for the weekly review: a week's total against a weekly one, and on how
+    many days a daily one was kept (budget) or met (goal)."""
+    labels = _yt_labels()
+    whole = _spending(per_day, labels)
+    first = min(usage.days) if usage.days else "9999"
+    tracked = [_spending([raw], labels) for d, raw in zip(dates, per_day) if first <= d.isoformat() and d <= usage.today()]
+    rows = []
+    for table, is_goal in (("budgets", False), ("goals", True)):
+        for x in settings[table]:
+            t = _target(x["what"])
+            if not t:
+                continue
+            limit = x["minutes"] * 60
+            if x["per"] == "week":
+                used = _used(x["what"], whole)
+                ok = used >= limit if is_goal else used <= limit
+                val = f"{_fmt_dur(used)} of {_fmt_limit(limit)}"
+            elif tracked:
+                n = sum((_used(x["what"], d) >= limit) if is_goal else (_used(x["what"], d) <= limit) for d in tracked)
+                ok = n == len(tracked)
+                val = f"{'met' if is_goal else 'kept'} on {n} of {len(tracked)} day{'s' if len(tracked) != 1 else ''}"
+            else:
+                continue
+            rows.append({"emoji": t["emoji"] or ("🎯" if is_goal else "⏳"), "ok": ok, "val": val,
+                         "text": f"{t['name']} {'goal' if is_goal else 'budget'}"})
+    return rows
 
 
 @app.post("/api/review")
@@ -1818,3 +1908,329 @@ async def delete_type(request: Request, tid: str):
     n = video_types.remove(tid)
     extra = (" Its channel is Unsorted again." if n == 1 else f" Its {n} channels are Unsorted again.") if n else ""
     return _types_back(msg=f"Removed the type {t['name']}.{extra}")
+
+
+# ---------------------------------------------------------------- mindful use: budgets, goals, worth it, intention
+#
+# Budgets are limits ("Fun under 45 min a day"), goals are targets ("3 h a week of Guitar").
+# Both live in settings.json and are measured from usage.json, by the same video types as Your time.
+# What happens past a budget depends on how strict it is right now (day or bedtime level):
+#   Gentle = a card you can dismiss, Firm = a full-screen pause where more time needs a 3-second hold,
+#   Strict = videos of that type won't play until tomorrow (or next week); the types picked under
+#   "Strict still plays" (Learn and Hobby to start with) are exempt from the overall budget and bedtime.
+
+BUDGET_WHATS = ("scroll", "total")
+RELAX_MINUTES = 30
+
+
+def _yt_labels() -> dict[str, str]:
+    """YouTube's category label per downloaded (or recently deleted) video, for the type guess."""
+    labels = {d["video_id"]: d.get("yt_category") or "" for d in download_manager.recently_deleted()}
+    labels.update({j["video_id"]: j.get("yt_category") or "" for j in download_manager.list()})
+    return labels
+
+
+def _target(what: str) -> dict | None:
+    """What a budget or goal measures, for display. None when its type or category no longer exists."""
+    if what == "scroll":
+        return {"name": "Scrolling the feed", "emoji": "📜", "color": "var(--scroll)", "kind": "scroll"}
+    if what == "total":
+        return {"name": "All time in the app", "emoji": "⏱", "color": "var(--accent)", "kind": "total"}
+    kind, _, key = what.partition(":")
+    if kind == "type":
+        t = video_types.get(key)
+        return {"name": t["name"], "emoji": t["emoji"], "color": t["color"], "kind": "type", "type_id": key} if t["id"] else None
+    if kind == "cat":
+        c = categories.get(key)
+        if not c:
+            return None
+        t, _src = _category_type(key)
+        return {"name": c["name"], "emoji": c.get("emoji") or "📁", "color": t["color"] if t["id"] else "#2e9d58",
+                "kind": "cat", "cat_id": key}
+    return None
+
+
+def _spending(days: list[dict], labels: dict) -> dict:
+    """Seconds per budget/goal key over some usage days: "scroll", "total", "type:<id>",
+    plus "_videos" (seconds per video, for categories)."""
+    out: dict = {"scroll": 0.0, "total": 0.0, "_videos": {}}
+    for d in days:
+        out["scroll"] += d["scroll"]
+        out["total"] += d["watch"] + d["scroll"]
+        for vid, v in d["videos"].items():
+            cid = v.get("cid") or _channel_id_for(v.get("ch") or "")
+            tid = _video_type(vid, cid, labels.get(vid) or v.get("yc") or "")["type"]["id"]
+            out["type:" + tid] = out.get("type:" + tid, 0) + v["s"]
+            out["_videos"][vid] = out["_videos"].get(vid, 0) + v["s"]
+    return out
+
+
+def _used(what: str, spent: dict) -> float:
+    if what.startswith("cat:"):
+        sub = categories.subtree(what[4:])
+        return sum(s for vid, s in spent["_videos"].items() if sub.intersection(categories.of_video(vid)))
+    return spent.get(what, 0)
+
+
+_spend_cache: dict = {"key": "", "at": 0.0, "day": None, "week": None}
+
+
+def _period_spending() -> tuple[dict, dict]:
+    """Today's and this week's (Monday to today) spending, cached for a few seconds because every
+    open page asks every 30 seconds."""
+    from datetime import timedelta
+
+    today = usage.today()
+    if _spend_cache["key"] == today.isoformat() and time.time() - _spend_cache["at"] < 10:
+        return _spend_cache["day"], _spend_cache["week"]
+    labels = _yt_labels()
+    monday = today - timedelta(days=today.weekday())
+    day = _spending([usage.get(today) or EMPTY_DAY], labels)
+    week = _spending([usage.get(monday + timedelta(days=i)) or EMPTY_DAY for i in range(today.weekday() + 1)], labels)
+    _spend_cache.update(key=today.isoformat(), at=time.time(), day=day, week=week)
+    return day, week
+
+
+def _period_word(per: str) -> str:
+    return "this week" if per == "week" else "today"
+
+
+def _budget_status() -> dict:
+    """Every budget and goal with how far along it is right now."""
+    from datetime import timedelta
+
+    day, week = _period_spending()
+    today = usage.today()
+    monday = today - timedelta(days=today.weekday())
+    budgets, goals = [], []
+    for b in settings["budgets"]:
+        t = _target(b["what"])
+        if not t:
+            continue
+        spent = week if b["per"] == "week" else day
+        used, limit = _used(b["what"], spent), b["minutes"] * 60
+        key = f"{b['id']}@{(monday if b['per'] == 'week' else today).isoformat()}"
+        extra = reminders.budget_extra(key)
+        budgets.append({**b, **t, "used": used, "limit": limit, "key": key, "extra": extra,
+                        "left": max(0, limit - used), "pct": min(100, round(100 * used / limit)) if limit else 0,
+                        "over": used >= limit, "near": used >= 0.8 * limit, "past_extra": used >= limit + extra,
+                        "period": _period_word(b["per"])})
+    for g in settings["goals"]:
+        t = _target(g["what"])
+        if not t:
+            continue
+        spent = week if g["per"] == "week" else day
+        used, target = _used(g["what"], spent), g["minutes"] * 60
+        goals.append({**g, **t, "used": used, "target": target, "pct": min(100, round(100 * used / target)) if target else 0,
+                      "done": used >= target, "period": _period_word(g["per"])})
+    level = "over" if any(b["over"] for b in budgets) else "near" if any(b["near"] for b in budgets) else ""
+    return {"budgets": budgets, "goals": goals, "level": level}
+
+
+def _allowed_types() -> list[dict]:
+    """The types that still play in Strict mode."""
+    return [t for t in video_types.all() if t["id"] in set(settings["strict_allowed"] or [])]
+
+
+def _job_type(job: dict) -> dict:
+    cid = job.get("channel_id") or _channel_id_for(job.get("channel") or "")
+    return _video_type(job["video_id"], cid, job.get("yt_category") or "")["type"]
+
+
+def _budget_check(status: dict, job: dict | None, page: str) -> dict:
+    """Is a budget card due on this page? On the player: the budget of the video's type, or the
+    overall one. On the feed or a channel page: the scrolling budget, or the overall one."""
+    level = reminders.strictness()
+    allowed = {t["id"] for t in _allowed_types()}
+    vtype = _job_type(job) if job else None
+    whats = ["type:" + vtype["id"], "total"] if vtype else ["scroll", "total"] if page == "scroll" else []
+    for b in status["budgets"]:
+        if b["what"] not in whats or not b["over"]:
+            continue
+        exempt = b["what"] == "total" and vtype is not None and vtype["id"] in allowed
+        if exempt:
+            continue
+        block = level == "strict"
+        if block or b["past_extra"]:
+            return {"due": True, "block": block, "strict": level, "id": b["id"], "key": b["key"], "what": b["what"],
+                    "kind": b["kind"], "name": b["name"], "emoji": b["emoji"], "per": b["per"], "period": b["period"],
+                    "used": round(b["used"] / 60), "limit": b["minutes"], "more": reminders_mod.BUDGET_MORE_MINUTES,
+                    "asks": reminders.budget_asks()}
+    return {"due": False}
+
+
+def _intent_options() -> list[dict]:
+    """The choices on "What are you here for?"."""
+    status = _budget_status()
+    opts = []
+    goal_whats = set()
+    for g in status["goals"][:2]:
+        goal_whats.add(g["what"])
+        if g["kind"] == "cat":
+            href, how = f"/downloads?cat={g['cat_id']}", "opens the category"
+        else:
+            href, how = f"/?type={g['type_id']}", f"feed shows only {g['name']} channels"
+        opts.append({"kind": "goal", "id": g["id"], "emoji": g["emoji"] or "🎯", "color": g["color"],
+                     "title": f"Work on {g['name']}", "href": href,
+                     "sub": (f"done {g['period']} ✓" if g["done"] else f"{_fmt_dur(g['used'])} of {_fmt_limit(g['target'])} {g['period']}") + f" · {how}"})
+    done = [j for j in download_manager.list() if j["status"] == "done"]
+    if any(j.get("kept") and (j.get("position") or 0) > 0 and not j.get("watched") for j in done):
+        opts.append({"kind": "continue", "emoji": "▶️", "color": "var(--accent)", "title": "Continue watching",
+                     "sub": "opens your Keep list", "href": "/downloads?tab=keep"})
+    learn = video_types.get("learn")
+    if learn["id"] and "type:learn" not in goal_whats and "learn" in video_types.channels.values():
+        opts.append({"kind": "learn", "emoji": learn["emoji"], "color": learn["color"], "title": "Learn something",
+                     "sub": f"feed shows only {learn['name']} channels", "href": "/?type=learn"})
+    fun = video_types.get("fun")
+    left = next((b for b in status["budgets"] if b["what"] == "type:fun"), None)
+    opts.append({"kind": "relax", "emoji": fun["emoji"] or "🍿", "color": fun["color"] if fun["id"] else "#d0427f",
+                 "title": "Relax for a bit", "href": "",
+                 "sub": f"starts a {RELAX_MINUTES} min timer" + ((f" · {_fmt_dur(left['left'])} of {fun['name']} left {left['period']}"
+                                                                    if left["left"] >= 60 else f" · {fun['name']} budget used up {left['period']}") if left else "")})
+    opts.append({"kind": "check", "emoji": "👀", "color": "#8e8e99", "title": "Just checking what's new", "href": "/",
+                 "sub": f"the feed, then a nudge after {reminders_mod.CHECK_NUDGE_MINUTES} min of scrolling"})
+    return opts
+
+
+@app.get("/api/intent/options")
+async def intent_options(request: Request):
+    """For the Settings preview of "What are you here for?" (asks nothing, saves nothing)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    return {"options": _intent_options()}
+
+
+@app.post("/api/intent")
+async def intent_pick(request: Request):
+    """{kind, id?}: what you picked on "What are you here for?". Returns where to go."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    kind, oid = str(body.get("kind") or ""), str(body.get("id") or "")
+    opt = next((o for o in _intent_options() if o["kind"] == kind and (kind != "goal" or o.get("id") == oid)), None)
+    if not opt:  # Skip, or an option that's gone
+        await asyncio.to_thread(reminders.intent_asked)
+        return {"href": ""}
+    await asyncio.to_thread(reminders.set_intent, kind, opt["title"], RELAX_MINUTES if kind == "relax" else 0)
+    return {"href": opt["href"], "minutes": RELAX_MINUTES if kind == "relax" else 0}
+
+
+@app.post("/api/intent/timer")
+async def intent_timer(request: Request):
+    """The relax timer ran out: {action: "more" | "done"}."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    await asyncio.to_thread(reminders.intent_action, str((await _json_body(request)).get("action") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/budget")
+async def budget_action(request: Request):
+    """Budget card: {action: "more", job?, page?}: 15 more minutes past the budget (not in Strict)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    if str(body.get("action")) != "more" or reminders.strictness() == "strict":
+        return {"ok": False}
+    job = download_manager.get(str(body.get("job") or "")[:40])
+    check = _budget_check(_budget_status(), job, str(body.get("page") or ""))
+    if check["due"]:
+        b = next(b for b in _budget_status()["budgets"] if b["id"] == check["id"])
+        await asyncio.to_thread(reminders.budget_more, b["key"], b["used"], b["limit"])
+    return {"ok": True}
+
+
+@app.post("/api/worth")
+async def worth_it(request: Request):
+    """"Was it worth it?" after a video ends: {job, r: 1 worth it | -1 meh | 0 skip}."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    job = download_manager.get(str(body.get("job") or "")[:40])
+    if not job:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    try:
+        r = int(body.get("r") or 0)
+    except (TypeError, ValueError):
+        r = 0
+    cid = job.get("channel_id") or _channel_id_for(job.get("channel") or "")
+    await asyncio.to_thread(usage.rate, job["video_id"], r, cid, job.get("channel") or "", job.get("title") or "")
+    return {"ok": True}
+
+
+def _worth_summary(first, last) -> dict:
+    """Worth it vs. Meh over some days, and the channels most often rated Meh."""
+    names = {c["id"]: c.get("title", "") for c in channel_store.all()}
+    rows = usage.ratings_between(first, last)
+    meh: dict[str, dict] = {}
+    for r in rows:
+        if r["r"] < 0:
+            key = r.get("cid") or "?" + (r.get("ch") or "")
+            e = meh.setdefault(key, {"cid": r.get("cid") or "", "name": names.get(r.get("cid") or "") or r.get("ch") or "Unknown channel", "n": 0})
+            e["n"] += 1
+    return {"up": sum(1 for r in rows if r["r"] > 0), "down": sum(1 for r in rows if r["r"] < 0),
+            "meh": sorted(meh.values(), key=lambda e: -e["n"])[:3]}
+
+
+# ---- Settings: add and remove budgets and goals
+
+
+def _budgets_back(msg: str = "", err: str = "") -> RedirectResponse:
+    q = urlencode({k: v for k, v in (("msg", msg), ("err", err)) if v})
+    return RedirectResponse("/settings" + ("?" + q if q else "") + "#budgets", status_code=303)
+
+
+def _new_item(table: str, what: str, minutes: str, per: str) -> str:
+    per = "week" if per == "week" else "day"
+    if table == "budgets":
+        choices = settings_mod.BUDGET_WEEK_CHOICES if per == "week" else settings_mod.BUDGET_DAY_CHOICES
+        ok = what in BUDGET_WHATS or what.startswith("type:")
+    else:
+        choices = settings_mod.GOAL_WEEK_CHOICES if per == "week" else settings_mod.GOAL_DAY_CHOICES
+        ok = what.startswith("type:") or what.startswith("cat:")
+    t = _target(what) if ok else None
+    if not t:
+        return "Pick what it's for."
+    mins = _pick(minutes, choices, None)
+    if mins is None:
+        return "Pick how much time."
+    items = [dict(x) for x in settings[table] if not (x["what"] == what and x["per"] == per)]  # one per thing and period
+    if len(items) >= 12:
+        return "That's plenty already: remove one first."
+    items.append({"id": secrets.token_hex(4), "what": what, "minutes": mins, "per": per})
+    settings.update({table: items})
+    _spend_cache["at"] = 0
+    return ""
+
+
+@app.post("/budgets/add")
+async def add_budget(request: Request, what: str = Form(""), minutes: str = Form(""), per: str = Form("day")):
+    if not _logged_in(request):
+        return _login_redirect()
+    err = _new_item("budgets", what, minutes, per)
+    return _budgets_back(err=err) if err else _budgets_back(msg="Budget added.")
+
+
+@app.post("/goals/add")
+async def add_goal(request: Request, what: str = Form(""), minutes: str = Form(""), per: str = Form("week")):
+    if not _logged_in(request):
+        return _login_redirect()
+    err = _new_item("goals", what, minutes, per)
+    return _budgets_back(err=err) if err else _budgets_back(msg="Goal added.")
+
+
+@app.post("/budgets/{item_id}/delete")
+async def delete_budget(request: Request, item_id: str):
+    return _remove_item(request, "budgets", item_id)
+
+
+@app.post("/goals/{item_id}/delete")
+async def delete_goal(request: Request, item_id: str):
+    return _remove_item(request, "goals", item_id)
+
+
+def _remove_item(request: Request, table: str, item_id: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    settings.update({table: [dict(x) for x in settings[table] if x["id"] != item_id]})
+    return _budgets_back(msg="Budget removed." if table == "budgets" else "Goal removed.")
