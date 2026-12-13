@@ -1150,3 +1150,30 @@ html.rem-open, html.rem-open body { overflow: hidden; }
 /* The search box sits right above the Watch once | Library switch on both halves. */
 .dl-search ~ #dl-body > .keep-tabs { margin-top: 2px; }
 .btn-keep { white-space: nowrap; }
+
+/* ---------- practice tools (speed + A–B loop) under the player ---------- */
+.practice { margin-top: 10px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); }
+.practice summary { display: flex; align-items: center; gap: 8px; padding: 10px 14px; cursor: pointer; list-style: none; user-select: none; }
+.practice summary::-webkit-details-marker { display: none; }
+.practice-title { font-weight: 600; }
+.practice-badges { display: inline-flex; gap: 6px; margin-left: auto; }
+.practice-badges .chip { color: var(--accent); background: var(--accent-soft); }
+.practice-chev { width: 18px; height: 18px; color: var(--muted); transition: transform .15s; flex-shrink: 0; }
+.practice[open] .practice-chev { transform: rotate(90deg); }
+.practice-body { padding: 0 14px 12px; }
+.practice-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.practice-label { width: 48px; font-weight: 600; font-size: .88rem; color: var(--muted); }
+.practice-ctrls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.practice-ctrls button { padding: 0 12px; min-width: 44px; font-variant-numeric: tabular-nums; }
+.practice-rate { min-width: 58px; text-align: center; font-weight: 700; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.practice-slider { flex: 1 1 220px; min-width: 160px; accent-color: var(--accent); }
+.practice-ramp { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; }
+.practice-ramp select { min-height: 34px; padding: 4px 30px 4px 10px; }
+.practice-hint { margin: 6px 0 0; }
+@media (max-width: 720px) {
+  .practice-label { width: 100%; }
+  .practice-slider { flex-basis: 100%; }
+  .practice-ctrls { gap: 5px; }
+  .practice-ctrls button { min-width: 40px; padding: 0 9px; }
+  .practice-rate { min-width: 52px; }
+}
