@@ -11,6 +11,42 @@
   <div class="player">
     <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
   </div>
+  <details class="practice" id="practice">
+    <summary><span class="practice-title">🎸 Practice</span><span class="muted small">speed &amp; loop</span><span class="practice-badges"><b class="chip" id="pr-speed-chip" hidden></b><b class="chip" id="pr-loop-chip" hidden>⟳ Loop</b></span><svg class="practice-chev"><use href="#i-chevron"/></svg></summary>
+    <div class="practice-body">
+      <div class="practice-row">
+        <span class="practice-label">Speed</span>
+        <div class="practice-ctrls">
+          <button type="button" data-step="-5">−5</button>
+          <button type="button" data-step="-1">−1</button>
+          <output id="pr-rate" class="practice-rate" aria-live="polite">100%</output>
+          <button type="button" data-step="1">+1</button>
+          <button type="button" data-step="5">+5</button>
+          <button type="button" class="btn-ghost" id="pr-reset">100%</button>
+        </div>
+        <input type="range" id="pr-slider" class="practice-slider" min="25" max="200" step="1" value="100" aria-label="Playback speed in percent">
+      </div>
+      <div class="practice-row">
+        <span class="practice-label">Loop</span>
+        <div class="practice-ctrls">
+          <button type="button" id="pr-a" title="Set the loop start to the current moment">A <span id="pr-a-time">–</span></button>
+          <button type="button" id="pr-b" title="Set the loop end to the current moment">B <span id="pr-b-time">–</span></button>
+          <button type="button" id="pr-loop" aria-pressed="false" disabled>⟳ Loop off</button>
+          <button type="button" class="btn-ghost" id="pr-clear" disabled>Clear</button>
+        </div>
+        <label class="practice-ramp muted small">Each loop
+          <select id="pr-ramp">
+            <option value="0">same speed</option>
+            <option value="1">+1% faster</option>
+            <option value="2">+2% faster</option>
+            <option value="5">+5% faster</option>
+          </select>
+          <span>up to 100%</span>
+        </label>
+      </div>
+      <p class="muted small practice-hint">Play, tap A where the lick starts and B where it ends. It repeats until you turn the loop off. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
+    </div>
+  </details>
   <div class="resume-note" id="resume-note" hidden>
     <span id="resume-text"></span>
     <button type="button" class="btn-ghost" id="start-over">Start over</button>
@@ -196,6 +232,101 @@
   document.getElementById('start-over').addEventListener('click', () => {
     resumeAt = 0; v.currentTime = 0; document.getElementById('resume-note').hidden = true; save(true); v.play();
   });
+})();
+</script>
+<script>
+// Practice tools: exact speed (pitch kept) and an A–B loop. Settings are remembered per video
+// in this browser, so a lick you're working on is still set up next time.
+(function () {
+  const v = document.getElementById('player');
+  const key = 'practice:{{ job.id }}';
+  const $ = id => document.getElementById(id);
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+  const a = () => st.a ?? null, b = () => st.b ?? null;
+  const store = () => { try { localStorage.setItem(key, JSON.stringify(st)); } catch {} };
+  const fmt = t => {
+    const m = Math.floor(t / 60), s = t - m * 60;
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
+  };
+
+  v.preservesPitch = true; v.webkitPreservesPitch = true;  // notes keep their pitch when slowed down
+
+  function setRate(pct) {
+    pct = Math.round(Math.min(200, Math.max(25, pct)));
+    v.defaultPlaybackRate = pct / 100;  // Safari falls back to this after loading
+    v.playbackRate = pct / 100;
+    showRate();
+  }
+  function showRate() {
+    const pct = Math.round(v.playbackRate * 100);
+    $('pr-rate').textContent = pct + '%';
+    $('pr-slider').value = pct;
+    $('pr-speed-chip').textContent = pct + '%';
+    $('pr-speed-chip').hidden = pct === 100;
+    st.rate = pct; store();
+  }
+  // Also follows the browser's own speed menu.
+  v.addEventListener('ratechange', showRate);
+  document.querySelectorAll('.practice [data-step]').forEach(btn =>
+    btn.addEventListener('click', () => setRate(Math.round(v.playbackRate * 100) + Number(btn.dataset.step))));
+  $('pr-slider').addEventListener('input', e => setRate(Number(e.target.value)));
+  $('pr-reset').addEventListener('click', () => setRate(100));
+
+  function showLoop() {
+    $('pr-a-time').textContent = a() === null ? '–' : fmt(a());
+    $('pr-b-time').textContent = b() === null ? '–' : fmt(b());
+    const ready = a() !== null && b() !== null;
+    if (!ready) st.loop = false;
+    $('pr-loop').disabled = !ready;
+    $('pr-loop').setAttribute('aria-pressed', !!st.loop);
+    $('pr-loop').classList.toggle('btn-primary', !!st.loop);
+    $('pr-loop').textContent = st.loop ? '⟳ Loop on' : '⟳ Loop off';
+    $('pr-clear').disabled = a() === null && b() === null;
+    $('pr-loop-chip').hidden = !st.loop;
+    $('pr-ramp').value = String(st.ramp || 0);
+    store();
+    watch();
+  }
+  $('pr-a').addEventListener('click', () => {
+    st.a = v.currentTime;
+    if (b() !== null && b() <= st.a + 0.2) st.b = null;
+    showLoop();
+  });
+  $('pr-b').addEventListener('click', () => {
+    const t = v.currentTime;
+    if (a() === null) st.a = 0;
+    if (t <= st.a + 0.2) { toast('B has to come after A'); return; }
+    st.b = t; st.loop = true;
+    v.currentTime = st.a;  // start the first repeat straight away
+    showLoop();
+  });
+  $('pr-loop').addEventListener('click', () => { st.loop = !st.loop; showLoop(); });
+  $('pr-clear').addEventListener('click', () => { st.a = st.b = null; st.loop = false; showLoop(); });
+  $('pr-ramp').addEventListener('change', e => { st.ramp = Number(e.target.value); store(); });
+
+  // Check many times a second (the video's own time event is too coarse for a short lick).
+  let ticking = false;
+  function tick() {
+    if (!st.loop || v.paused) { ticking = false; return; }
+    if (v.currentTime >= b() || v.ended) {
+      v.currentTime = a();
+      if (st.ramp && v.playbackRate < 1) setRate(Math.min(100, Math.round(v.playbackRate * 100) + st.ramp));
+      if (v.paused) v.play().catch(() => {});
+    }
+    requestAnimationFrame(tick);
+  }
+  function watch() { if (st.loop && !v.paused && !ticking) { ticking = true; requestAnimationFrame(tick); } }
+  v.addEventListener('play', watch);
+  v.addEventListener('ended', () => { if (st.loop) { v.currentTime = a(); v.play().catch(() => {}); } });
+
+  // Open the panel again if you left it open, and apply the remembered speed and loop.
+  const panel = $('practice');
+  if (localStorage.getItem('practice:open') === '1') panel.open = true;
+  panel.addEventListener('toggle', () => { try { localStorage.setItem('practice:open', panel.open ? '1' : '0'); } catch {} });
+  setRate(st.rate || 100);
+  v.addEventListener('loadedmetadata', () => setRate(st.rate || 100));
+  showLoop();
 })();
 </script>
 {% endblock %}
