@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}" {% block usage %}{% endblock %}>
   <svg style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none" aria-hidden="true">
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -55,6 +55,7 @@
         <a href="/channels" class="tab {% if section == 'channels' %}active{% endif %}"><svg><use href="#i-list"/></svg><span>Channels</span></a>
         <a href="/settings" class="tab {% if section == 'settings' %}active{% endif %}"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
       </nav>
+      <a href="/time" id="usage-chip" class="usage-chip{% if section == 'time' %} active{% endif %}" title="Your time today. Tap to see more." aria-label="Your time today"><svg><use href="#i-clock"/></svg><b>{{ usage_today() }}</b><span class="usage-today"> today</span></a>
       <form method="post" action="/logout" class="logout"><button class="icon-btn" title="Log out" aria-label="Log out"><svg><use href="#i-logout"/></svg></button></form>
     </div>
   </header>
@@ -178,6 +179,65 @@
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
       window.addEventListener('pageshow', e => { if (e.persisted) check(); });  // back button on iPhone
       if (document.getElementById('downloads-tab')?.classList.contains('busy') || document.querySelector('.dl-btn.queued')) watchDownloads();
+    })();
+
+    // Your time: while you scroll the feed or a channel (data-usage="scroll") or play a downloaded
+    // video (data-usage="watch"), add up the seconds and send them to the NAS every 15 seconds.
+    // Scrolling only counts while you're actually using the page: it stops after 60 seconds
+    // without a scroll, tap or key, and when the tab is hidden. The ⏱ counter shows today's total.
+    (function () {
+      const chip = document.getElementById('usage-chip');
+      const kind = document.body.dataset.usage, job = document.body.dataset.usageJob || '';
+      const show = t => { if (chip && t) chip.querySelector('b').textContent = t; };
+      async function refresh() {
+        try { const r = await fetch('/api/usage', {cache: 'no-store'}); if (r.ok) show((await r.json()).today); } catch {}
+      }
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+      window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
+
+      // A feed video opened on youtube.com: the time spent there can't be seen, so count the visit.
+      function openedOnYouTube(e) {
+        const a = e.target.closest && e.target.closest('a[href]');
+        if (!a || a.closest('.watch')) return;  // the YouTube button under a downloaded video doesn't count
+        const m = a.href.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})/);
+        if (!m) return;
+        const ch = a.closest('[data-id]')?.querySelector('a[href^="/channel/"]');
+        const cid = ch ? ch.getAttribute('href').split('/')[2] : (document.body.dataset.channel || '');
+        navigator.sendBeacon('/api/usage/youtube', new Blob([JSON.stringify({video: m[1], cid})], {type: 'text/plain'}));
+      }
+      document.addEventListener('click', openedOnYouTube, true);
+      document.addEventListener('auxclick', e => { if (e.button === 1) openedOnYouTube(e); }, true);
+
+      if (!kind) return;
+      let pending = 0, last = Date.now(), lastInput = Date.now();
+      for (const ev of ['scroll', 'wheel', 'touchstart', 'pointerdown', 'pointermove', 'keydown'])
+        window.addEventListener(ev, () => { lastInput = Date.now(); }, {passive: true, capture: true});
+      function active() {
+        if (kind === 'watch') {
+          const v = document.getElementById('player');
+          return v && !v.paused && !v.ended && !v.seeking && v.readyState > 2;
+        }
+        return document.visibilityState === 'visible' && Date.now() - lastInput < 60000;
+      }
+      setInterval(() => {
+        const now = Date.now(), dt = Math.min(now - last, 2000);
+        last = now;
+        if (active()) pending += dt / 1000;
+      }, 1000);
+      async function flush(leaving) {
+        const secs = Math.floor(pending);
+        if (secs < 1) return;
+        pending -= secs;
+        const body = JSON.stringify({kind, secs, job});
+        if (leaving) { navigator.sendBeacon('/api/usage', new Blob([body], {type: 'text/plain'})); return; }
+        try {
+          const r = await fetch('/api/usage', {method: 'POST', headers: {'Content-Type': 'application/json'}, body, keepalive: true});
+          if (r.ok) show((await r.json()).today);
+        } catch {}
+      }
+      setInterval(() => flush(false), 15000);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(true); });
+      window.addEventListener('pagehide', () => flush(true));
     })();
   </script>
   {% block scripts %}{% endblock %}

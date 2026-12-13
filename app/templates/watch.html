@@ -4,6 +4,7 @@
 {% set section = "downloads" %}
 {% block title %}{{ job.title }} · YT Snatcher{% endblock %}
 {% block body_class %}watching{% endblock %}
+{% block usage %}data-usage="watch" data-usage-job="{{ job.id }}"{% endblock %}
 {% block content %}
 <div class="watch">
   <a class="back" href="/downloads"><svg><use href="#i-back"/></svg>Downloads</a>

@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, settings as settings_mod, unsubscribe, youtube
+from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -117,6 +117,22 @@ def _new_downloads(since: float | None = None) -> list[dict]:
 
 
 templates.env.globals["new_downloads"] = lambda: len(_new_downloads())
+
+# Mindful use: time spent in the app, and what kind of videos (see usage.py).
+usage = usage_mod.Usage(DATA_DIR / "usage.json", lambda: youtube.LOCAL_TZ)
+video_types = usage_mod.VideoTypes(DATA_DIR / "video_types.json")
+
+
+def _fmt_dur(secs) -> str:
+    """52m, 1h 05m. Anything above zero but under a minute shows as <1m."""
+    m = int((secs or 0) // 60)
+    if not m:
+        return "<1m" if secs and secs >= 1 else "0m"
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
+templates.env.filters["dur"] = _fmt_dur
+templates.env.globals["usage_today"] = lambda: _fmt_dur(usage.today_seconds())
 
 # In-memory cache of the last feed fetch; refreshed when older than CACHE_SECONDS.
 _feed: dict = {
@@ -486,6 +502,8 @@ async def channel_page(request: Request, cid: str, msg: str = ""):
             "meta": meta,
             "subscribed": bool(subscribed),
             "favourite": favourites.has(cid),
+            "types": video_types.all(),
+            "channel_type": video_types.of_channel(cid),
             "msg": msg,
             "local": _local_summary(cid, title),
             "videos": videos,
@@ -714,7 +732,10 @@ async def add_download(
         return JSONResponse({"error": "login"}, status_code=401)
     if not re.fullmatch(r"[0-9A-Za-z_-]{11}", video_id):
         return JSONResponse({"error": "bad video id"}, status_code=400)
+    already = video_id in download_manager.status_by_video()
     job = download_manager.add(video_id, title[:300], channel[:200], thumbnail[:500])
+    if not already:
+        usage.picked_download()  # a video picked from the feed or a channel page
     if "application/json" in request.headers.get("accept", ""):
         return _job_json(job)
     return RedirectResponse("/downloads", status_code=303)
@@ -1155,6 +1176,8 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
 
     return {
         "s": settings.all(),
+        "types": video_types.all(),
+        "type_counts": {t["id"]: sum(1 for v in video_types.channels.values() if v == t["id"]) for t in video_types.all()},
         "msg": msg,
         "err": err,
         "choices": {
@@ -1260,3 +1283,212 @@ async def change_password(
     await asyncio.to_thread(settings.set_password, new)
     request.session["epoch"] = settings.session_epoch  # stay logged in here
     return back(msg="Password changed. Other devices will need to log in again.")
+
+
+# ---------------------------------------------------------------- mindful use: your time
+
+
+@app.post("/api/usage")
+async def usage_beat(request: Request):
+    """Heartbeat from an open page: {kind: "watch"|"scroll", secs, job?}. Returns today's total."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    kind = body.get("kind")
+    try:
+        secs = float(body.get("secs") or 0)
+    except (TypeError, ValueError):
+        secs = 0
+    video = None
+    if kind == "watch":
+        job = download_manager.get(str(body.get("job") or ""))
+        if not job:
+            kind = None
+        else:
+            video = {"video_id": job["video_id"], "cid": job.get("channel_id") or _channel_id_for(job.get("channel") or ""),
+                     "channel": job.get("channel"), "title": job.get("title"), "watched": job.get("watched")}
+    total = await asyncio.to_thread(usage.add_time, kind, secs, video) if kind in ("watch", "scroll") else usage.today_seconds()
+    return {"today": _fmt_dur(total)}
+
+
+@app.get("/api/usage")
+async def usage_now(request: Request):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    return {"today": _fmt_dur(usage.today_seconds())}
+
+
+@app.post("/api/usage/youtube")
+async def usage_youtube(request: Request):
+    """A feed video was opened on youtube.com. Only the visit can be counted, not the time there."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    cid = str(body.get("cid") or "")
+    cid = cid if CHANNEL_ID_RE.fullmatch(cid) else ""
+    channel = next((c.get("title", "") for c in channel_store.all() if c["id"] == cid), "") if cid else ""
+    await asyncio.to_thread(usage.opened_on_youtube, str(body.get("video") or "")[:20], cid, channel)
+    return {"ok": True}
+
+
+@app.post("/api/channel-type/{cid}")
+async def set_channel_type(request: Request, cid: str):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    video_types.set_channel(cid, str((await _json_body(request)).get("type") or ""))
+    return {"type": video_types.of_channel(cid)}
+
+
+def _bedtime_hours() -> set[int]:
+    """Hours of the day that fall in bedtime, e.g. 21:00-06:00 -> 21, 22, 23, 0 ... 5."""
+    try:
+        start = int(str(settings["bedtime_start"]).split(":")[0]) % 24
+        end = int(str(settings["bedtime_end"]).split(":")[0]) % 24
+    except (TypeError, ValueError):
+        return set()
+    return {h % 24 for h in range(start, start + ((end - start) % 24 or 24))}
+
+
+def _usage_summary(days: list[dict]) -> dict:
+    """Add up a list of usage days (from usage.json) into what the Your time page shows."""
+    names = {c["id"]: c.get("title", "") for c in channel_store.all()}
+    by_type: dict[str, float] = {}
+    channels: dict[str, dict] = {}
+    cats: dict[str, float] = {}
+    out = {"watch": 0, "scroll": 0, "videos": 0, "finished": 0, "yt": 0, "picks": 0, "sessions": 0, "hours": [0] * 24}
+    for d in days:
+        out["watch"] += d["watch"]
+        out["scroll"] += d["scroll"]
+        out["picks"] += d.get("picks", 0)
+        out["sessions"] += d.get("sessions", 0)
+        out["hours"] = [a + b for a, b in zip(out["hours"], d["hours"])]
+        for vid, v in d["videos"].items():
+            out["videos"] += 1
+            out["finished"] += bool(v.get("done"))
+            cid = v.get("cid") or _channel_id_for(v.get("ch") or "") or "?" + (v.get("ch") or "")
+            tid = video_types.channels.get(cid, "")
+            by_type[tid] = by_type.get(tid, 0) + v["s"]
+            ch = channels.setdefault(cid, {"cid": cid, "name": names.get(cid) or v.get("ch") or "Unknown channel", "secs": 0, "yt": 0})
+            ch["secs"] += v["s"]
+            tops = {categories.path(c)[0]["id"] for c in categories.of_video(vid) if categories.path(c)}
+            for t in tops:
+                cats[t] = cats.get(t, 0) + v["s"]
+        for cid, e in d.get("yt", {}).items():
+            out["yt"] += e["n"]
+            ch = channels.setdefault(cid, {"cid": cid, "name": names.get(cid) or e.get("ch") or "Unknown channel", "secs": 0, "yt": 0})
+            ch["yt"] += e["n"]
+    out["total"] = out["watch"] + out["scroll"]
+    # The coloured bar: each type, then Unsorted, then scrolling the feed.
+    segs = [{**t, "secs": by_type.get(t["id"], 0)} for t in video_types.all()]
+    known = {t["id"] for t in video_types.all()}
+    unsorted = sum(s for tid, s in by_type.items() if tid not in known)
+    segs.append({**usage_mod.UNSORTED, "secs": unsorted})
+    segs.append({"id": "scroll", "emoji": "", "name": "Scrolling the feed", "color": "var(--scroll)", "secs": out["scroll"]})
+    out["segments"] = [s for s in segs if s["secs"] >= 1]
+    for ch in channels.values():
+        ch["type"] = video_types.of_channel(ch["cid"])
+        ch["real"] = bool(CHANNEL_ID_RE.fullmatch(ch["cid"]))
+    out["channels"] = sorted(channels.values(), key=lambda c: (c["secs"], c["yt"]), reverse=True)
+    out["unsorted_channels"] = sum(1 for c in channels.values() if c["real"] and not c["type"]["id"])
+    out["categories"] = sorted(({"cat": categories.get(k), "secs": s} for k, s in cats.items()), key=lambda r: -r["secs"])
+    out["picked"] = out["picks"] + out["yt"]
+    return out
+
+
+EMPTY_DAY = {"watch": 0, "scroll": 0, "hours": [0] * 24, "videos": {}, "yt": {}, "picks": 0, "sessions": 0}
+
+
+def _compare(now_secs: float, before_secs: float, what: str) -> str:
+    diff = (now_secs - before_secs) // 60
+    if not before_secs:
+        return ""
+    if abs(diff) < 1:
+        return f"about the same as {what}"
+    return f"{_fmt_dur(abs(diff) * 60)} {'more' if diff > 0 else 'less'} than {what}"
+
+
+@app.get("/time", response_class=HTMLResponse)
+async def your_time(request: Request, view: str = "today", back: int = 0):
+    if not _logged_in(request):
+        return _login_redirect()
+    from datetime import timedelta
+
+    view = "week" if view == "week" else "today"
+    back = max(0, min(back, 400))
+    today = usage.today()
+    bed = _bedtime_hours()
+    ctx = {"view": view, "back": back, "types": video_types.all(), "bedtime": bed,
+           "bedtime_label": f"{settings['bedtime_start']}–{settings['bedtime_end']}"}
+    if view == "today":
+        day = today - timedelta(days=back)
+        s = _usage_summary([usage.get(day) or EMPTY_DAY])
+        # Compared with the average of the 7 days before it that had any use.
+        prev = [usage.get(day - timedelta(days=i)) for i in range(1, 8)]
+        prev = [p["watch"] + p["scroll"] for p in prev if p and p["watch"] + p["scroll"] >= 60]
+        s["compare"] = _compare(s["total"], sum(prev) / len(prev), "your average day") if prev else ""
+        s["max_hour"] = max(s["hours"]) or 1
+        title = "Today" if not back else "Yesterday" if back == 1 else day.strftime("%A %-d %b")
+        ctx.update(s=s, title=title, weekday=day.strftime("%A"), is_now=not back)
+    else:
+        monday = today - timedelta(days=today.weekday() + 7 * back)
+        dates = [monday + timedelta(days=i) for i in range(7)]
+        per_day = [usage.get(d) or EMPTY_DAY for d in dates]
+        s = _usage_summary(per_day)
+        last = _usage_summary([usage.get(d - timedelta(days=7)) or EMPTY_DAY for d in dates])
+        passed = sum(1 for d in dates if d <= today) or 1
+        s["per_day_avg"] = s["total"] / passed
+        s["compare"] = _compare(s["total"], last["total"], "last week")
+        bars = []
+        for d, raw in zip(dates, per_day):
+            one = _usage_summary([raw])
+            bars.append({"label": d.strftime("%a"), "date": d, "total": one["total"], "segments": one["segments"],
+                         "future": d > today, "back": (today - d).days})
+        s["bars"] = bars
+        s["max_bar"] = max([b["total"] for b in bars] + [60])
+        s["heat"] = [{"label": d.strftime("%a"), "hours": raw["hours"]} for d, raw in zip(dates, per_day)]
+        s["max_cell"] = max([h for row in s["heat"] for h in row["hours"]] + [1])
+        busiest = max(range(24), key=lambda h: s["hours"][h])
+        s["busiest"] = f"{busiest:02d}:00–{(busiest + 1) % 24:02d}:00" if s["hours"][busiest] else ""
+        s["late_nights"] = sum(1 for raw in per_day if any(raw["hours"][h] >= 60 for h in bed))
+        s["per_pick"] = s["scroll"] / s["picked"] if s["picked"] else 0
+        end = dates[-1]
+        title = "This week" if not back else "Last week" if back == 1 else f"{monday.strftime('%-d %b')} – {end.strftime('%-d %b')}"
+        ctx.update(s=s, title=title, range_label=f"{monday.strftime('%-d')}–{end.strftime('%-d %b %Y')}" if monday.month == end.month
+                   else f"{monday.strftime('%-d %b')} – {end.strftime('%-d %b %Y')}", is_now=not back)
+    return templates.TemplateResponse(request, "time.html", ctx)
+
+
+# ---------------------------------------------------------------- video types (Settings)
+
+
+def _types_back(msg: str = "", err: str = "") -> RedirectResponse:
+    q = urlencode({k: v for k, v in (("msg", msg), ("err", err)) if v})
+    return RedirectResponse("/settings" + ("?" + q if q else "") + "#types", status_code=303)
+
+
+@app.post("/types/add")
+async def add_type(request: Request, emoji: str = Form(""), name: str = Form("")):
+    if not _logged_in(request):
+        return _login_redirect()
+    err = video_types.add(emoji, name)
+    return _types_back(err=err) if err else _types_back(msg=f"Added the type {name.strip()}.")
+
+
+@app.post("/types/{tid}/edit")
+async def edit_type(request: Request, tid: str, emoji: str = Form(""), name: str = Form("")):
+    if not _logged_in(request):
+        return _login_redirect()
+    err = video_types.edit(tid, emoji, name)
+    return _types_back(err=err) if err else _types_back(msg="Type renamed.")
+
+
+@app.post("/types/{tid}/delete")
+async def delete_type(request: Request, tid: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    t = video_types.get(tid)
+    n = video_types.remove(tid)
+    extra = (" Its channel is Unsorted again." if n == 1 else f" Its {n} channels are Unsorted again.") if n else ""
+    return _types_back(msg=f"Removed the type {t['name']}.{extra}")
