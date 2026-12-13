@@ -3,8 +3,9 @@
 Everything stays on the NAS, in two files in the data folder:
 - usage.json: per day, seconds spent watching (per video) and scrolling the feed, an hour-by-hour
   split, YouTube links opened from the feed, and videos downloaded from the feed.
-- video_types.json: the list of video types (Learn, Hobby, ... editable in Settings) and which
-  type each channel has.
+- video_types.json: the list of video types (Learn, Hobby, ... editable in Settings), the type you
+  gave a channel, a kept category or a single video, and the table that turns YouTube's own
+  category label ("Education", "Music", ...) into a guessed type.
 
 Pages send a small "heartbeat" every 15 seconds while you're actively using them, so the
 iPhone and the PC add up into one total for the day.
@@ -32,6 +33,20 @@ DEFAULT_TYPES = [
     {"id": "unproductive", "emoji": "🌀", "name": "Unproductive", "color": PALETTE[4]},
 ]
 UNSORTED = {"id": "", "emoji": "", "name": "Unsorted", "color": "#8e8e99"}
+
+# The category labels YouTube lets an uploader pick (yt-dlp reports them in English).
+YT_CATEGORIES = [
+    "Autos & Vehicles", "Comedy", "Education", "Entertainment", "Film & Animation", "Gaming",
+    "Howto & Style", "Music", "News & Politics", "Nonprofits & Activism", "People & Blogs",
+    "Pets & Animals", "Science & Technology", "Sports", "Travel & Events",
+]
+# Starting guesses; anything not listed stays Unsorted until you pick a type for it in Settings.
+DEFAULT_GUESS = {
+    "Education": "learn", "Science & Technology": "learn",
+    "Howto & Style": "hobby",
+    "Music": "music",
+    "Comedy": "fun", "Entertainment": "fun", "Gaming": "fun",
+}
 MAX_TYPES = 12
 MAX_NAME = 30
 
@@ -52,11 +67,19 @@ class VideoTypes:
             data = {}
         self.types: list[dict] = data.get("types") or [dict(t) for t in DEFAULT_TYPES]
         self.channels: dict[str, str] = data.get("channels") or {}
-        if not path.exists():
+        self.categories: dict[str, str] = data.get("categories") or {}  # kept category id -> type
+        self.videos: dict[str, str] = data.get("videos") or {}  # YouTube video id -> type
+        guess = data.get("guess")
+        if guess is None:  # first start with guessing: the default table, limited to types that still exist
+            ids = {t["id"] for t in self.types}
+            guess = {k: v for k, v in DEFAULT_GUESS.items() if v in ids}
+        self.guess: dict[str, str] = guess  # YouTube category label -> type
+        if not path.exists() or "guess" not in data:
             self._save()
 
     def _save(self):
-        _save_json(self.path, {"types": self.types, "channels": self.channels})
+        _save_json(self.path, {"types": self.types, "channels": self.channels, "categories": self.categories,
+                               "videos": self.videos, "guess": self.guess})
 
     def all(self) -> list[dict]:
         return list(self.types)
@@ -74,6 +97,30 @@ class VideoTypes:
             else:
                 self.channels.pop(cid, None)
             self._save()
+
+    def _set(self, table: dict, key: str, tid: str):
+        with self._lock:
+            if tid and any(t["id"] == tid for t in self.types):
+                table[key] = tid
+            else:
+                table.pop(key, None)
+            self._save()
+
+    def set_category(self, cat_id: str, tid: str):
+        self._set(self.categories, cat_id, tid)
+
+    def set_video(self, video_id: str, tid: str):
+        self._set(self.videos, video_id, tid)
+
+    def set_guesses(self, table: dict[str, str]):
+        """Replace the YouTube label -> type table (labels mapped to nothing are left out)."""
+        ids = {t["id"] for t in self.types}
+        with self._lock:
+            self.guess = {k[:60]: v for k, v in table.items() if k and v in ids}
+            self._save()
+
+    def guess_for(self, label: str) -> dict:
+        return self.get(self.guess.get(label or "", ""))
 
     @staticmethod
     def _clean(emoji: str, name: str) -> tuple[str, str]:
@@ -108,12 +155,14 @@ class VideoTypes:
         return ""
 
     def remove(self, tid: str) -> int:
-        """Remove a type. Its channels go back to Unsorted. Returns how many channels had it."""
+        """Remove a type. Its channels, categories, videos and guesses go back to Unsorted.
+        Returns how many channels had it."""
         with self._lock:
             self.types = [t for t in self.types if t["id"] != tid]
             had = [c for c, t in self.channels.items() if t == tid]
-            for c in had:
-                del self.channels[c]
+            for table in (self.channels, self.categories, self.videos, self.guess):
+                for k in [k for k, t in table.items() if t == tid]:
+                    del table[k]
             self._save()
         return len(had)
 
@@ -165,6 +214,8 @@ class Usage:
                     v["s"] += secs
                     v.update(cid=video.get("cid") or "", ch=video.get("channel") or "", t=(video.get("title") or "")[:200],
                              done=bool(video.get("watched")))
+                    if video.get("yc"):
+                        v["yc"] = video["yc"][:60]
                 self._save()
             return int(d["watch"] + d["scroll"])
 

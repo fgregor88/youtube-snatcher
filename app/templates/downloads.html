@@ -239,6 +239,22 @@ document.addEventListener('keep:changed', () => location.replace(HERE + location
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
 })();
 
+// Category page: its video type (sub-categories without their own type inherit it).
+(function () {
+  const sel = document.getElementById('cat-type');
+  if (!sel) return;
+  sel.addEventListener('change', async () => {
+    const opt = sel.selectedOptions[0];
+    try {
+      const r = await fetch('/api/category-type/' + sel.dataset.cat, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({type: sel.value})});
+      if (!r.ok) throw 0;
+      const d = await r.json();
+      sel.style.setProperty('--type-color', d.type.color);
+      toast(sel.value ? `Videos here count as ${opt.textContent.trim()}` : d.type.id ? `Same as ${d.from} again` : 'Type cleared');
+    } catch { toast("Couldn't save the type. Try again."); }
+  });
+})();
+
 // "+ New category" tile: put the cursor in the name box when it opens.
 document.querySelectorAll('details.folder-new').forEach(det => det.addEventListener('toggle', () => {
   if (det.open) det.querySelector('input[name=name]').focus();

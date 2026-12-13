@@ -15,8 +15,8 @@
 </div>
 {%- endmacro %}
 
-{% macro type_tag(t) -%}
-<span class="type-tag" style="--type-color: {{ t.color }}">{% if t.emoji %}{{ t.emoji }} {% endif %}{{ t.name }}</span>
+{% macro type_tag(t, auto=False) -%}
+<span class="type-tag{{ ' auto' if auto }}" style="--type-color: {{ t.color }}">{% if t.emoji %}{{ t.emoji }} {% endif %}{{ t.name }}{% if auto %} · auto{% endif %}</span>
 {%- endmacro %}
 
 {% macro channels_panel(s, heading) %}
@@ -31,9 +31,9 @@
       <div class="time-row-main">
         <div class="time-row-head">
           {% if c.real %}<a href="/channel/{{ c.cid }}" class="time-name">{{ c.name }}</a>{% else %}<span class="time-name">{{ c.name }}</span>{% endif %}
-          {% if c.real %}<a href="/channel/{{ c.cid }}#channel-type" title="Change this channel's type">{{ type_tag(c.type) }}</a>{% endif %}
+          {% if c.real %}<a href="/channel/{{ c.cid }}#channel-type" title="{{ 'Counted automatically (from YouTube’s label or a kept category). Tap to set the channel’s type.' if c.auto else 'Change this channel’s type' }}">{{ type_tag(c.auto or c.type, c.auto) }}</a>{% endif %}
         </div>
-        {% if c.secs %}<div class="meter"><span style="width: {{ (c.secs / top * 100)|round(1) }}%; background: {{ c.type.color }}"></span></div>{% endif %}
+        {% if c.secs %}<div class="meter"><span style="width: {{ (c.secs / top * 100)|round(1) }}%; background: {{ (c.auto or c.type).color }}"></span></div>{% endif %}
         {% if c.yt %}<div class="muted small">Opened on YouTube {{ c.yt }}×</div>{% endif %}
       </div>
       <span class="time-val">{{ c.secs|dur if c.secs else "" }}</span>

@@ -48,6 +48,9 @@ The **⏱** counter in the top bar shows how long you've used the app today, on 
 - Scrolling counts while the Feed or a channel page is on screen and you're scrolling or tapping (it stops after 60 seconds idle or when the tab is hidden). Watching counts while a downloaded video plays.
 - Feed videos open on youtube.com, so only the visit is counted there, not the time.
 - Give a channel a **video type** (Learn, Hobby, Fun, Music, Unproductive) on its page. Add, rename or remove types in Settings.
+- A kept category can have a type too (on its page; sub-categories inherit it), and so can a single video (in the player).
+- Anything without a type is **guessed** from the category label YouTube puts on every video ("Education", "Music", ...). Change that table in Settings. Older downloads get their label fetched slowly in the background.
+- Which type wins: the video's own > its kept category > its channel > the guess > Unsorted.
 - Saved in `/data/usage.json` and `/data/video_types.json`. Nothing leaves the NAS.
 
 ## Keep vs. Watch once
