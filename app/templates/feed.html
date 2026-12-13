@@ -22,6 +22,14 @@
   </div>
 </div>
 
+<form class="search feed-search" role="search" id="feed-search" onsubmit="return false">
+  <svg><use href="#i-search"/></svg>
+  <input type="search" id="feed-q" placeholder="Search {% if type_filter %}these channels{% elif fav %}your favourites{% else %}your feed{% endif %}: titles, channels, descriptions" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search your feed">
+</form>
+<div id="feed-search-head" class="results-head muted small" hidden></div>
+<div class="grid feed-grid" id="feed-results" hidden></div>
+<div class="feed-end" id="feed-search-end" hidden></div>
+<div id="feed-main">
 {% if running and not videos %}
   <div class="notice"><span class="spinner"></span><span>Looking for new videos in your channels… videos appear here as they're found.</span></div>
 {% endif %}
@@ -47,6 +55,7 @@
   <div class="empty"><svg><use href="#i-home"/></svg><h3>No videos yet</h3><p>None of your channels have posted anything recently.</p></div>
 {% endif %}
 
+</div>
 {% if failed %}
 <details class="notice small muted" style="margin-top:32px"><summary>{{ failed|length }} channel{{ "s" if failed|length != 1 }} couldn't be checked last time</summary><p class="small">{{ failed|join(", ") }}</p></details>
 {% endif %}
@@ -80,6 +89,52 @@
     feed.insertBefore(div, prev && prev.classList.contains('day-heading') ? prev : first);
   };
   window.placeCaughtUp();
+})();
+
+// Search your feed: only videos the app already has (about the newest 15 of each channel).
+// Results come as you type; clearing the box brings the feed back where you left it.
+(function () {
+  const input = document.getElementById('feed-q');
+  const main = document.getElementById('feed-main'), out = document.getElementById('feed-results');
+  const head = document.getElementById('feed-search-head'), end = document.getElementById('feed-search-end');
+  const showShorts = {{ 'true' if shorts else 'false' }};
+  const showFav = {{ 'true' if fav else 'false' }};
+  const typeFilter = {{ (type_filter.type.id if type_filter else '')|tojson }};
+  let timer, seq = 0;
+  const esc = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+
+  function close() {
+    out.hidden = head.hidden = end.hidden = true;
+    out.innerHTML = '';
+    main.hidden = false;
+  }
+  async function run() {
+    const q = input.value.trim();
+    if (!q) { close(); return; }
+    const mine = ++seq;
+    try {
+      const r = await fetch('/api/feed/search?' + new URLSearchParams({q, shorts: showShorts ? '1' : '0', fav: showFav ? '1' : '0', type: typeFilter}));
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const html = await r.text();
+      if (mine !== seq) return;  // a newer search already started
+      const count = +r.headers.get('X-Count'), shown = +r.headers.get('X-Shown');
+      main.hidden = true;
+      out.innerHTML = html;
+      out.hidden = !count;
+      head.hidden = !count;
+      head.textContent = count > shown ? `${count} matches · showing the newest ${shown}` : `${count} match${count === 1 ? '' : 'es'}`;
+      end.hidden = false;
+      end.innerHTML = count
+        ? '<span>Only videos already in your feed are searched (roughly the newest 15 per channel). For older ones, search on a channel’s page.</span>'
+        : `<div class="empty"><svg><use href="#i-search"/></svg><h3>Nothing in your feed matches “${esc(q)}”</h3><p>Only recent videos from your channels are searched here. Older videos: search on a channel’s page, or <a class="link" href="/search?q=${encodeURIComponent(q)}">search all of YouTube</a>.</p></div>`;
+      window.checkAvatars?.(); window.checkDurations?.();
+    } catch {
+      if (mine === seq) toast('Couldn’t search the feed');
+    }
+  }
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
+  input.addEventListener('keydown', e => { if (e.key === 'Escape') { input.value = ''; close(); } });
 })();
 
 // Weekly review card: one small change for next week, or close it. In a preview nothing is saved.
@@ -161,7 +216,8 @@
       const favNew = document.getElementById('fav-new');
       if (favNew && !showFav) { favNew.textContent = s.fav_new; favNew.hidden = !s.fav_new; }
       if (s.new > 0) {
-        if ((window.scrollY < 150 || !shown.length) && document.visibilityState === 'visible') { location.reload(); return; }
+        const searching = document.getElementById('feed-main').hidden;  // never reload away a search
+        if (!searching && (window.scrollY < 150 || !shown.length) && document.visibilityState === 'visible') { location.reload(); return; }
         btn.querySelector('span').textContent = label(s.new, s.new === s.new_shorts);
         btn.classList.add('show');
       } else {

@@ -2,7 +2,7 @@
 {#- A small heart after the channel name when it's a favourite channel. -#}
 {% macro fav_mark(cid) %}{% if is_favourite(cid) %}<svg class="fav-mark" role="img" aria-label="Favourite"><use href="#i-heart-fill"/></svg>{% endif %}{% endmacro %}
 {#- One video card. In a stack, `pos` is its place ("2 of 3") and the badge folds the stack. -#}
-{% macro card(v, st, no_headings, item=False, pos=0, count=0) %}
+{% macro card(v, st, no_headings, item=False, pos=0, count=0, subs=none) %}
     <article class="card{% if item %} feed-item{% endif %}" data-id="{{ v.id }}" data-published="{{ v.published }}" data-day="{{ v.day }}">
       {% if count %}<button type="button" class="stack-fold" title="Fold these {{ count }} videos back into a stack" aria-label="Video {{ pos }} of {{ count }}, fold stack"><svg><use href="#i-stack"/></svg>{{ pos }} of {{ count }}</button>{% endif %}
       <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
@@ -15,7 +15,7 @@
         <div class="card-text">
           <h3 class="card-title"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h3>
           <div class="card-meta">
-            {% if not no_headings %}<a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}<br>{% endif %}
+            {% if not no_headings %}<a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}{% if subs and v.channel_id in subs %}<span class="sub-mark" title="You're subscribed to this channel"><svg><use href="#i-check"/></svg>Subscribed</span>{% endif %}<br>{% endif %}
             {% if count and v.is_short %}Short · {% endif %}{{ v.ago }}{% if v.views %}{% if v.ago %} · {% endif %}{{ v.views|compact }} views{% endif %}
           </div>
         </div>
@@ -37,7 +37,7 @@
 {% endmacro %}
 {%- set ns = namespace(day=prev_day) -%}
 {% for v in videos %}
-  {% if not no_headings and v.day != ns.day %}<h2 class="section-title day-heading">{{ v.day }}</h2>{% set ns.day = v.day %}{% endif %}
+  {% if not no_headings and not plain and v.day != ns.day %}<h2 class="section-title day-heading">{{ v.day }}</h2>{% set ns.day = v.day %}{% endif %}
   {% if v.stack %}
     {% set n = v.stack|length %}
     {% set cnt = namespace(done=0) %}{% for s in v.stack %}{% if dl_status.get(s.id) == "done" %}{% set cnt.done = cnt.done + 1 %}{% endif %}{% endfor %}
@@ -69,6 +69,6 @@
       </div>
     </div>
   {% else %}
-    {{ card(v, dl_status.get(v.id), no_headings, item=True) }}
+    {{ card(v, dl_status.get(v.id), no_headings, item=True, subs=mark_subscribed) }}
   {% endif %}
 {% endfor %}

@@ -1012,3 +1012,29 @@ html.rem-open, html.rem-open body { overflow: hidden; }
   .budget-fields { justify-content: flex-start; }
   .check-list { justify-content: flex-start; }
 }
+
+/* ---------- search ---------- */
+.big-search { display: flex; gap: 8px; max-width: 680px; margin: 6px 0 12px; }
+.big-search input { flex: 1; min-width: 0; font-size: 1rem; }
+.big-search button { flex: 0 0 auto; padding: 0 18px; }
+.feed-search, .dl-search { max-width: 560px; margin: 4px 0 14px; }
+.feed-search input, .dl-search input, .channel-search input, .big-search input { width: 100%; }
+.recent-searches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 16px; }
+.recent-searches .chips { margin: 0; }
+.recent-chip { padding: 0 0 0 10px; gap: 0; background: var(--surface); border: 1px solid var(--border); }
+.recent-chip a { color: var(--text); font-weight: 500; padding: 5px 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-x { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 999px; padding: 0; }
+.chip-x:hover { color: var(--text); }
+.chip-x svg { width: 12px; height: 12px; }
+.clear-recent { padding: 4px 10px; min-height: 30px; font-size: .8rem; }
+.results-head { margin: 4px 0 14px; }
+.search-empty { padding-top: 40px; }
+.sub-mark { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); font-size: .7rem; font-weight: 700; vertical-align: 1px; }
+.sub-mark svg { width: 11px; height: 11px; }
+.channel-videos-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.channel-videos-head .section-title { margin-bottom: 0; }
+.channel-search { flex: 0 1 320px; margin: 0; }
+@media (max-width: 720px) {
+  .channel-search { flex-basis: 100%; }
+  .feed-search, .dl-search { max-width: none; }
+}
