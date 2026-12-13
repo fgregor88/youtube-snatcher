@@ -12,6 +12,9 @@ from pathlib import Path
 import yt_dlp
 
 MAX_WORKERS = 3
+BACKFILL_START_DELAY = 60  # seconds after start-up, so the app is responsive first
+BACKFILL_PAUSE = 3  # seconds between YouTube look-ups
+BACKFILL_MAX_TRIES = 3  # app starts; after that a video (e.g. removed from YouTube) is left alone
 
 
 def format_for(max_height: int) -> str:
@@ -65,6 +68,7 @@ class DownloadManager:
         self._load()
         for n in range(MAX_WORKERS):
             threading.Thread(target=self._worker, args=(n,), daemon=True).start()
+        threading.Thread(target=self._backfill_descriptions, daemon=True).start()
 
     # ------------------------------------------------------------ storage
 
@@ -161,6 +165,72 @@ class DownloadManager:
         if self.download_dir.resolve() not in path.parents or not path.is_file():
             return None
         return path
+
+    def description(self, job: dict) -> str:
+        """The video's YouTube description (saved at download time, or fetched later)."""
+        if job.get("description") is not None:
+            return job["description"]
+        path = self._description_path(job)
+        if path and path.is_file():
+            try:
+                return path.read_text(encoding="utf-8")
+            except OSError:
+                pass
+        return ""
+
+    def _description_path(self, job: dict) -> Path | None:
+        if not job.get("file"):
+            return None
+        return (self.download_dir / job["file"]).with_suffix(".description")
+
+    def _store_description(self, job: dict, text: str):
+        """Keep the description in downloads.json and as a small text file next to the video."""
+        job["description"] = text
+        path = self._description_path(job)
+        if path and path.parent.is_dir():
+            try:
+                path.write_text(text, encoding="utf-8")
+            except OSError:
+                pass
+
+    def _backfill_descriptions(self):
+        """Older downloads were saved without a description: fetch each one once, slowly, in the background."""
+        time.sleep(BACKFILL_START_DELAY)
+        with self._lock:
+            todo = [j for j in self.jobs.values()
+                    if j["status"] == "done" and j.get("description") is None
+                    and j.get("description_tries", 0) < BACKFILL_MAX_TRIES]
+        for job in todo:
+            # A .description file may already be there (e.g. downloads.json was restored from a backup).
+            path = self._description_path(job)
+            text = None
+            if path and path.is_file():
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except OSError:
+                    pass
+            if text is None:
+                text = self._fetch_description(job["video_id"])
+                time.sleep(BACKFILL_PAUSE)  # be gentle with YouTube
+            with self._lock:
+                if job["id"] not in self.jobs:
+                    continue  # deleted meanwhile
+                if text is None:
+                    job["description_tries"] = job.get("description_tries", 0) + 1
+                else:
+                    self._store_description(job, text)
+                    job.pop("description_tries", None)
+                self._save()
+
+    @staticmethod
+    def _fetch_description(video_id: str) -> str | None:
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False, process=False)
+            return (info or {}).get("description") or ""
+        except Exception:  # noqa: BLE001 - video gone, private, offline...: try again next start
+            return None
 
     def disk_usage(self) -> dict:
         try:
@@ -260,6 +330,7 @@ class DownloadManager:
                     speed="",
                     eta="",
                 )
+                self._store_description(job, info.get("description") or "")
                 self._save()
         except Exception as e:  # noqa: BLE001 - any failure is shown to the user
             with self._lock:

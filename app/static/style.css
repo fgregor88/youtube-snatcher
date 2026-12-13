@@ -270,6 +270,13 @@ details.notice summary { cursor: pointer; }
 .watch-meta .channel-name:hover { text-decoration: underline; }
 .avatar.lg { width: 44px; height: 44px; font-size: 1.1rem; }
 .watch .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.description { margin-top: 16px; padding: 12px 14px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); font-size: .92rem; line-height: 1.45; }
+.description-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.description.open .description-text { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+.description-text a { color: var(--accent); }
+.description-text a:hover { text-decoration: underline; }
+.description-toggle { margin-top: 6px; padding: 4px 0; background: none; border: 0; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.description-missing { margin-top: 16px; font-size: .88rem; }
 .back { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-weight: 500; margin-bottom: 12px; }
 .back:hover { color: var(--text); }
 @media (max-width: 720px) {

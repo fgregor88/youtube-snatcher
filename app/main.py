@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import channel_meta as channel_meta_mod, downloads, settings as settings_mod, unsubscribe, youtube
+from . import channel_meta as channel_meta_mod, description as description_mod, downloads, settings as settings_mod, unsubscribe, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -73,6 +73,7 @@ def _compact(n) -> str:
 
 templates.env.filters["avatar_color"] = _avatar_color
 templates.env.filters["compact"] = _compact
+templates.env.filters["description_html"] = description_mod.to_html
 
 channel_store = youtube.ChannelStore(DATA_DIR / "channels.json")
 unsubs = unsubscribe.Unsubscribes(DATA_DIR)
@@ -749,7 +750,8 @@ async def watch_page(request: Request, job_id: str):
     job = download_manager.get(job_id)
     if not job or job["status"] != "done":
         return RedirectResponse("/downloads", status_code=303)
-    return templates.TemplateResponse(request, "watch.html", {"job": job})
+    description = download_manager.description(job)
+    return templates.TemplateResponse(request, "watch.html", {"job": job, "description": description})
 
 
 @app.get("/api/watch/{job_id}")
