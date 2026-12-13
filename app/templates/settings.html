@@ -72,6 +72,30 @@
     <div class="save-bar" style="margin-top:16px"><button class="btn-primary">Save settings</button></div>
   </form>
 
+  <div class="panel" id="types">
+    <h3>Video types</h3>
+    <p class="muted small" style="margin:2px 0 6px">Give each channel a type on its page, and <a href="/time">Your time</a> shows what kind of time you spend. Rename, add or remove types here. Removing a type makes its channels Unsorted again.</p>
+    {% for t in types %}
+    <div class="setting type-edit">
+      <span class="type-dot" style="background: {{ t.color }}"></span>
+      <form method="post" action="/types/{{ t.id }}/edit" class="type-form">
+        <input name="emoji" value="{{ t.emoji }}" class="emoji-input" aria-label="Emoji for {{ t.name }}" maxlength="8">
+        <input name="name" value="{{ t.name }}" aria-label="Name" maxlength="30" required>
+        <button class="btn-ghost small-btn" title="Save the new name" aria-label="Save the new name"><svg><use href="#i-check"/></svg><span class="rename-label">Rename</span></button>
+      </form>
+      <span class="muted small type-count">{{ type_counts[t.id] }} channel{{ "s" if type_counts[t.id] != 1 }}</span>
+      <form method="post" action="/types/{{ t.id }}/delete" onsubmit='return confirm({{ ("Remove the type " ~ t.name ~ "?" ~ ((" Its " ~ type_counts[t.id] ~ " channel(s) become Unsorted.") if type_counts[t.id] else ""))|tojson }})'  style="margin:0">
+        <button class="icon-btn" title="Remove {{ t.name }}" aria-label="Remove {{ t.name }}"><svg><use href="#i-trash"/></svg></button>
+      </form>
+    </div>
+    {% endfor %}
+    <form method="post" action="/types/add" class="setting type-form type-add">
+      <input name="emoji" placeholder="🙂" class="emoji-input" aria-label="Emoji for the new type" maxlength="8">
+      <input name="name" placeholder="New type, e.g. News" aria-label="New type name" maxlength="30" required>
+      <button class="btn"><svg><use href="#i-plus"/></svg>Add</button>
+    </form>
+  </div>
+
   <div class="panel" id="security">
     <h3>Security</h3>
     <form method="post" action="/settings/password" class="pw-form" style="padding:12px 0 16px">

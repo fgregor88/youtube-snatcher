@@ -2,6 +2,7 @@
 {% from "_macros.html" import avatar %}
 {% set section = "feed" %}
 {% block title %}{{ title }} · YT Snatcher{% endblock %}
+{% block usage %}data-usage="scroll" data-channel="{{ cid }}"{% endblock %}
 {% block content %}
 <div class="channel-page">
   <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/')"><svg><use href="#i-back"/></svg>Back</a>
@@ -35,6 +36,14 @@
       <button type="button" class="btn-ghost more-toggle" id="desc-toggle" hidden>More</button>
     </div>
     {% endif %}
+    <div class="type-row">
+      <label for="channel-type" class="muted small">Video type</label>
+      <select id="channel-type" data-cid="{{ cid }}" class="type-select" style="--type-color: {{ channel_type.color }}">
+        <option value="" {% if not channel_type.id %}selected{% endif %}>Unsorted</option>
+        {% for t in types %}<option value="{{ t.id }}" {% if t.id == channel_type.id %}selected{% endif %} data-color="{{ t.color }}">{{ t.emoji }} {{ t.name }}</option>{% endfor %}
+      </select>
+      <span class="muted small type-hint">Used on <a href="/time">Your time</a> to show what kind of time you spend.</span>
+    </div>
   </header>
 
   {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
@@ -74,6 +83,21 @@
 {% endblock %}
 
 {% block scripts %}
+<script>
+// Video type for this channel (Learn, Hobby, ...): saved as soon as you pick one.
+(function () {
+  const sel = document.getElementById('channel-type');
+  sel.addEventListener('change', async () => {
+    const opt = sel.selectedOptions[0];
+    try {
+      const r = await fetch('/api/channel-type/' + sel.dataset.cid, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({type: sel.value})});
+      if (!r.ok) throw 0;
+      sel.style.setProperty('--type-color', opt.dataset.color || '#8e8e99');
+      toast(sel.value ? `Type set to ${opt.textContent.trim()}` : 'Type cleared');
+    } catch { toast("Couldn't save the type. Try again."); }
+  });
+})();
+</script>
 <script>
 // ♥ favourite: its videos and Shorts show in the feed's Favourites view.
 document.getElementById('fav-btn')?.addEventListener('click', async e => {

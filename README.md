@@ -41,6 +41,15 @@ Everything the app stores (channel list, download list, session key, and by defa
 
 Tap the ♥ on a channel's page, or next to it on the Channels page, to make it a favourite. Favourites are listed first on the Channels page and get a small ♥ on their feed cards. The feed's **♥ Favourites** button shows only favourite channels, Shorts included, with a count of videos that arrived since you last opened it. The feed remembers which view you used last. Saved in `/data/favourites.json`, so every device sees the same favourites.
 
+## Your time
+
+The **⏱** counter in the top bar shows how long you've used the app today, on all devices together. Tap it for the **Your time** page: today or a week, split by video type, watching vs. scrolling the feed, when in the day you use it (bedtime hours marked), top channels and kept categories.
+
+- Scrolling counts while the Feed or a channel page is on screen and you're scrolling or tapping (it stops after 60 seconds idle or when the tab is hidden). Watching counts while a downloaded video plays.
+- Feed videos open on youtube.com, so only the visit is counted there, not the time.
+- Give a channel a **video type** (Learn, Hobby, Fun, Music, Unproductive) on its page. Add, rename or remove types in Settings.
+- Saved in `/data/usage.json` and `/data/video_types.json`. Nothing leaves the NAS.
+
 ## Keep vs. Watch once
 
 Every download starts in **Watch once** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Keep** in the player or on the Downloads page and a video is never cleaned up. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap. When this feature first starts, existing downloads get a fresh clock from that moment.

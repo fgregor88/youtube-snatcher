@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% set section = "time" %}
+{% block title %}Your time · YT Snatcher{% endblock %}
+
+{% macro type_bar(segments, total) -%}
+<div class="type-bar" role="img" aria-label="{% for g in segments %}{{ g.name }} {{ g.secs|dur }}{{ ', ' if not loop.last }}{% endfor %}">
+  {% for g in segments %}<span style="flex: {{ g.secs }}; background: {{ g.color }}" title="{{ g.name }} {{ g.secs|dur }}"></span>{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro legend(segments) -%}
+<div class="type-legend">
+  {% for g in segments %}<span><i style="background: {{ g.color }}"></i>{% if g.emoji %}{{ g.emoji }} {% endif %}{{ g.name }} <b>{{ g.secs|dur }}</b></span>{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro type_tag(t) -%}
+<span class="type-tag" style="--type-color: {{ t.color }}">{% if t.emoji %}{{ t.emoji }} {% endif %}{{ t.name }}</span>
+{%- endmacro %}
+
+{% macro channels_panel(s, heading) %}
+<div class="panel time-panel">
+  <h2 class="panel-title">{{ heading }}</h2>
+  {% if s.channels %}
+  {% set top = (s.channels|map(attribute="secs")|max) or 1 %}
+  <ul class="time-list">
+    {% for c in s.channels[:8] %}
+    <li>
+      {% if c.real %}<a href="/channel/{{ c.cid }}" class="avatar-link">{{ avatar(c.name, c.cid) }}</a>{% else %}{{ avatar(c.name) }}{% endif %}
+      <div class="time-row-main">
+        <div class="time-row-head">
+          {% if c.real %}<a href="/channel/{{ c.cid }}" class="time-name">{{ c.name }}</a>{% else %}<span class="time-name">{{ c.name }}</span>{% endif %}
+          {% if c.real %}<a href="/channel/{{ c.cid }}#channel-type" title="Change this channel's type">{{ type_tag(c.type) }}</a>{% endif %}
+        </div>
+        {% if c.secs %}<div class="meter"><span style="width: {{ (c.secs / top * 100)|round(1) }}%; background: {{ c.type.color }}"></span></div>{% endif %}
+        {% if c.yt %}<div class="muted small">Opened on YouTube {{ c.yt }}×</div>{% endif %}
+      </div>
+      <span class="time-val">{{ c.secs|dur if c.secs else "" }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if s.unsorted_channels %}<p class="muted small hint">{{ s.unsorted_channels }} of these channels {{ "have" if s.unsorted_channels != 1 else "has" }} no type yet. Tap the grey <b>Unsorted</b> tag to pick one.</p>{% endif %}
+  {% else %}
+  <p class="muted small">No channels yet.</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro categories_panel(s) %}
+<div class="panel time-panel">
+  <h2 class="panel-title">By kept category</h2>
+  {% if s.categories %}
+  {% set top = s.categories[0].secs or 1 %}
+  <ul class="time-list cats">
+    {% for r in s.categories[:8] %}
+    <li>
+      <a href="/downloads?cat={{ r.cat.id }}" class="time-name">{% if r.cat.emoji %}{{ r.cat.emoji }} {% endif %}{{ r.cat.name }}</a>
+      <div class="meter"><span style="width: {{ (r.secs / top * 100)|round(1) }}%"></span></div>
+      <span class="time-val">{{ r.secs|dur }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted small">Watching videos you've ☆ kept and filed in a category shows up here.</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="your-time">
+  <div class="page-head time-head">
+    <div class="time-title">
+      <h1>Your time</h1>
+      <div class="segmented" role="group" aria-label="Period">
+        <a href="/time" class="{% if view == 'today' %}on{% endif %}">Day</a>
+        <a href="/time?view=week" class="{% if view == 'week' %}on{% endif %}">Week</a>
+      </div>
+    </div>
+    <div class="time-nav">
+      <a class="icon-btn btn" href="/time?view={{ view }}&back={{ back + 1 }}" aria-label="Earlier" title="Earlier"><svg><use href="#i-back"/></svg></a>
+      <span>{{ title }}{% if view == 'week' %} <span class="muted">· {{ range_label }}</span>{% endif %}</span>
+      {% if back %}<a class="icon-btn btn" href="/time?view={{ view }}{% if back > 1 %}&back={{ back - 1 }}{% endif %}" aria-label="Later" title="Later"><svg><use href="#i-chevron"/></svg></a>{% else %}<span class="icon-btn" aria-hidden="true"></span>{% endif %}
+    </div>
+  </div>
+
+  {% if view == 'today' %}
+  <div class="time-grid">
+    <div class="panel time-hero">
+      <div class="muted">{{ weekday }}{% if s.sessions %} · used {{ s.sessions }} time{{ "s" if s.sessions != 1 }}{% endif %}</div>
+      <div class="big-num">{{ s.total|dur if s.total else "0m" }}</div>
+      {% if s.compare %}<div class="muted">{{ s.compare }}</div>{% endif %}
+      {% if s.segments %}{{ type_bar(s.segments, s.total) }}{{ legend(s.segments) }}
+      {% elif not s.yt %}<p class="muted small" style="margin-top:12px">Nothing counted{% if is_now %} yet today{% endif %}. Time counts while you scroll the feed or a channel page, and while a downloaded video plays.</p>{% endif %}
+    </div>
+
+    <div class="tiles">
+      <div class="panel tile">
+        <div class="muted">Watching</div>
+        <div class="tile-num">{{ s.watch|dur }}</div>
+        <div class="muted small">{{ s.videos }} video{{ "s" if s.videos != 1 }}{% if s.finished %} · {{ s.finished }} finished{% endif %}</div>
+      </div>
+      <div class="panel tile">
+        <div class="muted">Scrolling the feed</div>
+        <div class="tile-num">{{ s.scroll|dur }}</div>
+        <div class="muted small">picked {{ s.picked }} video{{ "s" if s.picked != 1 }}{% if s.yt %} · {{ s.yt }} on YouTube{% endif %}</div>
+      </div>
+    </div>
+
+    <div class="panel time-panel">
+      <h2 class="panel-title">When you used it</h2>
+      <div class="hour-chart" role="img" aria-label="Minutes used in each hour of the day">
+        {% for h in range(24) %}
+        <div class="hour{% if h in bedtime %} bed{% endif %}" title="{{ '%02d'|format(h) }}:00 · {{ s.hours[h]|dur }}"><span style="height: {{ (s.hours[h] / s.max_hour * 100)|round(1) }}%"></span></div>
+        {% endfor %}
+      </div>
+      <div class="hour-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+      <p class="muted small hint"><span class="bed-key"></span> Bedtime {{ bedtime_label }}</p>
+    </div>
+
+    {{ channels_panel(s, "Top channels") }}
+    {{ categories_panel(s) }}
+  </div>
+
+  {% else %}
+  <div class="time-grid week">
+    <div class="panel time-hero week-hero">
+      <div class="muted">{{ title }}</div>
+      <div class="big-num">{{ s.total|dur if s.total else "0m" }}</div>
+      <div class="muted">≈ {{ s.per_day_avg|dur }} a day{% if s.compare %} · {{ s.compare }}{% endif %}</div>
+      <div class="day-bars" role="img" aria-label="Time each day">
+        {% for b in s.bars %}
+        <a class="day-bar{% if b.future %} future{% endif %}" {% if not b.future %}href="/time{% if b.back %}?back={{ b.back }}{% endif %}"{% endif %} title="{{ b.label }} · {{ b.total|dur }}">
+          <span class="day-val">{{ b.total|dur if b.total else "" }}</span>
+          <span class="day-stack" style="height: {{ (b.total / s.max_bar * 100)|round(1) }}%">
+            {% for g in b.segments|reverse %}<i style="flex: {{ g.secs }}; background: {{ g.color }}"></i>{% endfor %}
+          </span>
+          <span class="day-label">{{ b.label }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% if s.segments %}{{ legend(s.segments) }}{% else %}<p class="muted small">Nothing counted this week{% if is_now %} yet{% endif %}.</p>{% endif %}
+    </div>
+
+    <div class="panel time-panel">
+      <h2 class="panel-title">When you use it</h2>
+      <div class="heat" role="img" aria-label="Time of day map, darker means more use">
+        {% for row in s.heat %}
+        <span class="heat-day">{{ row.label }}</span>
+        {% for h in range(24) %}<i class="{% if h in bedtime %}bed{% endif %}" style="--a: {{ (row.hours[h] / s.max_cell)|round(3) if row.hours[h] else 0 }}" title="{{ row.label }} {{ '%02d'|format(h) }}:00 · {{ row.hours[h]|dur }}"></i>{% endfor %}
+        {% endfor %}
+        <span></span>{% for h in range(24) %}<span class="heat-h{% if h in bedtime %} bed{% endif %}">{{ h if h % 6 == 0 else "" }}</span>{% endfor %}
+      </div>
+      <p class="muted small hint">
+        {% if s.busiest %}Busiest: <b>{{ s.busiest }}</b> · {% endif %}Days with use in bedtime ({{ bedtime_label }}): <b class="{% if s.late_nights %}warn{% endif %}">{{ s.late_nights }}</b>
+      </p>
+    </div>
+
+    {{ channels_panel(s, "Top channels") }}
+
+    <div class="panel time-panel">
+      <h2 class="panel-title">Feed habits</h2>
+      <dl class="habits">
+        <dt>Scrolling the feed</dt><dd>{{ s.scroll|dur }}</dd>
+        <dt>Videos picked from the feed</dt><dd>{{ s.picked }}</dd>
+        <dt>Minutes scrolled per pick</dt><dd>{{ s.per_pick|dur if s.picked else "–" }}</dd>
+        <dt>Opened on YouTube</dt><dd>{{ s.yt }}×</dd>
+        <dt>Watched in the app</dt><dd>{{ s.watch|dur }}</dd>
+      </dl>
+      <p class="muted small hint">Videos you open on YouTube are counted, but the time spent there can't be seen by the app.</p>
+    </div>
+
+    {{ categories_panel(s) }}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

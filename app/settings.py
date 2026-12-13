@@ -41,6 +41,12 @@ DEFAULTS = {
     "cleanup_finished_days": 7,
     "cleanup_partway_days": 14,
     "cleanup_new_days": 30,
+    # Mindful use. Reminders arrive in a later update; these are the chosen defaults.
+    "bedtime_start": "21:00",  # no videos after 21:00
+    "bedtime_end": "06:00",
+    "break_minutes": 45,
+    "strictness_day": "gentle",
+    "strictness_night": "firm",
 }
 
 
