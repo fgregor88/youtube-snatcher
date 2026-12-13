@@ -73,6 +73,13 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Was it worth it?** When a downloaded video ends, one tap: 👍 Worth it / 👎 Meh / Skip. Your time and the weekly review show which channels you often call Meh. On by default.
 - **What are you here for?** When the app is opened after half an hour away: work on a goal, continue watching, learn something (the feed shows only Learn channels), relax for a bit (a 30-minute timer) or just check what's new (the feed nudge comes after 10 minutes). Off by default; can be on in the evening only.
 
+## Search
+
+- **Search tab** (left of Feed): searches all of YouTube through yt-dlp. Nothing shows until you search (no trending or suggestions). 20 results, one "Show 20 more", 40 at most. Shorts follow the Shorts setting. Results from channels you follow get a ✓ Subscribed mark. Your last 10 searches are kept on the NAS (`data/searches.json`) as chips you can tap, remove one by one, or clear. Time on the Search page counts as browsing, like scrolling the feed, so Your time, breaks, the feed nudge, budgets and bedtime all apply.
+- **Feed**: the search box filters the videos the app already has (about the newest 15 per channel) by title, channel name and description, as you type. Older videos aren't there; search the channel instead.
+- **Channel page**: "Search this channel" uses YouTube's own channel search, so it covers all of the channel's videos.
+- **Downloads**: "Search all my downloads" finds downloaded videos (Keep and Watch once) by title, channel and Keep category, as you type.
+
 ## Keep vs. Watch once
 
 Every download starts in **Watch once** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Keep** in the player or on the Downloads page and a video is never cleaned up. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap. When this feature first starts, existing downloads get a fresh clock from that moment.

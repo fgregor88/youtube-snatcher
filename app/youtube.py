@@ -23,6 +23,7 @@ NS = {
     "yt": "http://www.youtube.com/xml/schemas/2015",
     "media": "http://search.yahoo.com/mrss/",
 }
+DESCRIPTION_KEEP = 600  # characters of each video description kept for feed search
 USER_AGENT = "Mozilla/5.0 (compatible; YouTubeSnatcher/1.0)"
 
 
@@ -130,6 +131,8 @@ def _fetch_channel_feed(channel: dict) -> list[dict]:
         thumb = entry.find("media:group/media:thumbnail", NS)
         stats = entry.find("media:group/media:community/media:statistics", NS)
         views = stats.get("views") if stats is not None else None
+        # Kept (shortened) so a feed search can also match words in the description.
+        desc = (entry.findtext("media:group/media:description", default="", namespaces=NS) or "").strip()
         videos.append(
             {
                 "id": vid,
@@ -141,6 +144,7 @@ def _fetch_channel_feed(channel: dict) -> list[dict]:
                 "thumbnail": thumb.get("url") if thumb is not None else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
                 "views": int(views) if views and views.isdigit() and int(views) > 0 else None,
                 "published": published,
+                "description": desc[:DESCRIPTION_KEEP],
             }
         )
     return videos

@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, reminders as reminders_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -100,6 +100,7 @@ def _channel_id_for(name: str) -> str:
 
 templates.env.globals["channel_id_for"] = _channel_id_for
 favourites = favourites_mod.Favourites(DATA_DIR / "favourites.json")
+searcher = search_mod.Search(DATA_DIR)
 templates.env.globals["is_favourite"] = favourites.has
 templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
@@ -606,6 +607,114 @@ async def channel_more(request: Request, cid: str, start: int = 31):
     return resp
 
 
+# ---------------------------------------------------------------- search
+
+FEED_SEARCH_MAX = 100  # feed search shows at most this many matches (newest first)
+SEARCH_TIMEOUT = 45
+
+
+def _subscribed_ids() -> set[str]:
+    return {c["id"] for c in channel_store.all()}
+
+
+def _cards_response(request: Request, videos: list[dict], **extra):
+    _add_durations(videos)
+    channel_meta.want({v["channel_id"] for v in videos if v.get("channel_id")}, front=True)
+    ctx = {"videos": videos, "prev_day": None, "dl_status": download_manager.status_by_video(), **extra}
+    return templates.TemplateResponse(request, "_cards.html", ctx)
+
+
+@app.get("/search", response_class=HTMLResponse)
+async def search_page(request: Request, q: str = ""):
+    """The Search tab: all of YouTube. Empty until you type; the results load from the page."""
+    if not _logged_in(request):
+        return _login_redirect()
+    q = search_mod.clean_query(q)
+    if q:
+        await asyncio.to_thread(searcher.remember, q)
+    return templates.TemplateResponse(
+        request, "search.html",
+        {"q": q, "recent": searcher.recent, "batch": search_mod.BATCH,
+         "max_results": search_mod.MAX_RESULTS, "shorts": settings["show_shorts"]},
+    )
+
+
+@app.get("/api/search", response_class=HTMLResponse)
+async def search_youtube(request: Request, q: str = "", start: int = 1):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    q = search_mod.clean_query(q)
+    if not q:
+        return JSONResponse({"error": "empty"}, status_code=400)
+    try:
+        videos, has_more = await asyncio.wait_for(asyncio.to_thread(searcher.youtube, q, start), SEARCH_TIMEOUT)
+    except Exception:  # noqa: BLE001 - the page offers "Try again"
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    found = len(videos)
+    if not settings["show_shorts"]:
+        videos = [v for v in videos if not v["is_short"]]
+    resp = _cards_response(request, [youtube.with_age(v) for v in videos], no_headings=False, plain=True,
+                           mark_subscribed=_subscribed_ids())
+    resp.headers["X-Has-More"] = "1" if has_more else "0"
+    resp.headers["X-Next-Start"] = str(max(1, start) + search_mod.BATCH)
+    resp.headers["X-Found"] = str(found)
+    resp.headers["X-Shown"] = str(len(videos))
+    return resp
+
+
+@app.post("/api/search/forget")
+async def search_forget(request: Request):
+    """{q}: drop one recent search, or all of them when q is empty."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    await asyncio.to_thread(searcher.forget, str(body.get("q") or ""))
+    return {"ok": True}
+
+
+@app.get("/api/feed/search", response_class=HTMLResponse)
+async def feed_search(request: Request, q: str = "", shorts: bool = False, fav: bool = False, type: str = ""):
+    """Videos the app already has (the feed) matching q, as cards. Same channels as the feed view."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    ids = _subscribed_ids()
+    if tf := _type_channels(type):
+        ids &= tf["ids"]
+    elif fav:
+        ids, shorts = ids & favourites.ids(), True
+    found = search_mod.feed_matches(_feed["per_channel"], ids, shorts, search_mod.clean_query(q))
+    videos = [youtube.with_age(v) for v in found[:FEED_SEARCH_MAX]]
+    resp = _cards_response(request, videos)
+    resp.headers["X-Count"] = str(len(found))
+    resp.headers["X-Shown"] = str(len(videos))
+    return resp
+
+
+@app.get("/api/channel/{cid}/search", response_class=HTMLResponse)
+async def channel_search(request: Request, cid: str, q: str = "", start: int = 1):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    q = search_mod.clean_query(q)
+    if not q:
+        return JSONResponse({"error": "empty"}, status_code=400)
+    try:
+        videos, has_more = await asyncio.wait_for(asyncio.to_thread(searcher.channel, cid, q, start), SEARCH_TIMEOUT)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    if not settings["show_shorts"]:
+        videos = [v for v in videos if not v["is_short"]]
+    title = (channel_meta.get(cid) or {}).get("title") or ""
+    if title:
+        videos = [{**v, "channel": v.get("channel") or title} for v in videos]
+    resp = _cards_response(request, [youtube.with_age(v) for v in videos], no_headings=True)
+    resp.headers["X-Has-More"] = "1" if has_more else "0"
+    resp.headers["X-Next-Start"] = str(max(1, start) + search_mod.CHANNEL_BATCH)
+    resp.headers["X-Shown"] = str(len(videos))
+    return resp
+
+
 @app.post("/channel/{cid}/subscribe")
 async def subscribe_channel(request: Request, cid: str):
     if not _logged_in(request):
@@ -858,10 +967,11 @@ async def api_downloads_status(request: Request):
 @app.get("/downloads", response_class=HTMLResponse)
 async def downloads_page(
     request: Request, msg: str = "", err: str = "", since: float | None = None, tab: str = "watch",
-    cat: str = "", q: str = "", sort: str = "",
+    cat: str = "", q: str = "", sort: str = "", find: str = "",
 ):
     if not _logged_in(request):
         return _login_redirect()
+    find = search_mod.clean_query(find)
     # Videos that finished since the last visit get a NEW mark, and opening the page clears the
     # count on the tab. When the page reloads itself because a download just finished, it passes
     # the previous visit's time along so the marks already shown don't vanish.
@@ -879,6 +989,8 @@ async def downloads_page(
     cleaned_since = [d for d in deleted if d.get("reason") == "auto" and d.get("deleted_at", 0) > seen_before]
     disk = download_manager.disk_usage()
     tab = "keep" if tab == "keep" or cat or q else "watch"
+    if find:
+        tab = "find"
     if cat and not categories.get(cat):
         cat = ""  # deleted meanwhile: show the top of Keep
     return templates.TemplateResponse(
@@ -905,7 +1017,9 @@ async def downloads_page(
             "disk": disk,
             "new_ids": new_ids,
             "seen_before": seen_before,
-            "here": _downloads_url(tab, cat=cat, q=q.strip(), sort=sort),
+            "here": _downloads_url(tab, cat=cat, q=q.strip(), sort=sort, find=find),
+            "find": find,
+            "found": _find_downloads(done, find) if find else [],
             "msg": msg,
             "err": err,
             **(_keep_context(kept, cat, q.strip(), sort) if tab == "keep" else {}),
@@ -989,6 +1103,18 @@ def _keep_context(kept: list[dict], cat: str, q: str, sort: str) -> dict:
             videos=videos, tags={},
         )
     return ctx
+
+
+def _find_downloads(done: list[dict], text: str) -> list[dict]:
+    """Downloaded videos (Keep and Watch once) whose title, channel or Keep categories contain
+    every word of `text`. Newest download first."""
+    words = search_mod.fold(text).split()
+
+    def hay(j):
+        names = " ".join(categories.cats[c]["name"] for c in categories.of_video(j["video_id"]) if c in categories.cats)
+        return search_mod.fold(f'{j.get("title", "")} {j.get("channel", "")} {names}')
+    hits = [j for j in done if (h := hay(j)) and all(w in h for w in words)]
+    return sorted(hits, key=lambda j: j.get("finished_at") or j.get("added_at") or 0, reverse=True)
 
 
 def _downloads_url(tab: str = "", anchor: str = "", **params) -> str:

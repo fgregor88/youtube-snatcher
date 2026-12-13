@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% set section = "search" %}
+{% block title %}{% if q %}{{ q }} · {% endif %}Search · YT Snatcher{% endblock %}
+{# Time here counts as browsing, like scrolling the feed (Your time, breaks, nudge, budgets, bedtime). #}
+{% block usage %}data-usage="scroll"{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Search YouTube</h1>
+    <div class="sub muted">Find a video you have in mind. {{ batch }} results at a time, {{ max_results }} at most.</div>
+  </div>
+</div>
+
+<form class="search big-search" action="/search" method="get" role="search" id="search-form">
+  <svg><use href="#i-search"/></svg>
+  <input type="search" name="q" id="search-q" value="{{ q }}" placeholder="Search all of YouTube" autocomplete="off" enterkeyhint="search" maxlength="100" {% if not q %}autofocus{% endif %}>
+  <button class="btn-primary">Search</button>
+</form>
+
+<div class="recent-searches" id="recent"{% if not recent %} hidden{% endif %}>
+  <span class="muted small">Recent</span>
+  <div class="chips" id="recent-chips">
+    {% for r in recent %}<span class="chip recent-chip"><a href="/search?q={{ r|urlencode }}">{{ r }}</a><button type="button" class="chip-x" data-forget="{{ r }}" title="Forget this search" aria-label="Forget “{{ r }}”"><svg><use href="#i-x"/></svg></button></span>{% endfor %}
+  </div>
+  <button type="button" class="btn-ghost small clear-recent" id="clear-recent">Clear</button>
+</div>
+
+<div id="results-head" class="results-head muted small" hidden></div>
+<div class="grid" id="results"></div>
+<div class="feed-end" id="results-end" hidden></div>
+
+{% if not q %}
+<div class="empty search-empty" id="search-empty">
+  <svg><use href="#i-search"/></svg>
+  <h3>Search when you know what you want</h3>
+  <p>Nothing shows here until you search. No trending, no suggestions.{% if not shorts %} Shorts stay hidden, like in your feed.{% endif %}</p>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const q = {{ q|tojson }};
+  const results = document.getElementById('results'), end = document.getElementById('results-end');
+  const head = document.getElementById('results-head');
+  let next = 1, shown = 0;
+
+  async function load() {
+    end.hidden = false;
+    end.innerHTML = `<span class="spinner"></span><span>${next === 1 ? 'Asking YouTube…' : 'Loading more…'}</span>`;
+    try {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 60000);
+      const r = await fetch(`/api/search?${new URLSearchParams({q, start: next})}`, {signal: ctl.signal}).finally(() => clearTimeout(timer));
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const more = r.headers.get('X-Has-More') === '1';
+      const found = +r.headers.get('X-Found'), got = +r.headers.get('X-Shown');
+      next = +r.headers.get('X-Next-Start');
+      const tpl = document.createElement('template');
+      tpl.innerHTML = await r.text();
+      const have = new Set([...results.querySelectorAll('.card')].map(c => c.dataset.id));
+      tpl.content.querySelectorAll('.card').forEach(c => { if (have.has(c.dataset.id)) c.remove(); });
+      results.appendChild(tpl.content);
+      shown = results.querySelectorAll('.card').length;
+      window.checkAvatars?.(); window.checkDurations?.();
+      const hidden = found - got;
+      head.hidden = false;
+      head.textContent = shown
+        ? `${shown} video${shown === 1 ? '' : 's'} for “${q}”` + (hidden > 0 ? ` · ${hidden} Short${hidden === 1 ? '' : 's'} hidden` : '')
+        : '';
+      if (!shown && !more) {
+        head.hidden = true;
+        end.innerHTML = `<div class="empty"><svg><use href="#i-search"/></svg><h3>Nothing found</h3><p>YouTube found no videos for “${esc(q)}”. Try other words.</p></div>`;
+      } else if (more) {
+        end.innerHTML = `<button type="button" class="btn" id="more-btn">Show {{ batch }} more</button>`;
+        document.getElementById('more-btn').onclick = load;
+      } else {
+        end.innerHTML = `<span>That's all for this search. Try other words if it isn't here.</span>`;
+      }
+    } catch {
+      end.innerHTML = '<button type="button" class="btn" id="retry">Couldn’t reach YouTube · Try again</button>';
+      document.getElementById('retry').onclick = load;
+    }
+  }
+  function esc(s) { return s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]); }
+  if (q) load();
+
+  // Recent searches: tap to search again, × to forget one, Clear to forget all.
+  const box = document.getElementById('recent');
+  async function forget(text) {
+    try {
+      const r = await fetch('/api/search/forget', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({q: text})});
+      if (!r.ok) throw 0;
+      return true;
+    } catch { toast('Couldn’t change recent searches'); return false; }
+  }
+  box.addEventListener('click', async e => {
+    const x = e.target.closest('[data-forget]');
+    if (!x) return;
+    if (await forget(x.dataset.forget)) {
+      x.closest('.recent-chip').remove();
+      if (!box.querySelector('.recent-chip')) box.hidden = true;
+    }
+  });
+  document.getElementById('clear-recent').onclick = async () => {
+    if (await forget('')) { box.hidden = true; toast('Recent searches cleared'); }
+  };
+})();
+
+// Download buttons (also on cards added later).
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('.dl-form');
+  if (!f) return;
+  e.preventDefault();
+  const b = f.querySelector('button');
+  b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
+  try {
+    const r = await fetch('/download', {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) throw new Error();
+    const a = document.createElement('a');
+    a.className = 'btn dl-btn queued'; a.href = '/downloads'; a.title = 'Downloading';
+    a.innerHTML = '<span class="spinner"></span>';
+    f.replaceWith(a); toast('Added to downloads'); window.watchDownloads?.();
+  } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>'; toast('Couldn’t add the download'); }
+});
+</script>
+{% endblock %}

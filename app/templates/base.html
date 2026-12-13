@@ -50,6 +50,7 @@
     <div class="topbar-inner">
       <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="28" height="28"><span>YT Snatcher</span></a>
       <nav class="tabs" aria-label="Main">
+        <a href="/search" class="tab {% if section == 'search' %}active{% endif %}"><svg><use href="#i-search"/></svg><span>Search</span></a>
         <a href="/" class="tab {% if section == 'feed' %}active{% endif %}"><svg><use href="#i-home"/></svg><span>Feed</span></a>
         {% set n_active = active_downloads() %}{% set n_new = new_downloads() %}<a href="/downloads" id="downloads-tab" class="tab {% if section == 'downloads' %}active{% endif %}{% if n_active %} busy{% endif %}"{% if n_active %} title="{{ n_active }} downloading or waiting"{% endif %}><span class="tab-icon"><svg><use href="#i-download"/></svg><b class="corner-badge" data-active-count {% if not n_active %}hidden{% endif %}>{{ n_active }}</b></span><span>Downloads</span><b class="pill new-pill" data-new-count title="New downloads you haven’t seen yet" {% if not n_new %}hidden{% endif %}>{{ n_new }}</b></a>
         <a href="/channels" class="tab {% if section == 'channels' %}active{% endif %}"><svg><use href="#i-list"/></svg><span>Channels</span></a>
