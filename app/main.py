@@ -382,6 +382,8 @@ async def feed_more(
 
 CHANNEL_ID_RE = re.compile(r"UC[0-9A-Za-z_-]{22}")
 CHANNEL_BATCH = 30
+# A batch of older videos that takes longer than this shows "Try again" instead of spinning on.
+CHANNEL_MORE_TIMEOUT = 45
 
 
 @app.get("/avatar/{cid}")
@@ -463,7 +465,7 @@ async def channel_more(request: Request, cid: str, start: int = 31):
     if not CHANNEL_ID_RE.fullmatch(cid):
         return JSONResponse({"error": "bad id"}, status_code=400)
     try:
-        videos, has_more = await asyncio.to_thread(channel_meta.videos, cid, max(1, start), CHANNEL_BATCH)
+        videos, has_more = await asyncio.to_thread(channel_meta.videos, cid, max(1, start), CHANNEL_BATCH, CHANNEL_MORE_TIMEOUT)
     except Exception:  # noqa: BLE001
         return JSONResponse({"error": "youtube"}, status_code=502)
     resp = templates.TemplateResponse(
