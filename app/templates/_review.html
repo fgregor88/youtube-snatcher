@@ -1,0 +1,42 @@
+{#- Weekly review: last week in a few lines, at the top of the feed on Monday (until Wednesday or until closed). -#}
+{% set r = review %}
+<section class="panel review" id="review" data-week="{{ r.week }}" data-preview="{{ 1 if r.preview else 0 }}" aria-label="Your week in review">
+  <div class="review-head">
+    <p class="panel-title">{% if r.preview %}Preview · {% endif %}{% if r.so_far %}This week so far{% else %}Your week in review{% endif %} · {{ r.range }}</p>
+    <button type="button" class="icon-btn" data-review="dismiss" aria-label="Close the weekly review"><svg><use href="#i-x"/></svg></button>
+  </div>
+  <h2 class="review-total">{{ r.total|dur }}{% if r.change %}, {{ r.change }}{% endif %}{% if r.down %} 👏{% endif %}</h2>
+  {% if r.segments %}
+  <div class="type-bar" role="img" aria-label="{% for g in r.segments %}{{ g.name }} {{ g.pct }}%{{ ', ' if not loop.last }}{% endfor %}">
+    {% for g in r.segments %}<span style="flex: {{ g.secs }}; background: {{ g.color }}"></span>{% endfor %}
+  </div>
+  <div class="type-legend">
+    {% for g in r.segments %}{% if g.pct %}<span><i style="background: {{ g.color }}"></i>{{ "Feed" if g.id == "scroll" else g.name }} <b>{{ g.pct }}%</b></span>{% endif %}{% endfor %}
+  </div>
+  {% endif %}
+  <ul class="review-rows">
+    {% if r.bed_enabled and r.bed_nights %}
+    <li><span class="review-ico">🌙</span><span>Off by bedtime</span><b>{{ r.bed_off }} of {{ r.bed_nights }} night{{ "s" if r.bed_nights != 1 }}</b></li>
+    {% endif %}
+    {% if r.scroll >= 60 %}
+    <li><span class="review-ico">📜</span><span>Scrolling the feed</span><b>{{ r.scroll|dur }}{% if r.per_pick %} · {{ r.per_pick }} per pick{% elif not r.picked %} · nothing picked{% endif %}</b></li>
+    {% endif %}
+    {% if r.top %}
+    <li><span class="review-ico">📺</span><span>Most watched</span><b>{% if r.top.real %}<a href="/channel/{{ r.top.cid }}">{{ r.top.name }}</a>{% else %}{{ r.top.name }}{% endif %} · {{ r.top.secs|dur }}</b></li>
+    {% endif %}
+  </ul>
+  <div class="review-next">
+    {% if r.suggestion %}
+    <p><strong>One thing for next week?</strong><span class="muted">{{ r.suggestion.why }}</span></p>
+    <div class="review-chips">
+      <button type="button" class="chip-btn" data-review="{{ r.suggestion.id }}">{{ r.suggestion.label }}</button>
+      <button type="button" class="chip-btn" data-review="keep">Keep it as is</button>
+    </div>
+    {% else %}
+    <p><strong>Nothing to change.</strong><span class="muted">Nothing stood out this week.</span></p>
+    <div class="review-chips"><button type="button" class="chip-btn" data-review="keep">Keep it as is 👍</button></div>
+    {% endif %}
+  </div>
+  <a class="link review-more" href="/time?view=week&amp;back={{ r.back }}">See the whole week on Your time →</a>
+  {% if r.preview %}<p class="muted small review-note">Preview: the buttons don't change anything. The real review shows here on Monday.</p>{% endif %}
+</section>

@@ -27,9 +27,10 @@
 {% endif %}
 <div class="new-videos-wrap"><button id="new-videos" class="new-videos" type="button"><svg><use href="#i-up"/></svg><span></span></button></div>
 {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+{% if review %}{% include "_review.html" %}{% endif %}
 
 {% if videos %}
-<div class="grid feed-grid" id="feed">
+<div class="grid feed-grid" id="feed" data-caught="{{ caught_mark }}">
 {% include "_cards.html" %}
 </div>
 <div class="feed-end" id="feed-end" data-has-more="{{ 1 if has_more else 0 }}">
@@ -50,6 +51,58 @@
 
 {% block scripts %}
 <script>
+// "You're all caught up": a line where the videos you already had a chance to see begin, i.e.
+// those published before your last visit (a visit ends after half an hour away from the feed).
+(function () {
+  const feed = document.getElementById('feed');
+  if (!feed || !+feed.dataset.caught) return;
+  const mark = +feed.dataset.caught * 1000;
+  const when = new Date(mark);
+  const sameDay = when.toDateString() === new Date().toDateString();
+  const label = (sameDay ? 'today ' : when.toLocaleDateString([], {weekday: 'short'}) + ' ') +
+    when.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  window.placeCaughtUp = function () {
+    if (document.getElementById('caught-up')) return;
+    const items = [...feed.querySelectorAll('.feed-item')];
+    const first = items.find(it => Date.parse(it.dataset.published) <= mark);
+    if (!first) return;  // everything loaded so far is new: the line comes with a later batch
+    const div = document.createElement('div');
+    div.id = 'caught-up'; div.className = 'caught-up'; div.setAttribute('role', 'note');
+    const nothingNew = first === items[0];
+    div.innerHTML = `<b>You're all caught up <svg><use href="#i-check"/></svg></b><span>${nothingNew
+      ? `Nothing new since your last visit (${label}).`
+      : `That's everything new since your last visit (${label}).`} Older videos are below.</span>`;
+    // Put it above the day heading when the older videos start a new day.
+    const prev = first.previousElementSibling;
+    feed.insertBefore(div, prev && prev.classList.contains('day-heading') ? prev : first);
+  };
+  window.placeCaughtUp();
+})();
+
+// Weekly review card: one small change for next week, or close it. In a preview nothing is saved.
+(function () {
+  const card = document.getElementById('review');
+  if (!card) return;
+  const preview = card.dataset.preview === '1';
+  card.addEventListener('click', async e => {
+    const b = e.target.closest('[data-review]');
+    if (!b) return;
+    const action = b.dataset.review;
+    let msg = '';
+    if (!preview) {
+      try {
+        const r = await fetch('/api/review', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action, week: card.dataset.week})});
+        if (r.ok) msg = (await r.json()).msg;
+      } catch {}
+    } else if (action !== 'dismiss') {
+      msg = 'Preview: nothing was changed.';
+    }
+    card.remove();
+    if (msg) toast(msg);
+  });
+})();
+
 // Keep an open feed up to date. The NAS re-checks all channels by itself; this page asks it
 // (every few seconds while a check runs, otherwise once a minute, and when you come back to
 // the app) how many videos it would show that aren't on screen yet, using the same Shorts
@@ -191,6 +244,7 @@ document.addEventListener('submit', async e => {
       const added = [...tpl.content.querySelectorAll('.feed-item')];
       feed.appendChild(tpl.content);
       window.restoreStacks && window.restoreStacks(added);
+      window.placeCaughtUp && window.placeCaughtUp();
       window.checkAvatars && window.checkAvatars();
       window.checkDurations && window.checkDurations();
       setTrigger(added);

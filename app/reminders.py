@@ -5,6 +5,8 @@ and the iPhone:
 - break: how long you've been using the app without a pause (watching + feed scrolling, from
   the same heartbeats as Your time), plus a snooze and a "finish this video first" note.
 - bedtime: extra time asked for tonight ("10 more minutes" or "let me finish this video").
+- feed nudge: how long you've scrolled the feed (or channel pages) since you last picked a video
+  to download, opened one on YouTube or watched a downloaded one.
 
 The pages ask for the current state every 30 seconds and show the cards themselves.
 """
@@ -50,6 +52,7 @@ class Reminders:
             "streak_start": 0.0, "streak_last": 0.0, "streak_watch": 0.0, "streak_scroll": 0.0,
             "snooze_until": 0.0, "finish_job": "", "break_day": "", "break_asks": 0,
             "bed_night": "", "bed_extra_until": 0.0, "bed_asks": 0,
+            "feed_scroll": 0.0, "feed_last": 0.0, "nudge_next": 0.0,
         }
         self.s.update({k: v for k, v in data.items() if k in self.s})
 
@@ -80,6 +83,12 @@ class Reminders:
                 self.s.update(streak_start=now - secs, streak_watch=0.0, streak_scroll=0.0, finish_job="")
             self.s["streak_" + kind] += secs
             self.s["streak_last"] = now
+            # Feed nudge: scrolling adds up until you pick something or take a pause.
+            if kind == "watch" or now - self.s["feed_last"] > self._away():
+                self.s.update(feed_scroll=0.0, nudge_next=0.0)
+            if kind == "scroll":
+                self.s["feed_scroll"] += secs
+                self.s["feed_last"] = now
             # "Finish this video first" ends as soon as you do something else.
             if self.s["finish_job"] and (kind != "watch" or job != self.s["finish_job"]):
                 self.s["finish_job"] = ""
@@ -107,6 +116,23 @@ class Reminders:
                 self.s.update(streak_start=0.0, streak_watch=0.0, streak_scroll=0.0, finish_job="", snooze_until=0.0)
             elif action == "ended":  # the video you wanted to finish has ended
                 self.s["finish_job"] = ""
+            self._save()
+
+    # ---------------------------------------------------------------- feed nudge
+
+    def picked(self):
+        """A video was picked from the feed (downloaded or opened on YouTube): the scrolling counter starts over."""
+        with self._lock:
+            self.s.update(feed_scroll=0.0, nudge_next=0.0)
+            self._save()
+
+    def nudge_action(self, action: str):
+        """"keep" = Keep scrolling: ask again after the same amount of scrolling. "open" = followed the nudge."""
+        with self._lock:
+            if action == "keep":
+                self.s["nudge_next"] = self.s["feed_scroll"] + int(self.settings["nudge_minutes"] or 20) * 60
+            elif action == "open":
+                self.s.update(feed_scroll=0.0, nudge_next=0.0)
             self._save()
 
     # ---------------------------------------------------------------- bedtime
@@ -171,6 +197,15 @@ class Reminders:
             "strict": self._strictness(now_dt),
             "asks": self.s["break_asks"] if self.s["break_day"] == now_dt.date().isoformat() else 0,
             "finishing": bool(self.s["finish_job"]) and self.s["finish_job"] == job,
+        }
+
+        # Feed nudge
+        mins = int(st["nudge_minutes"] or 0)
+        fresh = now - self.s["feed_last"] <= self._away()
+        scrolled = self.s["feed_scroll"] if fresh else 0
+        out["nudge"] = {
+            "due": bool(mins) and scrolled >= max(mins * 60, self.s["nudge_next"]),
+            "minutes": int(scrolled // 60),
         }
 
         # Bedtime
