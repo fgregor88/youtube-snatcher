@@ -1091,7 +1091,10 @@ async def downloads_page(
 ):
     if not _logged_in(request):
         return _login_redirect()
-    find = search_mod.clean_query(find)
+    # One search for the whole page (Watch once, Library and categories). Old Library-only search
+    # links (?q=) land in the same place.
+    find = search_mod.clean_query(find or q)
+    q = ""
     # Videos that finished since the last visit get a NEW mark, and opening the page clears the
     # count on the tab. When the page reloads itself because a download just finished, it passes
     # the previous visit's time along so the marks already shown don't vanish.
@@ -1139,7 +1142,7 @@ async def downloads_page(
             "seen_before": seen_before,
             "here": _downloads_url(tab, cat=cat, q=q.strip(), sort=sort, find=find),
             "find": find,
-            "found": _find_downloads(done, find) if find else [],
+            **(_find_context(done, kept, find) if find else {"found": []}),
             "msg": msg,
             "err": err,
             **(_keep_context(kept, cat, q.strip(), sort) if tab == "keep" else {}),
@@ -1225,6 +1228,15 @@ def _keep_context(kept: list[dict], cat: str, q: str, sort: str) -> dict:
     return ctx
 
 
+def _find_context(done: list[dict], kept: list[dict], find: str) -> dict:
+    """Search results for the one search box: matching categories first, then every matching video
+    with where it is filed."""
+    found = _find_downloads(done, find)
+    ctx = _keep_context(kept, "", find, "")
+    tags = {j["id"]: [_crumbs(c) for c in categories.of_video(j["video_id"]) if c in categories.cats] for j in found}
+    return {"found": found, "found_cats": ctx["found_cats"], "found_tags": tags}
+
+
 def _find_downloads(done: list[dict], text: str) -> list[dict]:
     """Downloaded videos (Keep and Watch once) whose title, channel or Keep categories contain
     every word of `text`. Newest download first."""
@@ -1262,7 +1274,7 @@ async def keep_download(request: Request, job_id: str, keep: str = Form("1"), ta
     job = download_manager.set_kept(job_id, keep == "1")
     msg = ""
     if job:
-        msg = "Kept. It won’t be cleaned up." if keep == "1" else "Moved back to Watch once, with a fresh clock."
+        msg = "Added to your Library. It won’t be cleaned up." if keep == "1" else "Moved back to Watch once, with a fresh clock."
     return RedirectResponse(_back_to(back, tab, msg=msg), status_code=303)
 
 
@@ -1384,7 +1396,7 @@ async def delete_category(request: Request, cid: str):
     c = categories.get(cid)
     parent = c.get("parent") if c else None
     categories.delete(cid)
-    msg = f"Deleted “{c['name']}”. Its videos are still kept" + (" and now sit one level up." if parent else ".") if c else ""
+    msg = f"Deleted “{c['name']}”. Its videos are still in your Library" + (" and now sit one level up." if parent else ".") if c else ""
     return RedirectResponse(_downloads_url("keep", cat=parent or "", msg=msg), status_code=303)
 
 
@@ -1713,12 +1725,12 @@ def _nudge_target() -> dict:
     waiting = [j for j in done if not j.get("kept") and not j.get("watched")]
     if started:
         n = len(started)
-        return {"text": f"Looking for something specific? Your Keep list has {n} video{'s' if n != 1 else ''} you started.",
+        return {"text": f"Looking for something specific? Your Library has {n} video{'s' if n != 1 else ''} you started.",
                 "label": "Open Continue watching", "href": "/library?tab=keep"}
     if waiting:
         n = len(waiting)
         return {"text": f"Looking for something specific? {n} downloaded video{'s are' if n != 1 else ' is'} waiting for you.",
-                "label": "Open my Library", "href": "/library"}
+                "label": "Open My videos", "href": "/library"}
     if favourites.ids() and not favourites.view_on:
         return {"text": "Looking for something specific? Your favourite channels are a shorter list.",
                 "label": "Open Favourites", "href": "/?fav=1"}
@@ -2322,7 +2334,7 @@ def _intent_options() -> list[dict]:
     done = [j for j in download_manager.list() if j["status"] == "done"]
     if any(j.get("kept") and (j.get("position") or 0) > 0 and not j.get("watched") for j in done):
         opts.append({"kind": "continue", "emoji": "▶️", "color": "var(--accent)", "title": "Continue watching",
-                     "sub": "opens your Keep list", "href": "/library?tab=keep"})
+                     "sub": "opens your Library", "href": "/library?tab=keep"})
     learn = video_types.get("learn")
     if learn["id"] and "type:learn" not in goal_whats and "learn" in video_types.channels.values():
         opts.append({"kind": "learn", "emoji": learn["emoji"], "color": learn["color"], "title": "Learn something",

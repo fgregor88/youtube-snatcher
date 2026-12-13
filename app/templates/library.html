@@ -2,11 +2,11 @@
 {% from "_macros.html" import avatar %}
 {% from "_keep.html" import trail, folder %}
 {% set section = "library" %}
-{% block title %}Library · YT Snatcher{% endblock %}
+{% block title %}My videos · YT Snatcher{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Library</h1>
+    <h1>My videos</h1>
     <div class="sub muted">{{ done|length }} video{{ "s" if done|length != 1 }} · {{ used|size }}</div>
   </div>
   {% if disk.total %}
@@ -18,7 +18,7 @@
       <span class="seg other" style="width: {{ ((disk.total - disk.free - used_keep - used_watch) * pct)|round(2) if disk.total - disk.free > used_keep + used_watch else 0 }}%"></span>
     </div>
     <div class="split-legend">
-      <span><i class="dot keep"></i>Keep {{ used_keep|size }}</span>
+      <span><i class="dot keep"></i>Library {{ used_keep|size }}</span>
       <span><i class="dot watch"></i>Watch once {{ used_watch|size }}</span>
       <span><i class="dot free"></i>Free {{ disk.free|size }}</span>
     </div>
@@ -39,7 +39,7 @@
 </a>
 {% if failed %}<a href="/downloading" class="notice error dl-failed-note"><span>{{ failed|length }} video{{ "s" if failed|length != 1 }} couldn’t download.</span><span class="link">See why</span></a>{% endif %}
 
-{% macro dl_card(j, tab, tags=none) %}
+{% macro dl_card(j, tab, tags=none, where=false) %}
   {% set c = cleanup.get(j.id) %}
   <article class="card">
     <a href="/watch/{{ j.id }}" class="thumb">
@@ -56,8 +56,8 @@
       <div class="card-text">
         <h3 class="card-title"><a href="/watch/{{ j.id }}">{{ j.title }}</a></h3>
         <div class="card-meta">{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>
-        {% if tags %}
-        <div class="chips">{% for t in tags %}<a class="chip filed-tag" href="/library?cat={{ t[-1].id }}" title="Filed in {% for c in t %}{{ c.name }}{% if not loop.last %} › {% endif %}{% endfor %}"><svg><use href="#i-folder"/></svg>{{ trail(t) }}</a>{% endfor %}</div>
+        {% if where or tags %}
+        <div class="chips">{% if where %}{% if j.kept %}<span class="chip where-tag kept"><svg><use href="#i-star-fill"/></svg>Library</span>{% else %}<span class="chip where-tag">Watch once</span>{% endif %}{% endif %}{% for t in tags or [] %}<a class="chip filed-tag" href="/library?cat={{ t[-1].id }}" title="Filed in {% for c in t %}{{ c.name }}{% if not loop.last %} › {% endif %}{% endfor %}"><svg><use href="#i-folder"/></svg>{{ trail(t) }}</a>{% endfor %}</div>
         {% endif %}
         {% if c and c.on %}
         <div class="chips">
@@ -74,10 +74,10 @@
             <input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="back" value="{{ here }}">
             {% if j.kept %}
             <input type="hidden" name="keep" value="0">
-            <button class="btn-keep on" data-keep-open="{{ j.id }}" title="Kept forever. Tap to file it in categories or move it back to Watch once."><svg><use href="#i-star-fill"/></svg>Kept</button>
+            <button class="btn-keep on" data-keep-open="{{ j.id }}" title="In your Library forever. Tap to file it in categories or move it back to Watch once."><svg><use href="#i-star-fill"/></svg>In Library</button>
             {% else %}
             <input type="hidden" name="keep" value="1">
-            <button class="btn-keep" data-keep-open="{{ j.id }}" data-keep-new title="Keep forever: never cleaned up"><svg><use href="#i-star"/></svg>Keep</button>
+            <button class="btn-keep" data-keep-open="{{ j.id }}" data-keep-new title="Add to your Library: kept forever, never cleaned up"><svg><use href="#i-star"/></svg>Library</button>
             {% endif %}
           </form>
           <a class="btn btn-ghost" href="/media/{{ j.id }}?save=1"><svg><use href="#i-save"/></svg>Save</a>
@@ -88,26 +88,30 @@
   </article>
 {% endmacro %}
 
-{% if done and tab != "keep" %}
-<form class="search dl-search" action="/library" method="get" role="search" id="dl-search">
+{% if done and not cat %}
+<form class="search dl-search" action="/library" method="get" role="search" id="dl-search" data-home="{{ '/library?tab=keep' if tab == 'keep' else '/library' }}">
   <svg><use href="#i-search"/></svg>
-  <input type="search" name="find" id="dl-find" value="{{ find }}" placeholder="Search all my downloads" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search all my downloads">
+  <input type="search" name="find" id="dl-find" value="{{ find }}" placeholder="Search my videos & categories" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search my videos and categories">
 </form>
 {% endif %}
 <div id="dl-body">
 {% if find %}
+  {% if found_cats %}
+  <h2 class="section-title">Categories</h2>
+  <div class="folders">{% for i in found_cats %}{{ folder(i, show_path=True) }}{% endfor %}</div>
+  {% endif %}
   <div class="list-head">
-    <h2 class="section-title">{{ found|length }} download{{ "s" if found|length != 1 }} matching “{{ find }}”</h2>
+    <h2 class="section-title">{{ found|length }} video{{ "s" if found|length != 1 }} matching “{{ find }}”</h2>
   </div>
   {% if found %}
-  <div class="grid">{% for j in found %}{{ dl_card(j, "keep" if j.kept else "watch") }}{% endfor %}</div>
-  {% else %}
-  <div class="empty small-empty"><svg><use href="#i-search"/></svg><h3>Nothing found</h3><p>None of your downloaded videos match “{{ find }}”. Titles, channel names and Keep categories are searched.</p></div>
+  <div class="grid">{% for j in found %}{{ dl_card(j, "keep" if j.kept else "watch", found_tags[j.id], where=true) }}{% endfor %}</div>
+  {% elif not found_cats %}
+  <div class="empty small-empty"><svg><use href="#i-search"/></svg><h3>Nothing found</h3><p>Nothing in Watch once or your Library matches “{{ find }}”. Titles, channel names and categories are searched.</p></div>
   {% endif %}
 {% elif done or deleted %}
-<nav class="segmented keep-tabs" aria-label="Downloads">
+<nav class="segmented keep-tabs" aria-label="Watch once or Library">
   <a href="/library" {% if tab == "watch" %}class="on" aria-current="page"{% endif %}>Watch once <span class="count">{{ watch_once|length }}</span></a>
-  <a href="/library?tab=keep" {% if tab == "keep" %}class="on" aria-current="page"{% endif %}><svg><use href="#i-star-fill"/></svg>Keep <span class="count">{{ kept|length }}</span></a>
+  <a href="/library?tab=keep" {% if tab == "keep" %}class="on" aria-current="page"{% endif %}><svg><use href="#i-star-fill"/></svg>Library <span class="count">{{ kept|length }}</span></a>
 </nav>
 
 {% if tab == "keep" %}
@@ -119,7 +123,7 @@
   <p class="tab-hint muted">Auto-cleanup is off, so nothing is deleted by itself. <a class="link" href="/settings#cleanup">Turn it on</a></p>
   {% endif %}
   {% if leaving %}
-  <h2 class="section-title leaving-title"><svg><use href="#i-clock"/></svg>Leaving soon <span>· tap ☆ Keep to save one</span></h2>
+  <h2 class="section-title leaving-title"><svg><use href="#i-clock"/></svg>Leaving soon <span>· tap ☆ Library to save one</span></h2>
   <div class="grid">{% for j in leaving %}{{ dl_card(j, "watch") }}{% endfor %}</div>
   {% endif %}
   {% if others %}
@@ -178,16 +182,17 @@
 const SEEN_BEFORE = {{ seen_before | tojson }};
 let HERE = {{ here | tojson }};
 
-// Search all downloads (Keep and Watch once): results appear as you type; clear the box to go back.
+// One search for Watch once, the Library and its categories: results appear as you type; clear the box to go back.
 (function () {
   const input = document.getElementById('dl-find');
   if (!input) return;
   let timer, seq = 0;
-  document.getElementById('dl-search').addEventListener('submit', e => { e.preventDefault(); run(); });
+  const form = document.getElementById('dl-search'), home = form.dataset.home;
+  form.addEventListener('submit', e => { e.preventDefault(); run(); });
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
   async function run() {
     const q = input.value.trim(), mine = ++seq;
-    const url = q ? '/library?' + new URLSearchParams({find: q}) : '/library';
+    const url = q ? '/library?' + new URLSearchParams({find: q}) : home;
     try {
       const r = await fetch(url);
       if (r.redirected && r.url.includes('/login')) { location.href = '/login'; return; }
@@ -198,7 +203,7 @@ let HERE = {{ here | tojson }};
       document.getElementById('dl-body').replaceWith(document.adoptNode(fresh));
       HERE = url;
       history.replaceState(null, '', url);
-    } catch { toast('Couldn’t search your downloads'); }
+    } catch { toast('Couldn’t search your videos'); }
   }
 })();
 if (/[?&](since|msg|err)=/.test(location.search)) history.replaceState(null, '', HERE + location.hash);
@@ -263,30 +268,6 @@ document.addEventListener('keep:changed', () => location.replace(HERE + location
 document.querySelectorAll('details.folder-new').forEach(det => det.addEventListener('toggle', () => {
   if (det.open) det.querySelector('input[name=name]').focus();
 }));
-
-// Search kept videos & categories as you type.
-(function () {
-  const input = document.getElementById('keep-q');
-  if (!input) return;
-  let timer, last = input.value;
-  input.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const q = input.value.trim();
-      if (q === last) return;
-      last = q;
-      const url = q ? '/library?' + new URLSearchParams({tab: 'keep', q}) : '/library?tab=keep';
-      try {
-        const html = await (await fetch(url)).text();
-        const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('keep-results');
-        if (fresh && input.value.trim() === q) {
-          document.getElementById('keep-results').replaceWith(fresh);
-          history.replaceState(null, '', url);
-        }
-      } catch {}
-    }, 250);
-  });
-})();
 
 // PC: drag a folder onto another folder (or onto the path at the top) to move it there.
 (function () {

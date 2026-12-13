@@ -669,7 +669,6 @@ dialog.sheet p { margin: 0 0 14px; line-height: 1.45; }
 .folder-new input { padding: 9px 12px; }
 .folder-new button { min-height: 36px; }
 
-.keep-search { margin: 14px 0 0; max-width: 560px; }
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 28px 0 12px; }
 .list-head .section-title { margin: 0; }
 .section-title span { text-transform: none; letter-spacing: 0; font-weight: 500; }
@@ -756,7 +755,6 @@ dialog.cat-edit { max-height: calc(100vh - 32px); overflow-y: auto; }
   .folder-new[open] { background: transparent; padding-bottom: 12px; }
   .folder-new form { flex-direction: row; }
   .folder-new input { flex: 1; min-width: 0; }
-  .keep-search { max-width: none; }
   .practise { flex-basis: 88%; }
   dialog.keep-sheet { margin: 12px auto auto; width: calc(100% - 16px); max-width: 100%; border-radius: 18px; padding-bottom: 14px; }
   dialog.cat-edit { margin: auto auto 0; }
@@ -1145,3 +1143,10 @@ html.rem-open, html.rem-open body { overflow: hidden; }
   .playlist-grid .playlist-count small { font-size: .6rem; }
   .playlist-grid .card-title { font-size: .9rem; }
 }
+
+/* Search results on My videos: which half each video is in. */
+.where-tag svg { color: var(--keep); }
+.where-tag.kept { color: var(--text); }
+/* The search box sits right above the Watch once | Library switch on both halves. */
+.dl-search ~ #dl-body > .keep-tabs { margin-top: 2px; }
+.btn-keep { white-space: nowrap; }
