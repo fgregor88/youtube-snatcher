@@ -105,11 +105,20 @@ main {
   background: var(--accent); color: var(--accent-text); font-size: .7rem; font-weight: 700;
   display: inline-flex; align-items: center; justify-content: center;
 }
-/* Downloads tab while something downloads: the arrow keeps dropping and the count shows. */
-.tab.busy svg { color: var(--accent); animation: dl-drop 1.2s ease-in-out infinite; }
-@keyframes dl-drop { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2px); } }
-@media (prefers-reduced-motion: reduce) { .tab.busy svg { animation: none; } }
-.pill[hidden] { display: none; }
+/* Downloads tab: small red number on the arrow = downloading + waiting;
+   green number after the label = finished videos not seen yet. */
+.tab-icon { position: relative; display: inline-flex; }
+#downloads-tab .tab-icon { margin-right: 4px; }
+.tab.busy .tab-icon svg { color: var(--accent); }
+.corner-badge {
+  position: absolute; top: -8px; right: -8px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--accent); color: var(--accent-text);
+  font-size: .62rem; font-weight: 700; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.pill.new-pill { background: var(--ok); color: #fff; }
+.pill[hidden], .corner-badge[hidden] { display: none; }
 .logout { margin: 0; }
 
 @media (max-width: 720px) {
@@ -131,7 +140,12 @@ main {
   .tab svg { width: 25px; height: 25px; }
   .tab:hover, .tab.active { background: none; box-shadow: none; }
   .tab.active { color: var(--accent); }
-  .tab .pill { position: absolute; top: 4px; left: calc(50% + 6px); }
+  .tab { position: relative; }
+  .tab-icon svg { width: 25px; height: 25px; }
+  .corner-badge { box-shadow: 0 0 0 2px var(--surface); }
+  #downloads-tab .tab-icon { margin-right: 0; }
+  /* the "new" number sits just right of the small label, without shifting it off-centre */
+  .tab .pill { position: absolute; top: 34px; left: calc(50% + 31px); min-width: 15px; height: 15px; font-size: .6rem; padding: 0 4px; }
   .logout { margin-left: auto; }
 }
 
@@ -188,6 +202,8 @@ details.notice summary { cursor: pointer; }
 }
 .badge.left { right: auto; left: 8px; }
 .badge.ok { background: var(--ok); }
+.badge.new { top: 8px; bottom: auto; right: auto; left: 8px; background: var(--ok); letter-spacing: .04em; }
+.card .thumb .badge.new { bottom: auto; }
 .card-body { display: flex; gap: 12px; margin-top: 12px; align-items: flex-start; }
 .avatar {
   width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;
