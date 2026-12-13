@@ -67,6 +67,52 @@
 </div>
 {% endmacro %}
 
+{% macro goals_panel(status) %}
+<div class="panel time-panel" id="budgets">
+  <h2 class="panel-title">Budgets and goals</h2>
+  {% if status.budgets or status.goals %}
+  <ul class="time-list goals">
+    {% for b in status.budgets %}
+    <li class="{{ 'over' if b.over else 'near' if b.near else '' }}">
+      <span class="goal-ico">{{ b.emoji }}</span>
+      <div class="time-row-main">
+        <div class="time-row-head"><span class="time-name">{{ b.name }}</span><span class="muted small">limit · {{ (b.minutes * 60)|limit }} {{ "a week" if b.per == "week" else "a day" }}</span></div>
+        <div class="meter budget-meter"><span style="width: {{ b.pct }}%"></span></div>
+        <div class="muted small">{% if b.over %}Over by {{ (b.used - b.limit)|dur }} {{ b.period }}{% else %}{{ b.left|dur }} left {{ b.period }}{% endif %}</div>
+      </div>
+      <span class="time-val">{{ b.used|dur }}</span>
+    </li>
+    {% endfor %}
+    {% for g in status.goals %}
+    <li class="goal{{ ' done' if g.done }}">
+      <span class="goal-ico">{{ g.emoji }}</span>
+      <div class="time-row-main">
+        <div class="time-row-head"><span class="time-name">{{ g.name }}</span><span class="muted small">goal · {{ (g.minutes * 60)|limit }} {{ "a week" if g.per == "week" else "a day" }}</span></div>
+        <div class="meter goal-meter"><span style="width: {{ g.pct }}%; background: {{ g.color }}"></span></div>
+        <div class="muted small">{% if g.done %}Done {{ g.period }} ✓{% else %}{{ (g.target - g.used)|dur }} to go {{ g.period }}{% endif %}</div>
+      </div>
+      <span class="time-val">{{ g.used|dur }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="muted small hint"><a href="/settings#budgets">Change budgets and goals</a></p>
+  {% else %}
+  <p class="muted small">No budgets or goals yet. <a href="/settings#budgets">Add one in Settings</a>, e.g. Fun under 45 min a day, or 3 h a week of Guitar.</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro worth_panel(w, when) %}
+{% if w.up or w.down %}
+<div class="panel time-panel">
+  <h2 class="panel-title">Worth it?</h2>
+  <div class="worth-split"><span>👍 Worth it <b>{{ w.up }}</b></span><span>👎 Meh <b>{{ w.down }}</b></span></div>
+  {% if w.meh %}<p class="muted small hint">Most often “Meh”: {% for m in w.meh %}{% if m.cid %}<a href="/channel/{{ m.cid }}">{{ m.name }}</a>{% else %}{{ m.name }}{% endif %} ({{ m.n }}){{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+  <p class="muted small hint">From the one-tap question when a video ends{{ when }}.</p>
+</div>
+{% endif %}
+{% endmacro %}
+
 {% block content %}
 <div class="your-time">
   <div class="page-head time-head">
@@ -107,6 +153,8 @@
       </div>
     </div>
 
+    {% if status %}{{ goals_panel(status) }}{% endif %}
+
     <div class="panel time-panel">
       <h2 class="panel-title">When you used it</h2>
       <div class="hour-chart" role="img" aria-label="Minutes used in each hour of the day">
@@ -120,6 +168,7 @@
 
     {{ channels_panel(s, "Top channels") }}
     {{ categories_panel(s) }}
+    {{ worth_panel(worth, "") }}
   </div>
 
   {% else %}
@@ -141,6 +190,8 @@
       </div>
       {% if s.segments %}{{ legend(s.segments) }}{% else %}<p class="muted small">Nothing counted this week{% if is_now %} yet{% endif %}.</p>{% endif %}
     </div>
+
+    {% if status %}{{ goals_panel(status) }}{% endif %}
 
     <div class="panel time-panel">
       <h2 class="panel-title">When you use it</h2>
@@ -171,6 +222,7 @@
     </div>
 
     {{ categories_panel(s) }}
+    {{ worth_panel(worth, "") }}
   </div>
   {% endif %}
 </div>

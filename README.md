@@ -61,7 +61,17 @@ Shown inside the app only (no emails or notifications), on the PC and the iPhone
 - **Break:** after 45 minutes of watching and feed scrolling without a 10-minute pause (all devices together), the video pauses and a card offers *Take a break*, *Finish this video first* or *Snooze 15 min*.
 - **Bedtime** (21:00–06:00 by default): a wind-down banner 15 minutes before, then a calm full-screen card that pauses the video and keeps your place for tomorrow. It shows again whenever the app is opened before morning. *10 more minutes* and *Let me finish this video* give extra time.
 - **Gentle or Firm**, separately for day and bedtime: Gentle cards are dismissed with a tap; Firm is a full-screen pause where more time needs a 3-second hold and is counted.
+- **Strict** (a third level): like Firm, but with no "more time". At bedtime only the types ticked under *Strict still plays* (Learn and Hobby to start with) play; past a budget those videos won't play until tomorrow (or next week).
 - The Settings page never shows the cards, so you can always change or switch them off there. State is kept in `/data/reminders.json`.
+
+## Budgets, goals and two small questions
+
+Set up in **Settings → Budgets and goals** and **Settings → Worth it and intentions**.
+
+- **Budgets** are limits per day or week: for a video type, for scrolling the feed, or for all time in the app (Fun under 45 min a day to start with). The ⏱ counter turns amber at 80% and red past a budget. Past it, a card appears on the player (or the feed, for a scrolling budget) as strict as the time of day: Gentle can be dismissed, Firm needs a 3-second hold for 15 more minutes, Strict won't play those videos.
+- **Goals** are targets per day or week, for a video type or a kept category (with its sub-categories), e.g. 3 h a week of Guitar. They only show as progress on Your time and in the weekly review.
+- **Was it worth it?** When a downloaded video ends, one tap: 👍 Worth it / 👎 Meh / Skip. Your time and the weekly review show which channels you often call Meh. On by default.
+- **What are you here for?** When the app is opened after half an hour away: work on a goal, continue watching, learn something (the feed shows only Learn channels), relax for a bit (a 30-minute timer) or just check what's new (the feed nudge comes after 10 minutes). Off by default; can be on in the evening only.
 
 ## Keep vs. Watch once
 

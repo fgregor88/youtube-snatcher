@@ -5,9 +5,9 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{% if fav %}Favourites{% else %}Subscriptions{% endif %}</h1>
+    <h1>{% if type_filter %}{{ type_filter.type.emoji }} {{ type_filter.type.name }}{% elif fav %}Favourites{% else %}Subscriptions{% endif %}</h1>
     <div class="sub muted">
-      <span id="feed-status">{% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{% if fav %}{{ fav_count }} favourite channel{{ "s" if fav_count != 1 }} · Shorts included{% else %}{{ channel_count }} channels{% endif %} · updated {{ fetched_at }}{% endif %}</span>
+      <span id="feed-status">{% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{% if type_filter %}{{ type_filter.ids|length }} {{ type_filter.type.name }} channel{{ "s" if type_filter.ids|length != 1 }}{% elif fav %}{{ fav_count }} favourite channel{{ "s" if fav_count != 1 }} · Shorts included{% else %}{{ channel_count }} channels{% endif %} · updated {{ fetched_at }}{% endif %}</span>
     </div>
   </div>
   <div class="page-actions">
@@ -27,6 +27,7 @@
 {% endif %}
 <div class="new-videos-wrap"><button id="new-videos" class="new-videos" type="button"><svg><use href="#i-up"/></svg><span></span></button></div>
 {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+{% if type_filter %}<div class="notice type-filter"><span>Only channels you marked {{ type_filter.type.emoji }} {{ type_filter.type.name }}.</span> <a class="link" href="/">Show all channels</a></div>{% endif %}
 {% if review %}{% include "_review.html" %}{% endif %}
 
 {% if videos %}
@@ -36,6 +37,8 @@
 <div class="feed-end" id="feed-end" data-has-more="{{ 1 if has_more else 0 }}">
   {% if has_more %}<span class="spinner"></span><span>Loading more…</span>{% else %}<span>You're all caught up.</span>{% endif %}
 </div>
+{% elif type_filter and not type_filter.ids %}
+  <div class="empty"><svg><use href="#i-home"/></svg><h3>No {{ type_filter.type.name }} channels yet</h3><p>Pick a type on a channel's page (or on <a href="/time">Your time</a>) and its videos show up here.</p></div>
 {% elif fav and not fav_count %}
   <div class="empty"><svg><use href="#i-heart"/></svg><h3>No favourite channels yet</h3><p>Tap the ♥ on a channel's page, or next to it on the <a href="/channels">Channels</a> page, and its videos and Shorts show up here.</p></div>
 {% elif fav and not running and not error %}
@@ -111,6 +114,7 @@
 (function () {
   const showShorts = {{ 'true' if shorts else 'false' }};
   const showFav = {{ 'true' if fav else 'false' }};
+  const typeFilter = {{ (type_filter.type.id if type_filter else '')|tojson }};
   // Only the top of the feed matters for "new videos"; cards loaded further down are ignored.
   // (A stack counts as one item here, but every video in it counts as shown.)
   const shownNow = () => [...document.querySelectorAll('#feed .feed-item')].slice(0, 36)
@@ -146,7 +150,7 @@
     try {
       const r = await fetch('/api/feed/status', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({shown: shownNow(), shorts: showShorts, fav: showFav}),
+        body: JSON.stringify({shown: shownNow(), shorts: showShorts, fav: showFav, type: typeFilter}),
       });
       if (r.status === 401) { location.href = '/login'; return; }
       const s = await r.json();
@@ -203,6 +207,7 @@ document.addEventListener('submit', async e => {
   if (!feed || !end) return;
   const showShorts = {{ 'true' if shorts else 'false' }};
   const showFav = {{ 'true' if fav else 'false' }};
+  const typeFilter = {{ (type_filter.type.id if type_filter else '')|tojson }};
   let hasMore = end.dataset.hasMore === '1';
   let loading = false;
   let trigger = null;  // the card in the middle of the latest batch
@@ -233,7 +238,7 @@ document.addEventListener('submit', async e => {
     try {
       const q = new URLSearchParams({
         after_published: last.dataset.published, after_id: last.dataset.id,
-        limit: batchSize(), shorts: showShorts ? '1' : '0', prev_day: last.dataset.day, fav: showFav ? '1' : '0',
+        limit: batchSize(), shorts: showShorts ? '1' : '0', prev_day: last.dataset.day, fav: showFav ? '1' : '0', type: typeFilter,
       });
       const r = await fetch('/api/feed/more?' + q);
       if (r.status === 401) { location.href = '/login'; return; }
