@@ -4,15 +4,16 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Subscriptions</h1>
+    <h1>{% if fav %}Favourites{% else %}Subscriptions{% endif %}</h1>
     <div class="sub muted">
-      <span id="feed-status">{% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{{ channel_count }} channels · updated {{ fetched_at }}{% endif %}</span>
+      <span id="feed-status">{% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{% if fav %}{{ fav_count }} favourite channel{{ "s" if fav_count != 1 }} · Shorts included{% else %}{{ channel_count }} channels{% endif %} · updated {{ fetched_at }}{% endif %}</span>
     </div>
   </div>
   <div class="page-actions">
-    <div class="segmented" role="group" aria-label="Shorts">
-      <a href="/" class="{% if not shorts %}on{% endif %}">Videos</a>
-      <a href="/?shorts=1" class="{% if shorts %}on{% endif %}">+ Shorts</a>
+    <div class="segmented" role="group" aria-label="What to show">
+      <a href="/?fav=0" class="{% if not shorts and not fav %}on{% endif %}">Videos</a>
+      <a href="/?shorts=1" class="{% if shorts and not fav %}on{% endif %}">+ Shorts</a>
+      <a href="/?fav=1" class="seg-fav{% if fav %} on{% endif %}" title="Only your favourite channels, Shorts included" aria-label="Favourites{% if fav_new %}, {{ fav_new }} new{% endif %}"><svg><use href="#i-heart-fill"/></svg><span class="hide-xs">Favourites</span><span class="fav-new count-pill" id="fav-new"{% if not fav_new %} hidden{% endif %}>{{ fav_new }}</span></a>
     </div>
     <form method="post" action="/refresh" style="margin:0">
       <button class="icon-btn" title="Check for new videos" aria-label="Check for new videos" {% if running %}disabled{% endif %}><svg><use href="#i-refresh"/></svg></button>
@@ -33,6 +34,10 @@
 <div class="feed-end" id="feed-end" data-has-more="{{ 1 if has_more else 0 }}">
   {% if has_more %}<span class="spinner"></span><span>Loading more…</span>{% else %}<span>You're all caught up.</span>{% endif %}
 </div>
+{% elif fav and not fav_count %}
+  <div class="empty"><svg><use href="#i-heart"/></svg><h3>No favourite channels yet</h3><p>Tap the ♥ on a channel's page, or next to it on the <a href="/channels">Channels</a> page, and its videos and Shorts show up here.</p></div>
+{% elif fav and not running and not error %}
+  <div class="empty"><svg><use href="#i-heart"/></svg><h3>Nothing new from your favourites</h3><p>None of your favourite channels have posted anything recently.</p></div>
 {% elif not running and not error %}
   <div class="empty"><svg><use href="#i-home"/></svg><h3>No videos yet</h3><p>None of your channels have posted anything recently.</p></div>
 {% endif %}
@@ -51,6 +56,7 @@
 // small "N new videos" button that takes you to the top.
 (function () {
   const showShorts = {{ 'true' if shorts else 'false' }};
+  const showFav = {{ 'true' if fav else 'false' }};
   // Only the top of the feed matters for "new videos"; cards loaded further down are ignored.
   // (A stack counts as one item here, but every video in it counts as shown.)
   const shownNow = () => [...document.querySelectorAll('#feed .feed-item')].slice(0, 36)
@@ -86,13 +92,16 @@
     try {
       const r = await fetch('/api/feed/status', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({shown: shownNow(), shorts: showShorts}),
+        body: JSON.stringify({shown: shownNow(), shorts: showShorts, fav: showFav}),
       });
       if (r.status === 401) { location.href = '/login'; return; }
       const s = await r.json();
       running = s.running;
       const status = document.getElementById('feed-status');
       if (running) status.textContent = `Checking ${s.done} of ${s.total} channels…`;
+      // New videos from favourite channels since Favourites was last opened.
+      const favNew = document.getElementById('fav-new');
+      if (favNew && !showFav) { favNew.textContent = s.fav_new; favNew.hidden = !s.fav_new; }
       if (s.new > 0) {
         if ((window.scrollY < 150 || !shown.length) && document.visibilityState === 'visible') { location.reload(); return; }
         btn.querySelector('span').textContent = label(s.new, s.new === s.new_shorts);
@@ -139,6 +148,7 @@ document.addEventListener('submit', async e => {
   const end = document.getElementById('feed-end');
   if (!feed || !end) return;
   const showShorts = {{ 'true' if shorts else 'false' }};
+  const showFav = {{ 'true' if fav else 'false' }};
   let hasMore = end.dataset.hasMore === '1';
   let loading = false;
   let trigger = null;  // the card in the middle of the latest batch
@@ -169,7 +179,7 @@ document.addEventListener('submit', async e => {
     try {
       const q = new URLSearchParams({
         after_published: last.dataset.published, after_id: last.dataset.id,
-        limit: batchSize(), shorts: showShorts ? '1' : '0', prev_day: last.dataset.day,
+        limit: batchSize(), shorts: showShorts ? '1' : '0', prev_day: last.dataset.day, fav: showFav ? '1' : '0',
       });
       const r = await fetch('/api/feed/more?' + q);
       if (r.status === 401) { location.href = '/login'; return; }
@@ -183,7 +193,7 @@ document.addEventListener('submit', async e => {
       window.checkAvatars && window.checkAvatars();
       window.checkDurations && window.checkDurations();
       setTrigger(added);
-      if (!hasMore) end.innerHTML = '<span>You\'re all caught up. That\'s everything your channels posted recently.</span>';
+      if (!hasMore) end.innerHTML = showFav ? '<span>You\'re all caught up. That\'s everything your favourite channels posted recently.</span>' : '<span>You\'re all caught up. That\'s everything your channels posted recently.</span>';
     } catch {
       end.innerHTML = '<button type="button" class="btn" id="retry-more">Couldn’t load more · Try again</button>';
       document.getElementById('retry-more').onclick = () => { end.innerHTML = '<span class="spinner"></span><span>Loading more…</span>'; loadMore(); };

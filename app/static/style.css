@@ -721,3 +721,16 @@ dialog.cat-edit { max-height: calc(100vh - 32px); overflow-y: auto; }
   dialog.cat-edit { margin: auto auto 0; }
 }
 @media (max-width: 720px) { .ks-actions #ks-unkeep { flex: 0 1 auto; font-size: .85rem; padding: 0 8px; } }
+
+/* ---------- favourite channels (♥) ---------- */
+.fav-mark { width: 13px; height: 13px; color: var(--accent); vertical-align: -2px; margin-left: 4px; }
+.segmented a.seg-fav { display: inline-flex; align-items: center; gap: 5px; }
+.segmented a.seg-fav svg { width: 15px; height: 15px; color: var(--accent); }
+.segmented a.seg-fav .count-pill { padding: 0 6px; font-size: .7rem; line-height: 1.5; }
+.fav-btn svg { color: var(--muted); }
+.fav-btn:hover svg, .fav-btn.on svg { color: var(--accent); }
+.channel-list .icon-btn.fav-btn:hover { color: var(--accent); }
+.channel-list .icon-btn.remove-btn:hover { color: var(--danger); }
+.list-label { display: flex; align-items: center; gap: 6px; margin: 14px 4px 2px; font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.list-label svg { width: 14px; height: 14px; color: var(--accent); }
+.list-label[hidden] { display: none; }

@@ -23,6 +23,9 @@
         {% else %}
           <form method="post" action="/channel/{{ cid }}/subscribe"><button class="btn-primary">Add to my feed</button></form>
         {% endif %}
+        {% if subscribed %}
+        <button type="button" class="icon-btn btn fav-btn{% if favourite %} on{% endif %}" id="fav-btn" data-cid="{{ cid }}" aria-pressed="{{ 'true' if favourite else 'false' }}" title="{% if favourite %}Remove from favourites{% else %}Add to favourites{% endif %}" aria-label="Favourite"><svg><use href="#i-heart{% if favourite %}-fill{% endif %}"/></svg></button>
+        {% endif %}
         <a class="icon-btn btn" href="https://www.youtube.com/channel/{{ cid }}" target="_blank" rel="noopener" title="Open on YouTube" aria-label="Open on YouTube"><svg><use href="#i-external"/></svg></a>
       </div>
     </div>
@@ -72,6 +75,28 @@
 
 {% block scripts %}
 <script>
+// ♥ favourite: its videos and Shorts show in the feed's Favourites view.
+document.getElementById('fav-btn')?.addEventListener('click', async e => {
+  const b = e.currentTarget;
+  const on = b.getAttribute('aria-pressed') !== 'true';
+  b.disabled = true;
+  try {
+    const r = await fetch('/api/favourite/' + b.dataset.cid, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on}),
+    });
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) throw new Error();
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = on ? 'Remove from favourites' : 'Add to favourites';
+    b.querySelector('use').setAttribute('href', on ? '#i-heart-fill' : '#i-heart');
+    toast(on ? 'Added to favourites' : 'Removed from favourites');
+  } catch {
+    toast('Couldn’t change favourites');
+  } finally {
+    b.disabled = false;
+  }
+});
 (function () {
   const d = document.getElementById('unsub-dialog');
   if (!d) return;

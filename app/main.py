@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, settings as settings_mod, unsubscribe, youtube
+from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, settings as settings_mod, unsubscribe, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -99,6 +99,8 @@ def _channel_id_for(name: str) -> str:
 
 
 templates.env.globals["channel_id_for"] = _channel_id_for
+favourites = favourites_mod.Favourites(DATA_DIR / "favourites.json")
+templates.env.globals["is_favourite"] = favourites.has
 templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 )
@@ -261,7 +263,11 @@ async def feed_status(request: Request):
         body = {}
     shown = set(body.get("shown") or [])
     shorts = bool(body.get("shorts"))
+    fav = bool(body.get("fav"))
     ids = {c["id"] for c in channel_store.all()}
+    fav_new = 0 if fav else _favourites_new(ids)
+    if fav:
+        ids, shorts = ids & favourites.ids(), True
     view, _ = youtube.merge_feed(_feed["per_channel"], ids, shorts, max(len(shown), FIRST_BATCH))
     new = [v for v in view if v["id"] not in shown]
     if shown:
@@ -274,11 +280,21 @@ async def feed_status(request: Request):
         "total": _feed["total"],
         "new": len(new),
         "new_shorts": sum(1 for v in new if v["is_short"]),
+        "fav_new": fav_new,
     }
 
 
+def _favourite_videos(subscribed: set[str]) -> list[dict]:
+    """Every known video (Shorts too) from favourite channels that are still in the feed."""
+    return [v for cid in subscribed & favourites.ids() for v in _feed["per_channel"].get(cid, [])]
+
+
+def _favourites_new(subscribed: set[str]) -> int:
+    return favourites.count_new(_favourite_videos(subscribed))
+
+
 @app.get("/", response_class=HTMLResponse)
-async def feed_page(request: Request, shorts: bool | None = None):
+async def feed_page(request: Request, shorts: bool | None = None, fav: bool | None = None):
     if not _logged_in(request):
         return _login_redirect()
     channels = channel_store.all()
@@ -287,8 +303,20 @@ async def feed_page(request: Request, shorts: bool | None = None):
     if _feed["loaded_at"] is None and not _feed["running"]:
         _spawn(_refresh_feed())
     ids = {c["id"] for c in channels}
+    # Favourites only, or everything? Picking Videos / + Shorts / Favourites is remembered,
+    # so the feed opens the same way next time (on any device).
+    if fav is None:
+        fav = False if shorts is not None else favourites.view_on
+    favourites.set_view(fav)
     if shorts is None:
         shorts = settings["show_shorts"]
+    fav_count = len(ids & favourites.ids())
+    fav_new = 0
+    if fav:
+        favourites.mark_seen([v["id"] for v in _favourite_videos(ids)])
+        ids, shorts = ids & favourites.ids(), True
+    else:
+        fav_new = _favourites_new(ids)
     videos, has_more = youtube.feed_items(_feed["per_channel"], ids, shorts, FIRST_BATCH)
     channel_meta.want({v["channel_id"] for v in videos}, front=True)
     _add_durations(videos)
@@ -303,6 +331,9 @@ async def feed_page(request: Request, shorts: bool | None = None):
             "has_more": has_more,
             "prev_day": None,
             "shorts": shorts,
+            "fav": fav,
+            "fav_count": fav_count,
+            "fav_new": fav_new,
             "dl_status": download_manager.status_by_video(),
             "channel_count": len(channels),
             "fetched_at": _feed["fetched_at"],
@@ -364,12 +395,15 @@ MAX_BATCH = 60
 
 @app.get("/api/feed/more", response_class=HTMLResponse)
 async def feed_more(
-    request: Request, after_published: str, after_id: str, limit: int = 36, shorts: bool = False, prev_day: str = ""
+    request: Request, after_published: str, after_id: str, limit: int = 36, shorts: bool = False, prev_day: str = "",
+    fav: bool = False,
 ):
     """The next batch of older videos, as ready-to-insert cards."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     ids = {c["id"] for c in channel_store.all()}
+    if fav:
+        ids, shorts = ids & favourites.ids(), True
     videos, has_more = youtube.feed_items(
         _feed["per_channel"], ids, shorts, max(1, min(MAX_BATCH, limit)), (after_published, after_id)
     )
@@ -451,6 +485,7 @@ async def channel_page(request: Request, cid: str, msg: str = ""):
             "title": title,
             "meta": meta,
             "subscribed": bool(subscribed),
+            "favourite": favourites.has(cid),
             "msg": msg,
             "local": _local_summary(cid, title),
             "videos": videos,
@@ -561,10 +596,29 @@ def _invalidate_feed():
 async def channels_page(request: Request, msg: str = "", err: str = ""):
     if not _logged_in(request):
         return _login_redirect()
+    channels = channel_store.all()
+    favs = favourites.ids()
     return templates.TemplateResponse(
         request, "channels.html",
-        {"channels": channel_store.all(), "todo": unsubs.pending(), "msg": msg, "err": err},
+        {
+            "favourites": [c for c in channels if c["id"] in favs],
+            "others": [c for c in channels if c["id"] not in favs],
+            "channel_total": len(channels),
+            "todo": unsubs.pending(), "msg": msg, "err": err,
+        },
     )
+
+
+@app.post("/api/favourite/{cid}")
+async def set_favourite(request: Request, cid: str):
+    """Make a channel a favourite (♥) or not. Body: {"on": true/false}."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    on = bool((await _json_body(request)).get("on"))
+    favourites.set(cid, on, [v["id"] for v in _feed["per_channel"].get(cid, [])])
+    return {"on": on}
 
 
 def _back(msg: str = "", err: str = "") -> RedirectResponse:

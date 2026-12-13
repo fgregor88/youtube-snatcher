@@ -1,4 +1,6 @@
 {% from "_macros.html" import avatar %}
+{#- A small heart after the channel name when it's a favourite channel. -#}
+{% macro fav_mark(cid) %}{% if is_favourite(cid) %}<svg class="fav-mark" role="img" aria-label="Favourite"><use href="#i-heart-fill"/></svg>{% endif %}{% endmacro %}
 {#- One video card. In a stack, `pos` is its place ("2 of 3") and the badge folds the stack. -#}
 {% macro card(v, st, no_headings, item=False, pos=0, count=0) %}
     <article class="card{% if item %} feed-item{% endif %}" data-id="{{ v.id }}" data-published="{{ v.published }}" data-day="{{ v.day }}">
@@ -13,7 +15,7 @@
         <div class="card-text">
           <h3 class="card-title"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h3>
           <div class="card-meta">
-            {% if not no_headings %}<a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a><br>{% endif %}
+            {% if not no_headings %}<a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}<br>{% endif %}
             {% if count and v.is_short %}Short · {% endif %}{{ v.ago }}{% if v.views %}{% if v.ago %} · {% endif %}{{ v.views|compact }} views{% endif %}
           </div>
         </div>
@@ -55,7 +57,7 @@
           <div class="card-text">
             <h3 class="card-title">{{ v.title }}</h3>
             <div class="card-meta">
-              <a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a><br>
+              <a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}<br>
               {{ n }} videos · newest {{ v.ago }}{% if done_n %} · {{ done_n }} downloaded{% endif %}
             </div>
           </div>
