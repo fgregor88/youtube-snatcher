@@ -109,11 +109,19 @@ main {
   background: var(--accent); color: var(--accent-text); font-size: .7rem; font-weight: 700;
   display: inline-flex; align-items: center; justify-content: center;
 }
-/* Downloads tab: small red number on the arrow = downloading + waiting;
-   green number after the label = finished videos not seen yet. */
+/* Downloading button in the top bar: small red number = downloading + waiting.
+   Green number after "Library" = finished videos not seen yet. */
 .tab-icon { position: relative; display: inline-flex; }
-#downloads-tab .tab-icon { margin-right: 4px; }
-.tab.busy .tab-icon svg { color: var(--accent); }
+.dl-top {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; border-radius: 50%; color: var(--muted); flex-shrink: 0;
+  transition: background .15s, color .15s;
+}
+.dl-top svg { width: 22px; height: 22px; }
+.dl-top:hover { background: var(--surface-2); color: var(--text); }
+.dl-top.busy { color: var(--accent); }
+.dl-top.active { background: var(--accent-soft); color: var(--accent); }
+.dl-top .corner-badge { top: 1px; right: 0; }
 .corner-badge {
   position: absolute; top: -8px; right: -8px; min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 8px; background: var(--accent); color: var(--accent-text);
@@ -146,8 +154,6 @@ main {
   .tab.active { color: var(--accent); }
   .tab { position: relative; }
   .tab-icon svg { width: 25px; height: 25px; }
-  .corner-badge { box-shadow: 0 0 0 2px var(--surface); }
-  #downloads-tab .tab-icon { margin-right: 0; }
   /* the "new" number sits just right of the small label, without shifting it off-centre */
   .tab .pill { position: absolute; top: 34px; left: calc(50% + 31px); min-width: 15px; height: 15px; font-size: .6rem; padding: 0 4px; }
   .logout { margin-left: auto; }
@@ -227,6 +233,37 @@ details.notice summary { cursor: pointer; }
 .dl-btn.done { background: var(--ok-soft); color: var(--ok); }
 .dl-btn.failed { background: var(--accent-soft); color: var(--danger); }
 .dl-btn .spinner { width: 18px; height: 18px; border-color: transparent; border-top-color: currentColor; border-right-color: currentColor; }
+
+/* ---------- Library strip + Downloading page ---------- */
+.dl-strip {
+  display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; padding: 12px 16px;
+  background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); border: 1px solid var(--border);
+  font-size: .95rem;
+}
+.dl-strip[hidden] { display: none; }
+.dl-strip:hover { border-color: var(--accent); }
+.dl-strip-text { white-space: nowrap; flex-shrink: 0; }
+.dl-strip-bar { flex: 1; max-width: 160px; min-width: 0; }
+.dl-strip-bar[hidden] { display: none; }
+.dl-strip-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .6s ease; }
+.dl-strip-open { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; color: var(--accent); font-weight: 600; white-space: nowrap; }
+.dl-strip-open svg { width: 16px; height: 16px; }
+.dl-failed-note { justify-content: space-between; }
+.title-note { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.job-num { width: 22px; text-align: center; font-weight: 600; color: var(--muted); flex-shrink: 0; margin-left: 4px; }
+.job-thumb { flex-shrink: 0; display: flex; }
+a.job-title:hover { color: var(--accent); }
+.ready { color: var(--ok); font-weight: 600; display: inline-flex; align-items: center; gap: 3px; }
+.ready svg { width: 13px; height: 13px; }
+.job-play { flex-shrink: 0; gap: 6px; margin-right: 4px; }
+.job-play svg { width: 18px; height: 18px; }
+@media (max-width: 560px) { .job-play { width: 44px; padding: 0; } }
+@media (max-width: 720px) {
+  .dl-top { width: 36px; height: 36px; }
+  .brand { white-space: nowrap; }
+  .topbar-inner:has(.dl-top) { gap: 8px; }
+}
+@media (max-width: 380px) { .usage-today { display: none; } }
 
 /* ---------- downloads ---------- */
 .jobs { display: flex; flex-direction: column; gap: 10px; }

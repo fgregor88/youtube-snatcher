@@ -24,7 +24,7 @@
   <script>window.KEEP_CONTEXT = {{ cat.id | tojson }};</script>
   <div class="cat-head">
     <nav class="crumbs" aria-label="Where you are">
-      <a href="/downloads?tab=keep" class="crumb-root" data-drop-cat=""><svg><use href="#i-star-fill"/></svg>Keep</a>
+      <a href="/library?tab=keep" class="crumb-root" data-drop-cat=""><svg><use href="#i-star-fill"/></svg>Keep</a>
       {% if crumbs|length > 1 %}<span class="sep">›</span>{{ trail(crumbs[:-1], links=True) }}{% endif %}
       <span class="sep">›</span>
     </nav>
@@ -52,7 +52,7 @@
 
   <div class="list-head">
     <h2 class="section-title">All {{ videos|length }} {{ cat.name }} video{{ "s" if videos|length != 1 }}{% if tiles %} <span>· including everything inside</span>{% endif %}</h2>
-    {% if videos|length > 1 %}{{ sort_links("/downloads?cat=" ~ cat.id) }}{% endif %}
+    {% if videos|length > 1 %}{{ sort_links("/library?cat=" ~ cat.id) }}{% endif %}
   </div>
   {% if videos %}
   <div class="grid">{% for j in videos %}{{ dl_card(j, "keep", tags[j.id]) }}{% endfor %}</div>
@@ -107,7 +107,7 @@
   </dialog>
 
 {% else %}
-  <form class="search keep-search" action="/downloads" method="get" role="search">
+  <form class="search keep-search" action="/library" method="get" role="search">
     <svg><use href="#i-search"/></svg>
     <input type="hidden" name="tab" value="keep">
     <input type="search" name="q" id="keep-q" value="{{ q }}" placeholder="Search kept videos & categories" autocomplete="off" enterkeyhint="search">
@@ -160,7 +160,7 @@
     {% if kept %}
     <div class="list-head">
       <h2 class="section-title">{% if has_categories %}Not in a category <span>· {{ videos|length }}</span>{% else %}All kept videos{% endif %}</h2>
-      {% if videos|length > 1 %}{{ sort_links("/downloads?tab=keep") }}{% endif %}
+      {% if videos|length > 1 %}{{ sort_links("/library?tab=keep") }}{% endif %}
     </div>
     {% if videos %}
     <div class="grid">{% for j in videos %}{{ dl_card(j, "keep", tags.get(j.id)) }}{% endfor %}</div>

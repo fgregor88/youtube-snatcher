@@ -7,7 +7,7 @@
 {% block usage %}data-usage="watch" data-usage-job="{{ job.id }}"{% if worth_ask %} data-worth="ask"{% endif %}{% endblock %}
 {% block content %}
 <div class="watch">
-  <a class="back" href="/downloads"><svg><use href="#i-back"/></svg>Downloads</a>
+  <a class="back" href="/library"><svg><use href="#i-back"/></svg>Library</a>
   <div class="player">
     <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
   </div>
@@ -39,7 +39,7 @@
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
     <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
-  <div class="chips filed-in" id="filed-in" {% if not (job.kept and filed) %}hidden{% endif %}>{% for f in filed %}<a class="chip filed-tag" href="/downloads?cat={{ f.id }}"><svg><use href="#i-folder"/></svg>{{ trail(f.crumbs) }}</a>{% endfor %}</div>
+  <div class="chips filed-in" id="filed-in" {% if not (job.kept and filed) %}hidden{% endif %}>{% for f in filed %}<a class="chip filed-tag" href="/library?cat={{ f.id }}"><svg><use href="#i-folder"/></svg>{{ trail(f.crumbs) }}</a>{% endfor %}</div>
   <p class="keep-note muted" id="keep-note">{% if job.kept %}Kept: this video is never cleaned up.{% elif cleanup and cleanup.on %}Watch once: {% if cleanup.days <= 0 %}cleaned up today{% elif cleanup.days == 1 %}cleaned up tomorrow{% else %}cleaned up in {{ cleanup.days }} days{% endif %}, unless you keep it.{% else %}Watch once (auto-cleanup is off).{% endif %}</p>
   {% if description.strip() %}
   <div class="description" id="description">
@@ -175,7 +175,7 @@
       : !c || !c.on ? 'Watch once (auto-cleanup is off).'
       : `Watch once: cleaned up ${c.days <= 0 ? 'today' : c.days === 1 ? 'tomorrow' : 'in ' + c.days + ' days'}, unless you keep it.`;
     const filed = document.getElementById('filed-in');
-    filed.innerHTML = s.filed.map(f => `<a class="chip filed-tag" href="/downloads?cat=${f.id}"><svg><use href="#i-folder"/></svg>${trailHtml(f.crumbs)}</a>`).join('');
+    filed.innerHTML = s.filed.map(f => `<a class="chip filed-tag" href="/library?cat=${f.id}"><svg><use href="#i-folder"/></svg>${trailHtml(f.crumbs)}</a>`).join('');
     filed.hidden = !(s.kept && s.filed.length);
   });
 
