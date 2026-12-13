@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
@@ -88,6 +88,7 @@ download_manager = downloads.DownloadManager(
 categories = categories_mod.Categories(DATA_DIR / "categories.json")
 templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
+playlists = playlists_mod.Playlists(DATA_DIR)
 templates.env.globals["has_avatar"] = channel_meta.has_avatar
 
 
@@ -605,6 +606,84 @@ async def channel_more(request: Request, cid: str, start: int = 31):
     )
     resp.headers["X-Has-More"] = "1" if has_more else "0"
     resp.headers["X-Next-Start"] = str(max(1, start) + CHANNEL_BATCH)
+    return resp
+
+
+# ---------------------------------------------------------------- playlists
+
+PLAYLIST_TIMEOUT = 45
+
+
+@app.get("/api/channel/{cid}/playlists", response_class=HTMLResponse)
+async def channel_playlists(request: Request, cid: str):
+    """The channel's playlists as tiles, for the Playlists switch on its page."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        items = await asyncio.wait_for(asyncio.to_thread(playlists.of_channel, cid), PLAYLIST_TIMEOUT)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    resp = templates.TemplateResponse(request, "_playlists.html", {"playlists": items, "cid": cid})
+    resp.headers["X-Count"] = str(len(items))
+    return resp
+
+
+async def _playlist_page(pid: str, start: int) -> dict:
+    data = await asyncio.wait_for(asyncio.to_thread(playlists.page, pid, start), PLAYLIST_TIMEOUT)
+    videos = [youtube.with_age(v) for v in data["videos"]]
+    _add_durations(videos)
+    return {**data, "videos": videos}
+
+
+@app.get("/playlist/{pid}", response_class=HTMLResponse)
+async def playlist_page(request: Request, pid: str, ch: str = ""):
+    if not _logged_in(request):
+        return _login_redirect()
+    if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
+        return RedirectResponse("/channels", status_code=303)
+    error, pl = "", None
+    try:
+        pl = await _playlist_page(pid, 1)
+    except Exception:  # noqa: BLE001 - show the page with "Try again"
+        error = "Couldn't reach YouTube for this playlist right now."
+    cid = (pl or {}).get("channel_id") or (ch if CHANNEL_ID_RE.fullmatch(ch) else "")
+    if cid:
+        channel_meta.want([cid], front=True)
+    channel = (pl or {}).get("channel") or (channel_meta.get(cid).get("title") if cid else "") or ""
+    status = download_manager.status_by_video()
+    return templates.TemplateResponse(
+        request,
+        "playlist.html",
+        {
+            "pid": pid,
+            "pl": pl or {"title": "Playlist", "videos": [], "has_more": False},
+            "cid": cid,
+            "channel": channel,
+            "error": error,
+            "dl_status": status,
+            "downloaded": sum(1 for v in (pl or {}).get("videos", []) if status.get(v["id"]) == "done"),
+            "next_start": 1 + playlists_mod.PAGE_SIZE,
+        },
+    )
+
+
+@app.get("/api/playlist/{pid}/more", response_class=HTMLResponse)
+async def playlist_more(request: Request, pid: str, start: int = 51):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        pl = await _playlist_page(pid, max(1, start))
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    resp = templates.TemplateResponse(
+        request, "_playlist_rows.html", {"videos": pl["videos"], "dl_status": download_manager.status_by_video()}
+    )
+    resp.headers["X-Has-More"] = "1" if pl["has_more"] else "0"
+    resp.headers["X-Next-Start"] = str(max(1, start) + playlists_mod.PAGE_SIZE)
     return resp
 
 

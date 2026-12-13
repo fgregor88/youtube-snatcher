@@ -1,0 +1,28 @@
+{#- Videos of one playlist as numbered rows, in playlist order. -#}
+{% for v in videos %}
+{% set st = dl_status.get(v.id) %}
+<article class="pl-row card" data-id="{{ v.id }}">
+  <span class="pl-pos">{{ v.pos }}</span>
+  <a href="{{ v.url }}" target="_blank" rel="noopener" class="thumb">
+    <img src="{{ v.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+    {% if v.duration %}<span class="badge">{{ v.duration }}</span>{% elif not v.is_short %}<span class="badge" data-duration-for="{{ v.id }}" hidden></span>{% endif %}
+  </a>
+  <div class="card-text">
+    <h3 class="card-title"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h3>
+    <div class="card-meta">{{ v.ago }}{% if v.views %}{% if v.ago %} · {% endif %}{{ v.views|compact }} views{% endif %}</div>
+  </div>
+  {% if st == "done" %}
+    <a class="btn dl-btn done" href="/library" title="Downloaded" aria-label="Downloaded"><svg><use href="#i-check"/></svg></a>
+  {% elif st in ("queued", "downloading") %}
+    <a class="btn dl-btn queued" href="/downloading" title="Downloading" aria-label="Downloading"><span class="spinner"></span></a>
+  {% else %}
+    <form method="post" action="/download" class="dl-form" style="margin:0">
+      <input type="hidden" name="video_id" value="{{ v.id }}">
+      <input type="hidden" name="title" value="{{ v.title }}">
+      <input type="hidden" name="channel" value="{{ v.channel }}">
+      <input type="hidden" name="thumbnail" value="{{ v.thumbnail }}">
+      <button class="dl-btn {% if st == 'failed' %}failed{% endif %}" title="{% if st == 'failed' %}Download failed, tap to retry{% else %}Download{% endif %}" aria-label="Download"><svg><use href="#{% if st == 'failed' %}i-refresh{% else %}i-download{% endif %}"/></svg></button>
+    </form>
+  {% endif %}
+</article>
+{% endfor %}
