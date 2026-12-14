@@ -31,10 +31,13 @@
         <button type="button" class="btn-primary" id="album-play"><svg><use href="#i-play"/></svg>Play{% if album.playable|length < album.tracks|length %} · {{ album.playable|length }} of {{ album.tracks|length }} songs{% endif %}</button>
         <button type="button" class="btn" id="album-to-mix"><svg><use href="#i-plus"/></svg>Add to playlist</button>
         {% endif %}
+        {#- An album you have shows this button only when songs are missing from its folder. -#}
+        {% set missing_n = album.tracks|length - album.playable|length %}
+        {% set complete = album.playable and missing_n <= 0 %}
         {% if album.tracks %}
         <button type="button" class="{{ 'btn' if album.playable else 'btn-primary' }}" id="album-download" {% if not folder_ok %}disabled{% endif %}
-          {% if job and job.status in ("queued", "downloading") %}hidden{% endif %}>
-          <svg><use href="#i-download"/></svg><span id="album-download-text">{% if job and job.status == "done" %}Download again{% else %}Download album{% endif %}{% if album.size_mb %} · about {{ album.size_mb }} MB{% endif %}</span>
+          {% if complete or (job and job.status in ("queued", "downloading")) %}hidden{% endif %}>
+          <svg><use href="#i-download"/></svg><span id="album-download-text">{% if album.playable %}Get {{ missing_n }} missing song{{ "s" if missing_n != 1 }}{% else %}Download album{% if album.size_mb %} · about {{ album.size_mb }} MB{% endif %}{% endif %}</span>
         </button>
         {% endif %}
         <a class="btn" href="https://music.youtube.com/playlist?list={{ album.playlist_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube Music</a>
@@ -88,6 +91,7 @@
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
   const mb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
 
+  const complete = {{ (album.playable and album.tracks|length <= album.playable|length)|tojson }};
   let wasActive = false;
   function render(st) {
     clearTimeout(timer);
@@ -97,7 +101,7 @@
     if (!st || !st.status) { box.hidden = true; return; }
     box.hidden = false;
     const active = st.status === 'queued' || st.status === 'downloading';
-    if (btn) btn.hidden = active;
+    if (btn) btn.hidden = active || complete;
     const bad = new Set((st.failed || []).map(f => f.pos));
     document.querySelectorAll('.track').forEach(t => {
       const pos = +t.dataset.pos;
@@ -106,7 +110,7 @@
       else if (st.status === 'done' || (active && pos < st.current)) t.classList.add('got');
     });
     const failed = (st.failed || []).length
-      ? `<div class="small">${st.failed.length} song${st.failed.length === 1 ? '' : 's'} couldn’t be downloaded: ${st.failed.map(f => esc(f.title)).join(', ')}. Tap Download again to retry ${st.failed.length === 1 ? 'it' : 'them'}.</div>` : '';
+      ? `<div class="small">${st.failed.length} song${st.failed.length === 1 ? '' : 's'} couldn’t be downloaded: ${st.failed.map(f => esc(f.title)).join(', ')}. Tap Get missing songs to try ${st.failed.length === 1 ? 'it' : 'them'} again.</div>` : '';
     if (st.status === 'queued') {
       box.className = 'album-status notice';
       box.innerHTML = '<span class="spinner"></span><span>Waiting to start…</span>';
@@ -120,7 +124,6 @@
       box.className = 'album-status notice ok';
       box.innerHTML = `<svg><use href="#i-check"/></svg><span><span><b>In your music</b> · ${st.done} song${st.done === 1 ? '' : 's'}${st.size ? ' · ' + mb(st.size) : ''}</span>
         <span class="small">Music › ${esc((st.folder || '').replaceAll('/', ' › '))}</span>${failed}</span>`;
-      if (btnText) btnText.textContent = 'Download again' + sizeText;
     } else {
       box.className = 'album-status notice error';
       box.innerHTML = `<span><b>Download failed.</b> ${esc(st.error)}</span>`;
