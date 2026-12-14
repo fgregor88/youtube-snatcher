@@ -18,6 +18,8 @@ CLEANUP_NEW_CHOICES = [7, 14, 30, 60, 90]
 CLEANUP_AUTO_CHOICES = [3, 5, 7, 14, 30]
 STORAGE_APP_GB_CHOICES = [50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000]
 STORAGE_FREE_GB_CHOICES = [20, 50, 100, 200, 300, 500, 1000]
+AUTO_TOTAL_CHOICES = [2, 4, 6, 8, 10, 15]
+AUTO_PILE_UP_CHOICES = [3, 5, 8, 10]
 BREAK_CHOICES = [15, 20, 30, 45, 60, 90, 120]
 BREAK_AWAY_CHOICES = [5, 10, 15, 20, 30]
 BEDTIME_WARN_CHOICES = [0, 5, 10, 15, 30]
@@ -60,6 +62,13 @@ DEFAULTS = {
     "storage_mode": "app",  # "app" = YT Snatcher uses at most storage_app_gb; "free" = leave storage_free_gb free
     "storage_app_gb": 300,
     "storage_free_gb": 100,
+    # Automatic downloads (Settings › Automation; per-channel rules are in autodl.py).
+    "auto_enabled": True,  # off = nothing downloads by itself, followed playlists included
+    "auto_window": True,  # automatic downloads run only between auto_window_start and auto_window_end
+    "auto_window_start": "01:00",
+    "auto_window_end": "06:00",
+    "auto_total_day": 6,
+    "auto_pile_up": 5,
     # Mindful use: break and bedtime reminders, shown in the app only (see reminders.py).
     "bedtime_enabled": True,
     "bedtime_start": "21:00",  # no videos after 21:00

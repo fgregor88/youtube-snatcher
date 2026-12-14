@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import avatar %}
 {% set section = "settings" %}
 {% macro select(name, value, options, labels={}) -%}
 <select name="{{ name }}" id="{{ name }}">
@@ -59,6 +60,7 @@
         </div>
       </div>
       {% endif %}
+      {% if auto.forecast.label %}<p class="muted small space-note">⚡ Your <a class="link" href="#automation">Auto-download rules</a> add {{ auto.forecast.label }} a week.</p>{% endif %}
       {% if space.on %}
       {% if space.over %}
       <div class="notice error space-note">Over the limit by {{ space.over|size }}. {% if space.would_go %}{{ space.would_go }} Watch once video{{ "s" if space.would_go != 1 }} go{{ "es" if space.would_go == 1 }} at the next clean-up (every 15 minutes).{% endif %}{% if space.short %} Even with all Watch once videos gone, it's still over: only your Library is left, and that's never touched.{% endif %}</div>
@@ -232,26 +234,88 @@
   </form>
 
   <div class="panel" id="automation">
-    <h3>⚡ Automatic downloads</h3>
-    <p class="muted small" style="margin:2px 0 6px">Channels with Auto-download bring their new videos by themselves, into Watch once. Only videos published after you switch it on, no Shorts or live streams, 5 to 60 minutes long. At most {{ auto.per_channel }} a day from one channel and {{ auto.total }} a day in total; extra ones wait for the next day. A channel pauses itself when {{ auto.pile_up }} of its automatic videos are still unopened. Switch it on or off on a channel's page with ⚡ Auto-download.</p>
-    {% for r in auto.rows %}
-    <div class="setting auto-row">
-      <a class="label" href="/channel/{{ r.cid }}"><strong>{{ r.title }}</strong><span>{% if r.paused %}Paused: too many unopened videos{% else %}On{% endif %}</span></a>
-      <span class="chip{% if not r.paused %} auto-chip{% endif %}">{% if r.paused %}Paused{% else %}⚡ On{% endif %}</span>
+    <h3>⚡ Automation</h3>
+    <p class="muted small" style="margin:2px 0 6px">Everything that downloads by itself, in one place. New videos are noticed when the feed checks your channels; the downloads run {% if s.auto_window %}at night, {{ auto.window }}{% else %}right away{% endif %}.</p>
+    <form method="post" action="/automation/settings" class="auto-top">
+      <div class="setting">
+        <label class="label" for="auto_enabled"><strong>Automatic downloads</strong><span>Off = nothing downloads by itself, followed playlists too.</span></label>
+        <label class="switch"><input type="checkbox" name="auto_enabled" id="auto_enabled" {% if s.auto_enabled %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting">
+        <label class="label" for="auto_window"><strong>Download only at night</strong><span>So the NAS and your internet are busy while you sleep. Off = right away.</span></label>
+        <label class="switch"><input type="checkbox" name="auto_window" id="auto_window" {% if s.auto_window %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting" id="auto-window-row" {% if not s.auto_window %}hidden{% endif %}>
+        <span class="label"><strong>Download window</strong><span>Picked videos wait on the Downloading page until then.</span></span>
+        <span class="budget-fields">
+          {% set hours = choices.hours if s.auto_window_start in choices.hours else [s.auto_window_start] + choices.hours %}
+          <select name="auto_window_start" aria-label="From">{% for h in hours %}<option value="{{ h }}" {% if h == s.auto_window_start %}selected{% endif %}>{{ h }}</option>{% endfor %}</select>
+          <span class="muted">to</span>
+          {% set hours = choices.hours if s.auto_window_end in choices.hours else [s.auto_window_end] + choices.hours %}
+          <select name="auto_window_end" aria-label="To">{% for h in hours %}<option value="{{ h }}" {% if h == s.auto_window_end %}selected{% endif %}>{{ h }}</option>{% endfor %}</select>
+        </span>
+      </div>
+      <div class="setting">
+        <label class="label" for="auto_total_day"><strong>At most per day, all together</strong><span>Extra ones wait for the next day.</span></label>
+        {{ select("auto_total_day", s.auto_total_day, choices.auto_total_day, {}) }}
+      </div>
+      <div class="setting">
+        <label class="label" for="auto_pile_up"><strong>Pause a channel after</strong><span>This many of its Watch once videos still unopened.</span></label>
+        <select name="auto_pile_up" id="auto_pile_up">{% for o in choices.auto_pile_up %}<option value="{{ o }}" {% if o == s.auto_pile_up %}selected{% endif %}>{{ o }} unwatched</option>{% endfor %}</select>
+      </div>
+      <div class="auto-save"><button class="btn-primary">Save</button></div>
+    </form>
+    {% if not s.auto_enabled %}<p class="notice error space-note">Automatic downloads are switched off. Nothing below downloads until you switch them on again.</p>{% endif %}
+
+    <h4 class="auto-sub">Channels <span class="muted">· {{ auto.on_count }} on</span></h4>
+    {% if auto.rows %}
+    <div class="auto-table">
+      <div class="auto-tr auto-th"><span>Channel</span><span>Rules</span><span>Goes to</span><span>Last 30 days</span><span></span></div>
+      {% for r in auto.rows %}
+      <div class="auto-tr{% if not r.on %} off{% endif %}">
+        <a class="auto-ch" href="/channel/{{ r.cid }}">{{ avatar(r.title, r.cid) }}<strong>{{ r.title }}</strong></a>
+        <span class="auto-rules-cell">{{ r.rules }}</span>
+        <span>{% if r.dest %}☆ {{ r.dest }}{% else %}Watch once{% endif %}</span>
+        <span>{{ r.came }} came · <b>{{ r.opened }} watched</b>
+          {% if r.paused %}<br><span class="chip warn-chip">Paused: {{ r.unopened }} unwatched</span>{% elif r.waits_tick %}<br><span class="chip warn-chip">Needs the extra tick</span>{% endif %}</span>
+        <span class="auto-switch-cell">
+          {% if r.paused %}<button type="button" class="btn small-btn" data-auto-row="resume" data-cid="{{ r.cid }}">Resume</button>{% endif %}
+          <label class="switch" title="{% if r.on %}Turn off{% else %}Turn on{% endif %}"><input type="checkbox" data-auto-toggle data-cid="{{ r.cid }}" {% if r.on %}checked{% endif %} aria-label="Auto-download for {{ r.title }}"><span></span></label>
+          {% if not r.on %}<button type="button" class="icon-btn" data-auto-row="forget" data-cid="{{ r.cid }}" title="Take off this list" aria-label="Take {{ r.title }} off this list"><svg><use href="#i-x"/></svg></button>{% endif %}
+        </span>
+      </div>
+      {% endfor %}
     </div>
+    <p class="muted small" style="margin:8px 0 0">{{ auto.today }} of {{ s.auto_total_day }} automatic downloads picked today.{% if auto.waiting and not auto.window_open %} {{ auto.waiting }} waiting for tonight ({{ auto.window }}).{% endif %} Change a channel's rules with ⚡ on its page.</p>
     {% else %}
-    <div class="setting"><span class="label"><strong>No channels yet</strong><span>Nothing downloads by itself.</span></span></div>
-    {% endfor %}
-    {% if auto.rows %}<p class="muted small" style="margin:8px 0 0">{{ auto.today }} of {{ auto.total }} automatic downloads used today.</p>{% endif %}
+    <div class="setting"><span class="label"><strong>No channels yet</strong><span>Switch it on with ⚡ Auto-download on a channel's page.</span></span></div>
+    {% endif %}
     {% if auto.rows and auto.space_wait %}<p class="muted small" style="margin:6px 0 0">Waiting for space: the <a class="link" href="#storage">storage limit</a> is nearly reached. They start again by themselves once there's room.</p>{% endif %}
     {% if auto.favs %}
     <div class="setting">
-      <span class="label"><strong>All favourites</strong><span>{% if auto.favs_off %}{{ auto.favs_on }} of {{ auto.favs }} favourite channels have it on.{% else %}All {{ auto.favs }} favourite channels have it on.{% endif %}</span></span>
+      <span class="label"><strong>All favourites</strong><span>{% if auto.favs_off %}{{ auto.favs_on }} of {{ auto.favs }} favourite channels have it on. Each gets the default rules; change them on its page.{% else %}All {{ auto.favs }} favourite channels have it on.{% endif %}{% if auto.fun_favs %} {{ auto.fun_favs }} Fun or Unproductive one{{ "s" if auto.fun_favs != 1 }} need{{ "s" if auto.fun_favs == 1 }} the extra tick on {{ "their" if auto.fun_favs != 1 else "its" }} page.{% endif %}</span></span>
       <span class="preview-btns">
-        {% if auto.favs_off %}<form method="post" action="/automation/favourites" style="margin:0"><input type="hidden" name="on" value="1"><button class="btn">Turn on for all favourites</button></form>{% endif %}
+        {% if auto.favs_off > auto.fun_favs %}<form method="post" action="/automation/favourites" style="margin:0"><input type="hidden" name="on" value="1"><button class="btn">♥ Turn on for all favourites</button></form>{% endif %}
         {% if auto.favs_on %}<form method="post" action="/automation/favourites" style="margin:0" onsubmit="return confirm('Turn Auto-download off for all favourite channels? Videos already downloaded stay.')"><input type="hidden" name="on" value="0"><button class="btn">Turn off for all</button></form>{% endif %}
       </span>
     </div>
+    {% endif %}
+
+    <h4 class="auto-sub">Followed playlists <span class="muted">· {{ auto.playlists|length }}</span></h4>
+    {% for p in auto.playlists %}
+    <div class="auto-tr auto-pl">
+      <a class="auto-ch" href="/playlist/{{ p.pid }}"><span><strong>{{ p.title }}</strong>{% if p.channel %}<br><span class="muted small">{{ p.channel }}</span>{% endif %}</span></a>
+      <span class="muted">{% if p.checked %}Checked {{ p.checked|ago_short }}{% else %}Not checked yet{% endif %}{% if p.error %} · YouTube didn't answer{% endif %}</span>
+      <span>{% if p.dest %}☆ {{ p.dest }}{% else %}Watch once{% endif %}</span>
+      <span>{% if p.new %}<span class="chip auto-chip">Following · {{ p.new }} new</span>{% endif %}</span>
+      <span class="auto-switch-cell"><label class="switch" title="Stop following"><input type="checkbox" checked data-unfollow="{{ p.pid }}" aria-label="Follow {{ p.title }}"><span></span></label></span>
+    </div>
+    {% else %}
+    <div class="setting"><span class="label"><strong>None yet</strong><span>Follow a playlist from its “Download playlist” panel, and its new parts come by themselves.</span></span></div>
+    {% endfor %}
+
+    {% if auto.forecast.label %}
+    <p class="auto-forecast">📦 Your rules add <b>{{ auto.forecast.label }} a week</b> (about {{ auto.forecast.videos }} video{{ "s" if auto.forecast.videos != 1 }}){% if auto.forecast.kept %}, {{ auto.forecast.kept|size }} of it into your Library, which is never cleaned up{% endif %}. A rough guess from how often the channels upload.</p>
     {% endif %}
   </div>
 
@@ -379,6 +443,48 @@
 
 {% block scripts %}
 <script>
+// Automation: the night window row shows only when it's on; channel switches and followed playlists act right away.
+document.getElementById('auto_window').addEventListener('change', e => {
+  document.getElementById('auto-window-row').hidden = !e.target.checked;
+});
+async function autoPost(cid, body) {
+  const r = await fetch('/api/auto/' + cid, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  if (r.status === 401) { location.href = '/login'; return null; }
+  return r;
+}
+function autoBack(msg) { location.href = '/settings?msg=' + encodeURIComponent(msg) + '#automation'; }
+document.querySelectorAll('[data-auto-toggle]').forEach(t => t.addEventListener('change', async () => {
+  const on = t.checked;
+  if (!on && !confirm('Turn Auto-download off for this channel? Videos already downloaded stay.')) { t.checked = true; return; }
+  t.disabled = true;
+  try {
+    const r = await autoPost(t.dataset.cid, {action: on ? 'on' : 'off'});
+    if (!r) return;
+    const d = await r.json();
+    if (r.status === 409) { t.checked = false; t.disabled = false; toast(d.msg); return; }
+    if (!r.ok) throw 0;
+    autoBack(on ? 'Auto-download is on again, with the same rules.' : 'Auto-download is off. What’s downloaded stays.');
+  } catch { t.checked = !on; t.disabled = false; toast('Couldn’t change Auto-download. Try again.'); }
+}));
+document.querySelectorAll('[data-auto-row]').forEach(b => b.addEventListener('click', async () => {
+  b.disabled = true;
+  try {
+    const r = await autoPost(b.dataset.cid, {action: b.dataset.autoRow});
+    if (!r) return;
+    if (!r.ok) throw 0;
+    autoBack(b.dataset.autoRow === 'resume' ? 'Resumed. New videos can come again.' : 'Taken off the list.');
+  } catch { b.disabled = false; toast('Couldn’t change Auto-download. Try again.'); }
+}));
+document.querySelectorAll('[data-unfollow]').forEach(t => t.addEventListener('change', async () => {
+  if (!confirm('Stop following this playlist? What’s downloaded stays.')) { t.checked = true; return; }
+  t.disabled = true;
+  try {
+    const r = await fetch('/api/playlist/' + t.dataset.unfollow + '/unfollow', {method: 'POST'});
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) throw 0;
+    autoBack('Not following that playlist any more. What’s downloaded stays.');
+  } catch { t.checked = true; t.disabled = false; toast('Couldn’t stop following. Try again.'); }
+}));
 // Storage limit: show the two choices only when it's on; picking a size also picks its choice.
 document.getElementById('storage_on').addEventListener('change', e => {
   document.getElementById('storage-modes').hidden = !e.target.checked;

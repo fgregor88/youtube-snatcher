@@ -69,22 +69,66 @@
   </dialog>
   {% endif %}
 
+  {% set r = auto.rules %}
   <dialog class="sheet auto-sheet" id="auto-dialog" data-cid="{{ cid }}" data-title="{{ title }}">
+    <form id="auto-form">
     <h3>⚡ Auto-download</h3>
-    <p class="muted">New videos from {{ title }} download by themselves and wait for you in My videos › Watch once, where they clean themselves up.</p>
-    <ul class="auto-rules">
-      <li>Only videos published from the moment you switch it on{% if auto.on %} ({{ auto.since }}){% endif %}.</li>
-      <li>No Shorts or live streams, only videos 5 to 60 minutes long.</li>
-      <li>At most 2 a day from this channel, 6 a day from all channels. Extra ones wait for the next day.</li>
-      <li>If 5 of its videos sit unopened, it pauses until you resume it.</li>
-    </ul>
-    <p class="auto-status" id="auto-status">{% if auto.paused %}<b>Paused:</b> {{ auto.unopened }} automatic videos from this channel are still unopened, so nothing more comes until you resume.{% elif auto.on %}<b>On.</b> {{ auto.today }} downloaded today, {{ auto.total }} so far.{% endif %}</p>
-    <div class="sheet-actions">
-      <button type="button" class="btn" id="auto-cancel">Close</button>
-      {% if auto.paused %}<button type="button" class="btn" data-auto="off">Turn off</button><button type="button" class="btn-primary" data-auto="resume">Resume</button>
-      {% elif auto.on %}<button type="button" class="btn-primary btn-danger-fill" data-auto="off">Turn off</button>
-      {% else %}<button type="button" class="btn-primary" data-auto="on">Turn on</button>{% endif %}
+    <p class="muted">New videos from {{ title }} download by themselves{% if auto.window != "right away" %} at night ({{ auto.window }}){% endif %}.</p>
+    {% if auto.master_off %}<p class="notice error">Automatic downloads are switched off in <a class="link" href="/settings#automation">Settings</a>, so nothing comes until you switch them on there.</p>{% endif %}
+    <div class="setting auto-main">
+      <label class="label" for="auto-on"><strong>Auto-download new videos</strong><span>Only videos published from {% if auto.on %}{{ auto.since }}{% else %}now{% endif %} on. Never Shorts or live streams.</span></label>
+      <label class="switch"><input type="checkbox" id="auto-on" {% if auto.on %}checked{% endif %}><span></span></label>
     </div>
+    <div id="auto-rules-box">
+      <p class="auto-group">Which videos</p>
+      <div class="auto-field">
+        <strong>Length</strong>
+        <span class="auto-length">
+          <select id="auto-min" aria-label="At least">{% for m in auto_choices.min %}<option value="{{ m }}" {% if m == r.min %}selected{% endif %}>{% if m %}{{ m }} min{% else %}any{% endif %}</option>{% endfor %}</select>
+          <span class="muted">to</span>
+          <select id="auto-max" aria-label="At most">{% for m in auto_choices.max %}<option value="{{ m }}" {% if m == r.max %}selected{% endif %}>{% if m %}{{ m }} min{% else %}any length{% endif %}</option>{% endfor %}</select>
+        </span>
+      </div>
+      <div class="auto-field">
+        <strong>At most per day</strong>
+        <span class="segmented auto-perday" role="radiogroup" aria-label="At most per day">
+          {% for n in auto_choices.per_day %}<button type="button" role="radio" data-n="{{ n }}" class="{% if n == r.per_day %}on{% endif %}" aria-checked="{{ 'true' if n == r.per_day else 'false' }}">{{ n }}</button>{% endfor %}
+        </span>
+        <span class="muted small">Extra ones wait for the next day.</span>
+      </div>
+      <p class="auto-group">Where they go</p>
+      <label class="check-row pls-choice">
+        <input type="radio" name="auto-dest" value="" {% if not r.dest or not auto.dest_label %}checked{% endif %}>
+        <span><b>Watch once</b><span class="muted small">Cleans itself up. Gone after a few days if you never open it.</span></span>
+      </label>
+      <label class="check-row pls-choice">
+        <input type="radio" name="auto-dest" value="cat" {% if r.dest and auto.dest_label %}checked{% endif %} {% if not cat_paths %}disabled{% endif %}>
+        <span><b>☆ Library category</b><span class="muted small">{% if cat_paths %}Kept until you delete it. Good for lessons and courses.{% else %}Make a category in My videos › Library first.{% endif %}</span>
+          {% if cat_paths %}<select id="auto-cat" aria-label="Library category">{% for c in cat_paths %}<option value="{{ c.id }}" {% if c.id == r.dest %}selected{% endif %}>{% for p in c.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</select>{% endif %}
+        </span>
+      </label>
+      <div class="setting">
+        <label class="label" for="auto-720"><strong>Smaller files (720p)</strong><span>About half the space. Fine for lessons and talking heads.</span></label>
+        <label class="switch"><input type="checkbox" id="auto-720" {% if r.q720 %}checked{% endif %}><span></span></label>
+      </div>
+      {% if auto.tick_needed %}
+      <label class="check-row auto-tick">
+        <input type="checkbox" id="auto-tick" {% if r.tick %}checked{% endif %}>
+        <span>{{ auto.type.emoji }} <b>I know this is a {{ auto.type.name }} channel.</b> <span class="muted small">Its videos still count toward your budgets, and in Strict mode they stay hidden until they're allowed.</span></span>
+      </label>
+      {% elif auto.type.id %}
+      <p class="auto-type-note">{{ auto.type.emoji }} This is a {{ auto.type.name }} channel, so it's allowed. Fun and Unproductive channels need one extra tick.</p>
+      {% else %}
+      <p class="auto-type-note">This channel has no video type yet. Fun and Unproductive channels need one extra tick.</p>
+      {% endif %}
+    </div>
+    <p class="auto-status" id="auto-status">{% if auto.paused %}<b>Paused:</b> {{ auto.unopened }} automatic videos from this channel are still unopened, so nothing more comes until you resume.{% elif auto.waits_tick %}<b>Waiting:</b> this became a {{ auto.type.name }} channel, so it needs the extra tick above.{% elif auto.on %}<b>On.</b> {{ auto.today }} picked today, {{ auto.total }} downloaded so far.{% endif %}</p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" id="auto-cancel">Cancel</button>
+      {% if auto.paused %}<button type="button" class="btn" id="auto-resume">Resume</button>{% endif %}
+      <button type="submit" class="btn-primary" id="auto-save">Save</button>
+    </div>
+    </form>
   </dialog>
 
   <div class="channel-switch segmented" id="channel-switch" role="tablist" aria-label="Show">
@@ -156,24 +200,50 @@ document.getElementById('fav-btn')?.addEventListener('click', async e => {
     b.disabled = false;
   }
 });
-// ⚡ Auto-download: a small sheet that explains the rules, with one button to switch it.
+// ⚡ Auto-download: the channel's rules, saved together with the on/off switch.
 (function () {
   const d = document.getElementById('auto-dialog');
+  const on = document.getElementById('auto-on'), box = document.getElementById('auto-rules-box');
+  const tick = document.getElementById('auto-tick');
+  const sync = () => box.classList.toggle('dim', !on.checked);
+  on.onchange = sync; sync();
   document.getElementById('auto-open').onclick = () => d.showModal();
   document.getElementById('auto-cancel').onclick = () => d.close();
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
-  d.querySelectorAll('[data-auto]').forEach(b => b.onclick = async () => {
-    const action = b.dataset.auto;
-    b.disabled = true;
+  let perDay = Number((d.querySelector('.auto-perday .on') || {}).dataset?.n || 2);
+  d.querySelectorAll('.auto-perday button').forEach(b => b.onclick = () => {
+    d.querySelectorAll('.auto-perday button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+    perDay = Number(b.dataset.n);
+  });
+  const cat = document.getElementById('auto-cat');
+  if (cat) cat.onchange = () => { d.querySelector('input[name="auto-dest"][value="cat"]').checked = true; };
+  const minSel = document.getElementById('auto-min'), maxSel = document.getElementById('auto-max');
+  async function send(body, msg, btn) {
+    btn.disabled = true;
     try {
       const r = await fetch('/api/auto/' + d.dataset.cid, {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({action, title: d.dataset.title})});
+        body: JSON.stringify({title: d.dataset.title, ...body})});
       if (r.status === 401) { location.href = '/login'; return; }
-      if (!r.ok) throw 0;
-      const msg = {on: 'Auto-download is on. New videos come by themselves.', off: 'Auto-download is off. What’s downloaded stays.', resume: 'Resumed. New videos can come again.'}[action];
+      const res = await r.json().catch(() => ({}));
+      if (r.status === 409) { btn.disabled = false; toast('Tick “I know” first, then Save.'); if (tick) tick.focus(); return; }
+      if (!r.ok) { btn.disabled = false; toast(res.error || 'Couldn’t save. Try again.'); return; }
       location.href = location.pathname + '?msg=' + encodeURIComponent(msg);
-    } catch { b.disabled = false; toast('Couldn’t change Auto-download. Try again.'); }
-  });
+    } catch { btn.disabled = false; toast('Couldn’t save. Try again.'); }
+  }
+  document.getElementById('auto-form').onsubmit = e => {
+    e.preventDefault();
+    const min = Number(minSel.value), max = Number(maxSel.value);
+    if (max && min >= max) { toast('The shortest length has to be below the longest.'); return; }
+    const destCat = d.querySelector('input[name="auto-dest"]:checked')?.value === 'cat' && cat;
+    const rules = {min, max, per_day: perDay, dest: destCat ? cat.value : '', q720: document.getElementById('auto-720').checked,
+                   tick: tick ? tick.checked : false};
+    const wasOn = {{ 'true' if auto.on else 'false' }};
+    const msg = on.checked ? (wasOn ? 'Auto-download rules saved.' : 'Auto-download is on. New videos come by themselves{% if auto.window != "right away" %}, at night{% endif %}.')
+                           : (wasOn ? 'Auto-download is off. What’s downloaded stays.' : 'Rules saved. Auto-download stays off.');
+    send({action: 'save', on: on.checked, rules}, msg, document.getElementById('auto-save'));
+  };
+  const resume = document.getElementById('auto-resume');
+  if (resume) resume.onclick = () => send({action: 'resume'}, 'Resumed. New videos can come again.', resume);
 })();
 (function () {
   const d = document.getElementById('unsub-dialog');
