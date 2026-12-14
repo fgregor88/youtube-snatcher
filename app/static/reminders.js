@@ -322,7 +322,7 @@
       <h2>${what} is done for ${bu.per === 'week' ? 'this week' : 'today'}</h2>
       <p class="rem-sub">${budgetText(bu)}</p>
       <p class="rem-tip">Strict mode: ${bu.kind === 'scroll' ? 'the feed closes' : 'these videos won’t play'} until ${until}. ${others}</p>
-      ${!onDownloads ? '<a class="rem-primary rem-btn" href="/library">Open My videos</a>' : ''}
+      ${!onDownloads ? '<a class="rem-primary rem-btn" href="/library">Open Snatched</a>' : ''}
       <a class="rem-link rem-btn" href="/time">See Your time</a>
       <p class="rem-note">${preview ? 'Preview: nothing is saved. ' : ''}You can change this any time in <a href="/settings#budgets">Settings</a>.</p>`;
     } else {
@@ -452,7 +452,7 @@
     }
     if (kind === 'nudge') {
       hideNudge();
-      showNudge({minutes: o.nudge || 20, text: 'Looking for something specific? Your Library has 3 videos you started.',
+      showNudge({minutes: o.nudge || 20, text: 'Looking for something specific? You have 3 Keepers you started.',
         label: 'Open Continue watching', href: '/library?tab=keep'});
       preview = null;
       return;

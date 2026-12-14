@@ -36,7 +36,7 @@
         <span><b>Following</b><span class="muted small" id="pl-follow-text">{% if new_parts %}{{ new_parts }} new part{{ "s" if new_parts != 1 }} downloaded since you last looked.{% else %}New parts download by themselves.{% endif %}</span></span>
         <button type="button" class="btn-ghost small" id="pl-unfollow">Stop following</button>
       </div>
-      <a class="btn btn-ghost pl-in-library" id="pl-in-library" href="{{ linked_url or '' }}" {% if not linked_url %}hidden{% endif %}><svg><use href="#i-folder"/></svg>Open in your Library</a>
+      <a class="btn btn-ghost pl-in-library" id="pl-in-library" href="{{ linked_url or '' }}" {% if not linked_url %}hidden{% endif %}><svg><use href="#i-folder"/></svg>Open in Keepers</a>
     </aside>
 
     <section class="playlist-videos">
@@ -67,7 +67,7 @@
     <div class="pls-label">Where should they go?</div>
     <label class="check-row pls-choice">
       <input type="radio" name="where" value="keep" checked>
-      <span><b><svg class="ic"><use href="#i-star-fill"/></svg> Library, as its own category</b>
+      <span><b><svg class="ic"><use href="#i-star-fill"/></svg> Keepers, as its own category</b>
         <span class="muted small">Stays until you delete it. Shown in playlist order.</span>
         <span class="pls-cat" id="pls-cat">
           <span class="pls-field"><span class="muted small">Category name</span><input type="text" id="pls-catname" maxlength="60" autocomplete="off"></span>
@@ -78,7 +78,7 @@
     </label>
     <label class="check-row pls-choice">
       <input type="radio" name="where" value="once">
-      <span><b>Watch once</b><span class="muted small" id="pls-once-text">Each one cleans itself up after you watch it, like any other download.</span></span>
+      <span><b>Temps</b><span class="muted small" id="pls-once-text">Each one cleans itself up after you watch it, like any other download.</span></span>
     </label>
     <label class="check-row pls-follow">
       <input type="checkbox" id="pls-follow" {% if following %}checked{% endif %}>
@@ -120,8 +120,8 @@ document.addEventListener('submit', async e => {
   } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>'; toast('Couldn’t add the download'); }
 });
 
-// "Download playlist": every video you don't have yet, in playlist order, into its own Library
-// category or Watch once.
+// "Download playlist": every video you don't have yet, in playlist order, into its own Keepers
+// category or Temps.
 (function () {
   const open = document.getElementById('pl-download'), d = document.getElementById('pl-sheet');
   if (!open || !d) return;
@@ -141,7 +141,7 @@ document.addEventListener('submit', async e => {
     catBox.classList.toggle('off', !keep);
     nameIn.disabled = parentSel.disabled = !keep;
     if (plan.new) { goText.textContent = `Download ${plural(plan.new, 'video')}`; go.disabled = busy; }
-    else if (keep && plan.have) { goText.textContent = 'Add to Library'; go.disabled = busy; }
+    else if (keep && plan.have) { goText.textContent = 'Add to Keepers'; go.disabled = busy; }
     else if (document.getElementById('pls-follow').checked !== plan.following) { goText.textContent = document.getElementById('pls-follow').checked ? 'Follow' : 'Stop following'; go.disabled = busy; }
     else { goText.textContent = 'Nothing new to download'; go.disabled = true; }
     const parts = [plan.new ? plural(plan.new, 'new video') : `Nothing new, you already have ${plan.have === 1 ? 'it' : 'all ' + plan.have}`];
@@ -212,7 +212,7 @@ document.addEventListener('submit', async e => {
       if (res.category) { const l = document.getElementById('pl-in-library'); l.href = res.category.url; l.hidden = false; }
       window.showFollowing?.(res.following);
       d.close();
-      toast(added.size ? `Downloading ${plural(added.size, 'video')}, part 1 first` : res.following ? 'Following this playlist' : 'Added to your Library');
+      toast(added.size ? `Downloading ${plural(added.size, 'video')}, part 1 first` : res.following ? 'Following this playlist' : 'Added to Keepers');
       window.watchDownloads?.();
     } catch {
       goText.textContent = 'Couldn’t start · Try again'; go.disabled = false;

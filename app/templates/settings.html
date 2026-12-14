@@ -39,7 +39,7 @@
 
     <div class="panel" style="margin-top:16px" id="storage">
       <h3>Storage limit</h3>
-      <p class="muted small" style="margin:2px 0 6px">A safety net for the NAS. Videos in your ☆ Library are never touched.</p>
+      <p class="muted small" style="margin:2px 0 6px">A safety net for the NAS. Videos in ☆ Keepers are never touched.</p>
       {% set d = space.disk %}
       {% if d.total %}
       {% set pct = 100 / d.total %}
@@ -53,8 +53,8 @@
           {% if space.on and 0 < mark <= 100 %}<span class="limit-mark" style="left: {{ mark|round(2) }}%"></span>{% endif %}
         </div>
         <div class="split-legend">
-          <span><i class="dot keep"></i>Library {{ space.used_keep|size }}</span>
-          <span><i class="dot watch"></i>Watch once {{ space.used_watch|size }}</span>
+          <span><i class="dot keep"></i>Keepers {{ space.used_keep|size }}</span>
+          <span><i class="dot watch"></i>Temps {{ space.used_watch|size }}</span>
           {% if space.on %}<span><i class="dot limit"></i>{% if space.mode == "app" %}limit {{ space.limit|size }}{% else %}keep {{ space.limit|size }} free{% endif %}</span>{% endif %}
           <span><i class="dot free"></i>NAS free {{ d.free|size }}</span>
         </div>
@@ -63,7 +63,7 @@
       {% if auto.forecast.label %}<p class="muted small space-note">⚡ Your <a class="link" href="#automation">Auto-download rules</a> add {{ auto.forecast.label }} a week.</p>{% endif %}
       {% if space.on %}
       {% if space.over %}
-      <div class="notice error space-note">Over the limit by {{ space.over|size }}. {% if space.would_go %}{{ space.would_go }} Watch once video{{ "s" if space.would_go != 1 }} go{{ "es" if space.would_go == 1 }} at the next clean-up (every 15 minutes).{% endif %}{% if space.short %} Even with all Watch once videos gone, it's still over: only your Library is left, and that's never touched.{% endif %}</div>
+      <div class="notice error space-note">Over the limit by {{ space.over|size }}. {% if space.would_go %}{{ space.would_go }} Temps video{{ "s" if space.would_go != 1 }} go{{ "es" if space.would_go == 1 }} at the next clean-up (every 15 minutes).{% endif %}{% if space.short %} Even with all Temps videos gone, it's still over: only Keepers is left, and that's never touched.{% endif %}</div>
       {% elif space.near and space.auto_on %}
       <p class="muted small space-note">⚡ Close to the limit, so automatic downloads are waiting. They start again by themselves once there's room.</p>
       {% endif %}
@@ -80,7 +80,7 @@
           <input type="radio" name="storage_mode" value="app" {% if s.storage_mode != "free" %}checked{% endif %}>
           <span><b>YT Snatcher uses at most</b>
             {{ select("storage_app_gb", s.storage_app_gb, choices.storage_app_gb, gb_labels(choices.storage_app_gb)) }}
-            <span class="muted small">All downloads together, Library and Watch once.</span></span>
+            <span class="muted small">All downloads together, Keepers and Temps.</span></span>
         </label>
         <label class="check-row pls-choice">
           <input type="radio" name="storage_mode" value="free" {% if s.storage_mode == "free" %}checked{% endif %}>
@@ -92,7 +92,7 @@
           <strong>When it gets full</strong>
           <ol>
             <li><b>Automatic downloads pause</b> first, a little before the limit. Nothing is deleted just to make room for something new.</li>
-            <li>If it's still over, Watch once videos go: <b>watched</b>, then <b>never started</b> (oldest first), then <b>stopped partway</b>.</li>
+            <li>If it's still over, Temps videos go: <b>watched</b>, then <b>never started</b> (oldest first), then <b>stopped partway</b>.</li>
             <li>Each stays in Recently deleted for 30 days. One tap gets it back.</li>
           </ol>
         </div>
@@ -101,7 +101,7 @@
 
     <div class="panel" style="margin-top:16px" id="cleanup">
       <h3>Auto-cleanup</h3>
-      <p class="muted small" style="margin:2px 0 6px">New downloads go to “Watch once” and clean themselves up. Videos you add to your ☆ Library are never touched. Cleaned-up videos stay in “Recently deleted” for 30 days, so you can download them again with one tap.</p>
+      <p class="muted small" style="margin:2px 0 6px">New downloads go to “Temps” and clean themselves up. Videos you add to ☆ Keepers are never touched. Cleaned-up videos stay in “Recently deleted” for 30 days, so you can download them again with one tap.</p>
       <div class="setting">
         <label class="label" for="cleanup_enabled"><strong>Clean up automatically</strong><span>Off = nothing is deleted after a number of days{% if s.storage_on %} (the storage limit still applies){% endif %}.</span></label>
         <label class="switch"><input type="checkbox" name="cleanup_enabled" id="cleanup_enabled" {% if s.cleanup_enabled %}checked{% endif %}><span></span></label>
@@ -250,7 +250,7 @@
         <span class="music-state warn">The app's own data folder: <code>docker/youtube-snatcher/data/music</code></span>
         <span>Albums download fine, but Audio Station doesn't look here. The guide below moves music to the NAS's music folder (one extra line in Container Manager).</span>
         {% endif %}
-        <span>{{ music.albums }} album{{ "s" if music.albums != 1 }}{% if music.albums %} by {{ music.artists }} artist{{ "s" if music.artists != 1 }} · {{ music.used|size }}{% endif %}{% if music.albums %} · <a class="link" href="/library?tab=music">My videos › Music</a>{% endif %}</span>
+        <span>{{ music.albums }} album{{ "s" if music.albums != 1 }}{% if music.albums %} by {{ music.artists }} artist{{ "s" if music.artists != 1 }} · {{ music.used|size }}{% endif %}{% if music.albums %} · <a class="link" href="/library?tab=music">Snatched › Music</a>{% endif %}</span>
       </div>
     </div>
     <form method="post" action="/music/settings" class="setting setting-wide music-format">
@@ -351,7 +351,7 @@
         {{ select("auto_total_day", s.auto_total_day, choices.auto_total_day, {}) }}
       </div>
       <div class="setting">
-        <label class="label" for="auto_pile_up"><strong>Pause a channel after</strong><span>This many of its Watch once videos still unopened.</span></label>
+        <label class="label" for="auto_pile_up"><strong>Pause a channel after</strong><span>This many of its Temps videos still unopened.</span></label>
         <select name="auto_pile_up" id="auto_pile_up">{% for o in choices.auto_pile_up %}<option value="{{ o }}" {% if o == s.auto_pile_up %}selected{% endif %}>{{ o }} unwatched</option>{% endfor %}</select>
       </div>
       <div class="auto-save"><button class="btn-primary">Save</button></div>
@@ -366,7 +366,7 @@
       <div class="auto-tr{% if not r.on %} off{% endif %}">
         <a class="auto-ch" href="/channel/{{ r.cid }}">{{ avatar(r.title, r.cid) }}<strong>{{ r.title }}</strong></a>
         <span class="auto-rules-cell">{{ r.rules }}</span>
-        <span>{% if r.dest %}☆ {{ r.dest }}{% else %}Watch once{% endif %}</span>
+        <span>{% if r.dest %}☆ {{ r.dest }}{% else %}Temps{% endif %}</span>
         <span>{{ r.came }} came · <b>{{ r.opened }} watched</b>
           {% if r.paused %}<br><span class="chip warn-chip">Paused: {{ r.unopened }} unwatched</span>{% elif r.waits_tick %}<br><span class="chip warn-chip">Needs the extra tick</span>{% endif %}</span>
         <span class="auto-switch-cell">
@@ -397,7 +397,7 @@
     <div class="auto-tr auto-pl">
       <a class="auto-ch" href="/playlist/{{ p.pid }}"><span><strong>{{ p.title }}</strong>{% if p.channel %}<br><span class="muted small">{{ p.channel }}</span>{% endif %}</span></a>
       <span class="muted">{% if p.checked %}Checked {{ p.checked|ago_short }}{% else %}Not checked yet{% endif %}{% if p.error %} · YouTube didn't answer{% endif %}</span>
-      <span>{% if p.dest %}☆ {{ p.dest }}{% else %}Watch once{% endif %}</span>
+      <span>{% if p.dest %}☆ {{ p.dest }}{% else %}Temps{% endif %}</span>
       <span>{% if p.new %}<span class="chip auto-chip">Following · {{ p.new }} new</span>{% endif %}</span>
       <span class="auto-switch-cell"><label class="switch" title="Stop following"><input type="checkbox" checked data-unfollow="{{ p.pid }}" aria-label="Follow {{ p.title }}"><span></span></label></span>
     </div>
@@ -406,7 +406,7 @@
     {% endfor %}
 
     {% if auto.forecast.label %}
-    <p class="auto-forecast">📦 Your rules add <b>{{ auto.forecast.label }} a week</b> (about {{ auto.forecast.videos }} video{{ "s" if auto.forecast.videos != 1 }}){% if auto.forecast.kept %}, {{ auto.forecast.kept|size }} of it into your Library, which is never cleaned up{% endif %}. A rough guess from how often the channels upload.</p>
+    <p class="auto-forecast">📦 Your rules add <b>{{ auto.forecast.label }} a week</b> (about {{ auto.forecast.videos }} video{{ "s" if auto.forecast.videos != 1 }}){% if auto.forecast.kept %}, {{ auto.forecast.kept|size }} of it into Keepers, which is never cleaned up{% endif %}. A rough guess from how often the channels upload.</p>
     {% endif %}
   </div>
 
@@ -443,11 +443,11 @@
     </div>
     {% endfor %}
     <form method="post" action="/goals/add" class="setting budget-add">
-      <span class="label"><strong>Add a goal</strong><span>For a type, or a Library category (with its sub-categories).</span></span>
+      <span class="label"><strong>Add a goal</strong><span>For a type, or a Keepers category (with its sub-categories).</span></span>
       <span class="budget-fields">
         <select name="what" aria-label="Goal for">
           <optgroup label="Types">{% for t in types %}<option value="type:{{ t.id }}">{{ t.emoji }} {{ t.name }}</option>{% endfor %}</optgroup>
-          {% if cat_paths %}<optgroup label="Library categories">{% for r in cat_paths %}<option value="cat:{{ r.id }}">{% for p in r.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</optgroup>{% endif %}
+          {% if cat_paths %}<optgroup label="Keepers categories">{% for r in cat_paths %}<option value="cat:{{ r.id }}">{% for p in r.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</optgroup>{% endif %}
         </select>
         <select name="minutes" aria-label="How much" data-day="{{ choices.goal_day|join(',') }}" data-week="{{ choices.goal_week|join(',') }}" data-default="180">
           {% for m in choices.goal_week %}<option value="{{ m }}" {% if m == 180 %}selected{% endif %}>{{ min_labels([m])[m] }}</option>{% endfor %}
@@ -468,7 +468,7 @@
 
   <div class="panel" id="types">
     <h3>Video types</h3>
-    <p class="muted small" style="margin:2px 0 6px">Give a type to a channel or a Library category on its page, or to a single video in the player, and <a href="/time">Your time</a> shows what kind of time you spend. Rename, add or remove types here. Removing a type makes everything that had it Unsorted again.</p>
+    <p class="muted small" style="margin:2px 0 6px">Give a type to a channel or a Keepers category on its page, or to a single video in the player, and <a href="/time">Your time</a> shows what kind of time you spend. Rename, add or remove types here. Removing a type makes everything that had it Unsorted again.</p>
     {% for t in types %}
     <div class="setting type-edit">
       <span class="type-dot" style="background: {{ t.color }}"></span>
@@ -492,7 +492,7 @@
 
   <div class="panel" id="guess">
     <h3>Guess the type from YouTube</h3>
-    <p class="muted small" style="margin:2px 0 6px">Every YouTube video has a category label picked by the uploader. When a video has no type from you, its Library category or its channel, the app guesses from this table. The labels are often vague, so fix a wrong guess once on the channel's page. Changing the table also re-sorts past time on <a href="/time">Your time</a>.</p>
+    <p class="muted small" style="margin:2px 0 6px">Every YouTube video has a category label picked by the uploader. When a video has no type from you, its Keepers category or its channel, the app guesses from this table. The labels are often vague, so fix a wrong guess once on the channel's page. Changing the table also re-sorts past time on <a href="/time">Your time</a>.</p>
     <form method="post" action="/types/guess">
       {% for label in yt_labels %}
       <div class="setting guess-row">
