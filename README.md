@@ -10,7 +10,7 @@ The app talks only to YouTube. There is no YouTube sign-in, no email or notifica
 - **Search** all of YouTube (videos, playlists and music) inside the app.
 - **Channel pages** with the channel's videos and playlists, channel search, favourite ♥, video type and Unsubscribe.
 - **Downloads** that play in the browser and pick up where you left off on any device. Paste a link to download anything.
-- **My videos**: *Watch once* downloads tidy themselves up; the *Library* keeps videos for good in nested categories.
+- **Snatched**: ⏳ *Temps* downloads tidy themselves up; ⭐ *Keepers* keeps videos for good in nested categories; 🎵 *Music* holds your albums.
 - **Playlists**: download a whole playlist in order, follow it for new parts, "Next in playlist" in the player.
 - **Automation**: auto-download new videos from channels you pick, at night, with daily limits and a storage limit.
 - **Music**: album and song search, tagged M4A or MP3 downloads to a separate music folder, artist pages, your own playlists, and a music bar that keeps playing while you move around the app.
@@ -52,14 +52,14 @@ Tap the ♥ on a channel's page, or next to it on the Channels page, to make it 
 
 ## Your time
 
-The **⏱** counter in the top bar shows how long you've used the app today, on all devices together. Tap it for the **Your time** page: today or a week, split by video type, watching vs. scrolling the feed, when in the day you use it (bedtime hours marked), top channels and Library categories.
+The **⏱** counter in the top bar shows how long you've used the app today, on all devices together. Tap it for the **Your time** page: today or a week, split by video type, watching vs. scrolling the feed, when in the day you use it (bedtime hours marked), top channels and Keepers categories.
 
 - Scrolling counts while the Feed or a channel page is on screen and you're scrolling or tapping (it stops after 60 seconds idle or when the tab is hidden). Watching counts while a downloaded video plays.
 - Feed videos open on youtube.com, so only the visit is counted there, not the time.
 - Give a channel a **video type** (Learn, Hobby, Fun, Music, Unproductive) on its page. Add, rename or remove types in Settings.
-- A Library category can have a type too (on its page; sub-categories inherit it), and so can a single video (in the player).
+- A Keepers category can have a type too (on its page; sub-categories inherit it), and so can a single video (in the player).
 - Anything without a type is **guessed** from the category label YouTube puts on every video ("Education", "Music", ...). Change that table in Settings. Older downloads get their label fetched slowly in the background.
-- Which type wins: the video's own > its Library category > its channel > the guess > Unsorted.
+- Which type wins: the video's own > its Keepers category > its channel > the guess > Unsorted.
 - Saved in `/data/usage.json` and `/data/video_types.json`. Nothing leaves the NAS.
 
 
@@ -78,7 +78,7 @@ Shown inside the app only (no emails or notifications), on the PC and the iPhone
 Set up in **Settings → Budgets and goals** and **Settings → Worth it and intentions**.
 
 - **Budgets** are limits per day or week: for a video type, for scrolling the feed, or for all time in the app (Fun under 45 min a day to start with). The ⏱ counter turns amber at 80% and red past a budget. Past it, a card appears on the player (or the feed, for a scrolling budget) as strict as the time of day: Gentle can be dismissed, Firm needs a 3-second hold for 15 more minutes, Strict won't play those videos.
-- **Goals** are targets per day or week, for a video type or a Library category (with its sub-categories), e.g. 3 h a week of Guitar. They only show as progress on Your time and in the weekly review.
+- **Goals** are targets per day or week, for a video type or a Keepers category (with its sub-categories), e.g. 3 h a week of Guitar. They only show as progress on Your time and in the weekly review.
 - **Was it worth it?** When a downloaded video ends, one tap: 👍 Worth it / 👎 Meh / Skip. Your time and the weekly review show which channels you often call Meh. On by default.
 - **What are you here for?** When the app is opened after half an hour away: work on a goal, continue watching, learn something (the feed shows only Learn channels), relax for a bit (a 30-minute timer) or just check what's new (the feed nudge comes after 10 minutes). Off by default; can be on in the evening only.
 
@@ -88,7 +88,7 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Feed**: the search box filters the videos the app already has (about the newest 15 per channel) by title, channel name and description, as you type. Older videos aren't there; search the channel instead.
 - **Channel page**: "Search this channel" uses YouTube's own channel search, so it covers all of the channel's videos.
 - **Search tab › Playlists**: a Videos | Playlists switch finds playlists, which open in the app's playlist page.
-- **My videos**: one search box under the page title finds downloaded videos (Watch once and Library) by title, channel and category, as you type.
+- **Snatched**: one search box under the page title finds downloaded videos (Temps and Keepers) by title, channel and category, as you type.
 
 ## Music
 
@@ -96,50 +96,50 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Album page**: cover, songs in order with lengths, songs YouTube doesn't have, and **Download album** with the expected size. Progress ("Song 4 of 11") shows on the page.
 - **Files**: M4A (AAC, as YouTube sends it, no converting), tagged with title, artist, album, album artist, track n/total and year, with the square cover embedded and saved as `cover.jpg`. Layout: `<music>/Artist/Album (Year)/01 Title.m4a`. Downloading an album again only fetches missing songs.
 - **Downloading page**: an album is one row ("Song 4 of 11 · Tags and cover"), with cancel (stops after the current song; songs already saved stay), and retry or remove for failed albums.
-- **My videos › Music**: a third half next to Watch once and Library. Albums grouped by artist, a search box (band, album or song title), and a purple Music part in the storage bar. Covers come from each album's `cover.jpg`, so they show without YouTube; album pages of albums you have also open from what's saved when YouTube doesn't answer.
+- **Snatched › Music**: a third half next to Temps and Keepers. Albums grouped by artist, a search box (band, album or song title), and a purple Music part in the storage bar. Covers come from each album's `cover.jpg`, so they show without YouTube; album pages of albums you have also open from what's saved when YouTube doesn't answer.
 - **Settings › Music**: where the music folder is and whether the app can write to it, the format, the folder naming, and the one-time guide to put music in the NAS's `music` shared folder.
 - **Artist pages**: tap a band under Search › Music, or the band's name on an album page, for all its releases on YouTube (albums, EPs and singles, newest first), with "In your music" marks.
 - **Album player**: an album you have plays right on its album page, from the music folder (no YouTube needed): Play, or tap a song. It plays the album in order and stops at the end, keeps going with the iPhone locked, and shows the song on the lock screen.
 - **Paste a link**: a `music.youtube.com` album link (or any `OLAK5uy_…` album playlist link) pasted on the Downloading page opens the album page.
 - **Follow a band**: Follow new releases on an artist page. Twice a day the app looks at the bands you follow; a new album or single downloads by itself, inside the Automation night window (and never while Automatic downloads are off). What was already out when you followed isn't downloaded. The list is in Settings › Music.
-- **Single songs**: Search › Music also lists songs; the download button saves one song as `<music>/Artist/Singles/Title.m4a`. A pasted `music.youtube.com/watch?v=…` link does the same. Single songs play right in My videos › Music.
+- **Single songs**: Search › Music also lists songs; the download button saves one song as `<music>/Artist/Singles/Title.m4a`. A pasted `music.youtube.com/watch?v=…` link does the same. Single songs play right in Snatched › Music.
 - **MP3**: Settings › Music › Sound format. M4A (as YouTube sends it) stays the default; MP3 is converted (VBR about 190 kbit/s) with ID3 tags and the cover. Applies to new downloads.
-- **Your own playlists**: + next to a song on an album page (or Add to playlist for the whole album). Playlists show in My videos › Music, play in the app, can be reordered and renamed, and are saved as `.m3u8` files in `<music>/Playlists` with relative paths, so Audio Station can read them.
+- **Your own playlists**: + next to a song on an album page (or Add to playlist for the whole album). Playlists show in Snatched › Music, play in the app, can be reordered and renamed, and are saved as `.m3u8` files in `<music>/Playlists` with relative paths, so Audio Station can read them.
 - **Keeps playing**: while music plays, moving between tabs doesn't stop it; the music bar stays at the bottom. Tap the cover to go back to the album or playlist; hold ⏮/⏭ to rewind or fast-forward. Opening a video pauses the song. When paused, a small ✕ on the bar closes it.
-- Music is separate from videos and is never deleted automatically (not by Watch once tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
+- Music is separate from videos and is never deleted automatically (not by the Temps tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
 
-## Downloads: My videos and Downloading
+## Downloads: Snatched and Downloading
 
 - **Download** from a feed card, a channel page, a search result or a playlist, or paste a YouTube link on the **Downloading** page (the ⬇ button in the top bar, with a count of what's running or waiting). A pasted playlist link opens its playlist page; a pasted album link opens its album page.
 - The **Downloading** page shows progress, the queue, and failed downloads with Try again.
-- **My videos** has three halves: **Watch once**, **Library** and **Music**. The tab shows a count of new downloads you haven't seen yet.
+- **Snatched** has three halves: **⏳ Temps**, **⭐ Keepers** and **🎵 Music**. The tab shows a count of new downloads you haven't seen yet.
 - Downloaded videos play in the browser. Where you stopped is saved on the NAS, so a video resumes at the same spot on the iPhone and the PC. The player also shows the YouTube description and links to the channel.
 
-## Watch once vs. Library
+## Temps vs. Keepers
 
-Every download starts in **Watch once** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Library** in the player or in My videos and a video is kept for good. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap.
+Every download starts in **Temps** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Keepers** in the player or in Snatched and a video is kept for good. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap.
 
-The **Library** holds only kept videos, sorted into **categories** that can have sub-categories (for example Guitar › Scales). Add a video with **Add to Library…** and pick or create a category.
+**Keepers** holds only kept videos, sorted into **categories** that can have sub-categories (for example Guitar › Scales). Add a video with **Add to Keepers…** and pick or create a category.
 
 ## Storage limit
 
-Off by default; switch it on in **Settings → Storage limit**. Set either the most space the app may use or the least free space to leave on the NAS. When space gets close, automatic downloads wait first. If space runs out, Watch once videos are deleted in this order: watched, then never started (oldest first), then started partway. Library videos and music are never touched. Leaving soon shows what would go first.
+Off by default; switch it on in **Settings → Storage limit**. Set either the most space the app may use or the least free space to leave on the NAS. When space gets close, automatic downloads wait first. If space runs out, Temps videos are deleted in this order: watched, then never started (oldest first), then started partway. Keepers and music are never touched. Leaving soon shows what would go first.
 
 On a Synology with Snapshot Replication on the docker share, deleted videos keep using space until the snapshots expire.
 
 ## Playlists
 
 - A channel page has a **Videos | Playlists** switch. A playlist opens in the app with its videos in order.
-- **Download playlist** saves the whole playlist in order, either into its own Library category (named after the playlist) or into Watch once. Videos you already have are skipped. The Library shows them in playlist order with "Part N".
+- **Download playlist** saves the whole playlist in order, either into its own Keepers category (named after the playlist) or into Temps. Videos you already have are skipped. Keepers shows them in playlist order with "Part N".
 - **Follow** (a tick box in the same panel): every 6 hours the app looks for new parts and downloads them to the same place. The playlist tile shows "Following · N new"; **Stop following** is on the playlist page.
 - **Next in playlist**: when a video from a downloaded playlist ends, the player offers the next part (Play, or Done for today). Nothing plays by itself.
 
 ## Automatic downloads
 
 - Tap **⚡** on a channel page to download that channel's new videos by themselves. **Settings → Automation** lists those channels and followed playlists, can turn it on for all favourites, and has a master switch.
-- Per channel: video length range, how many per day, Watch once or a Library category, and an optional 720p limit. Shorts and live streams are skipped, and older videos are not fetched.
+- Per channel: video length range, how many per day, Temps or a Keepers category, and an optional 720p limit. Shorts and live streams are skipped, and older videos are not fetched.
 - Downloads happen inside a night window (01:00–06:00 by default), with a total per day. A forecast shows roughly how much space it uses each week.
-- Mindful brakes: new auto-downloads appear in a short **Arrived for you** shelf in Watch once; a channel pauses when 5 of its auto-downloads are still unwatched; Fun and Unproductive channels need an extra tick; the shelf hides at bedtime. Unopened auto-downloads are tidied up after 7 days.
+- Mindful brakes: new auto-downloads appear in a short **Arrived for you** shelf in Temps; a channel pauses when 5 of its auto-downloads are still unwatched; Fun and Unproductive channels need an extra tick; the shelf hides at bedtime. Unopened auto-downloads are tidied up after 7 days.
 
 ## Practice tools
 
