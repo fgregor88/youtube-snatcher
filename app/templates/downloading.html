@@ -44,6 +44,7 @@
 {% if waiting %}
 <section>
   <h2 class="section-title">Waiting list <span class="title-note">· next one starts by itself</span></h2>
+  {% if space_wait %}<p class="muted small">⚡ Automatic downloads wait until there's room under your <a class="link" href="/settings#storage">storage limit</a>.</p>{% endif %}
   <div class="jobs">{% for j in waiting %}{{ job_row(j, loop.index) }}{% endfor %}</div>
 </section>
 {% endif %}

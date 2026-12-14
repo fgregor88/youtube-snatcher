@@ -20,6 +20,14 @@ CLEANUP_EVERY = 15 * 60  # then every 15 minutes
 LEAVING_SOON_DAYS = 3  # "Leaving soon" = will be cleaned up within this many days
 RECENTLY_DELETED_DAYS = 30  # how long a deleted video stays in "Recently deleted"
 DAY = 86400
+GB = 1024 ** 3
+# Storage limit (a safety net, see space_state): within this much of the limit, automatic
+# downloads wait; past the limit, Watch once videos go.
+SPACE_NEAR = 5 * GB
+# Within this much of the limit, the videos that would go first show in "Leaving soon".
+SPACE_WARN_MIN = 10 * GB
+SPACE_WARN_SHARE = 0.05
+SPACE_IN_USE = 3600  # a video played this recently is left alone (it may be playing right now)
 
 
 def format_for(max_height: int) -> str:
@@ -95,6 +103,8 @@ class DownloadManager:
         self._wake = threading.Event()
         self.jobs: dict[str, dict] = {}
         self._last_added = 0.0
+        self._space_guard: dict | None = None  # last "free on the NAS" clean-up, to check it really freed space
+        self.space_stuck = False
         self._load()
         for n in range(MAX_WORKERS):
             threading.Thread(target=self._worker, args=(n,), daemon=True).start()
@@ -270,6 +280,7 @@ class DownloadManager:
             "finished": int(self._setting("cleanup_finished_days", 7)),
             "partway": int(self._setting("cleanup_partway_days", 14)),
             "new": int(self._setting("cleanup_new_days", 30)),
+            "auto_new": int(self._setting("cleanup_auto_days", 7)),
             "floor": float(self._setting("cleanup_floor", 0) or 0),
         }
 
@@ -289,6 +300,11 @@ class DownloadManager:
             state = "finished"
             ref = job.get("watched_at") or job.get("position_at") or job.get("finished_at") or job["added_at"]
             label = "Watched"
+        elif job.get("auto"):
+            # Came by itself and never opened: a shorter life (not wanted within a week, probably never).
+            state = "auto_new"
+            ref = job.get("finished_at") or job["added_at"]
+            label = "Never opened · came automatically"
         else:
             state = "new"
             ref = job.get("finished_at") or job["added_at"]
@@ -333,12 +349,123 @@ class DownloadManager:
                     cleaned.append(job)
         return cleaned
 
+    # ------------------------------------------------------------ storage limit
+
+    def _space_rules(self) -> dict:
+        mode = self._setting("storage_mode", "app")
+        return {
+            "on": bool(self._setting("storage_on", False)),
+            "mode": mode if mode in ("app", "free") else "app",
+            "app": int(self._setting("storage_app_gb", 300)) * GB,
+            "free": int(self._setting("storage_free_gb", 100)) * GB,
+        }
+
+    def space_state(self) -> dict:
+        with self._lock:
+            return self._space_locked()
+
+    def _space_locked(self) -> dict:
+        """Where storage stands against the limit. headroom = bytes left before the limit
+        (negative = over by that much). near = automatic downloads should wait."""
+        r = self._space_rules()
+        used = sum(j.get("size") or 0 for j in self.jobs.values() if j["status"] == "done")
+        state = {"on": r["on"], "mode": r["mode"], "used": used, "limit": r[r["mode"]],
+                 "headroom": 0, "near": False, "over": 0, "warn": False, "stuck": False}
+        if not r["on"]:
+            return state
+        if r["mode"] == "app":
+            headroom = r["app"] - used
+            warn_zone = max(SPACE_WARN_MIN, SPACE_WARN_SHARE * r["app"])
+        else:
+            headroom = self.disk_usage()["free"] - r["free"]
+            warn_zone = SPACE_WARN_MIN
+        state.update(headroom=headroom, near=headroom <= SPACE_NEAR, over=max(0, -headroom),
+                     warn=headroom <= warn_zone, warn_need=warn_zone - headroom,
+                     stuck=r["mode"] == "free" and self.space_stuck)
+        return state
+
+    def space_order(self, now: float | None = None) -> "list[dict]":
+        with self._lock:
+            return self._space_order_locked(now or time.time())
+
+    def _space_order_locked(self, now: float) -> "list[dict]":
+        """Watch once videos in the order they go when space runs out: watched, then never
+        started (oldest first), then stopped partway. Library videos are never on this list,
+        and neither is anything played in the last hour."""
+        watched, new, partway = [], [], []
+        for j in self.jobs.values():
+            if j["status"] != "done" or j.get("kept"):
+                continue
+            if j.get("position"):
+                if now - (j.get("position_at") or 0) >= SPACE_IN_USE:
+                    partway.append(j)
+            elif j.get("watched"):
+                watched.append(j)
+            else:
+                new.append(j)
+        watched.sort(key=lambda j: j.get("watched_at") or j.get("finished_at") or j["added_at"])
+        new.sort(key=lambda j: j.get("finished_at") or j["added_at"])
+        partway.sort(key=lambda j: j.get("position_at") or 0)
+        return watched + new + partway
+
+    @staticmethod
+    def _cover(order: "list[dict]", need: float) -> "list[dict]":
+        out, freed = [], 0
+        for j in order:
+            if freed >= need:
+                break
+            out.append(j)
+            freed += j.get("size") or 0
+        return out
+
+    def space_at_risk(self, now: float | None = None) -> "set[str]":
+        """Close to the limit: the videos that would go first, for "Leaving soon"."""
+        with self._lock:
+            st = self._space_locked()
+            if not st["on"] or not st["warn"]:
+                return set()
+            return {j["id"] for j in self._cover(self._space_order_locked(now or time.time()), st["warn_need"])}
+
+    def enforce_space(self, now: float | None = None) -> "list[dict]":
+        """Over the storage limit: delete Watch once videos, in space_order, until it's back under.
+        Each one goes to Recently deleted. Returns what was deleted."""
+        now = now or time.time()
+        with self._lock:
+            st = self._space_locked()
+            if not st["on"] or st["over"] <= 0:
+                self._space_guard = None
+                self.space_stuck = False
+                return []
+            free = self.disk_usage()["free"]
+            if st["mode"] == "free" and self._space_guard:
+                # Last time's deletions should show up as free space. If they didn't (e.g. Synology
+                # snapshots still hold the files), stop: deleting more wouldn't help either.
+                g = self._space_guard
+                if free < g["free"] + g["freed"] / 2:
+                    self.space_stuck = True
+                    return []
+            gone = self._cover(self._space_order_locked(now), st["over"])
+            for j in gone:
+                self._delete_locked(j, "space")
+            if st["mode"] == "free" and gone:
+                self._space_guard = {"free": free, "freed": sum(j.get("size") or 0 for j in gone)}
+            return gone
+
+    def reset_space_guard(self):
+        with self._lock:
+            self._space_guard = None
+            self.space_stuck = False
+
     def _cleanup_loop(self):
         time.sleep(CLEANUP_START_DELAY)
         while True:
             try:
                 self.run_cleanup()
             except Exception:  # noqa: BLE001 - never let a bad entry stop future cleanups
+                pass
+            try:
+                self.enforce_space()
+            except Exception:  # noqa: BLE001
                 pass
             time.sleep(CLEANUP_EVERY)
 
@@ -480,6 +607,8 @@ class DownloadManager:
     def _next_job(self) -> dict | None:
         with self._lock:
             queued = [j for j in self.jobs.values() if j["status"] == "queued"]
+            if queued and any(j.get("auto") for j in queued) and self._space_locked()["near"]:
+                queued = [j for j in queued if not j.get("auto")]  # automatic ones wait for space
             if not queued:
                 return None
             job = min(queued, key=lambda j: j["added_at"])
@@ -562,6 +691,7 @@ class DownloadManager:
                 job["yt_category"] = first_category(info)
                 self._store_description(job, info.get("description") or "")
                 self._save()
+            self.enforce_space()
         except Exception as e:  # noqa: BLE001 - any failure is shown to the user
             with self._lock:
                 if job.get("cancel"):

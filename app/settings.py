@@ -15,6 +15,9 @@ THEMES = ["system", "light", "dark"]
 CLEANUP_FINISHED_CHOICES = [1, 2, 3, 7, 14, 30]
 CLEANUP_PARTWAY_CHOICES = [3, 7, 14, 30, 60]
 CLEANUP_NEW_CHOICES = [7, 14, 30, 60, 90]
+CLEANUP_AUTO_CHOICES = [3, 5, 7, 14, 30]
+STORAGE_APP_GB_CHOICES = [50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000]
+STORAGE_FREE_GB_CHOICES = [20, 50, 100, 200, 300, 500, 1000]
 BREAK_CHOICES = [15, 20, 30, 45, 60, 90, 120]
 BREAK_AWAY_CHOICES = [5, 10, 15, 20, 30]
 BEDTIME_WARN_CHOICES = [0, 5, 10, 15, 30]
@@ -51,6 +54,12 @@ DEFAULTS = {
     "cleanup_finished_days": 7,
     "cleanup_partway_days": 14,
     "cleanup_new_days": 30,
+    "cleanup_auto_days": 7,  # automatic downloads that were never opened
+    # Storage limit: a safety net. Over it, Watch once videos go (watched, never started, partway).
+    "storage_on": False,
+    "storage_mode": "app",  # "app" = YT Snatcher uses at most storage_app_gb; "free" = leave storage_free_gb free
+    "storage_app_gb": 300,
+    "storage_free_gb": 100,
     # Mindful use: break and bedtime reminders, shown in the app only (see reminders.py).
     "bedtime_enabled": True,
     "bedtime_start": "21:00",  # no videos after 21:00
