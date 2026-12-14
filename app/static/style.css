@@ -1229,3 +1229,25 @@ dialog.pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh 
 .follow-badge svg { width: 13px; height: 13px; }
 @media (max-width: 860px) { .playlist-info .pl-follow { grid-column: 1 / -1; } }
 .search-switch { margin: 4px 0 14px; }
+
+/* ⚡ Auto-download: channel button and sheet, Arrived for you row, paused channel card */
+.auto-btn { white-space: nowrap; }
+.auto-btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.auto-btn.paused { background: var(--accent-soft); color: var(--danger); }
+.auto-rules { margin: 0 0 14px; padding-left: 20px; line-height: 1.5; }
+.auto-rules li { margin-bottom: 4px; }
+.auto-status:empty { display: none; }
+.arrived-title { display: flex; align-items: center; gap: 6px; }
+.arrived-title span { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.auto-chip { background: var(--accent-soft); color: var(--accent); }
+.auto-paused { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0; padding: 14px 16px; }
+.auto-paused p { margin: 0 0 10px; line-height: 1.45; }
+.auto-paused-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.auto-row .label { color: inherit; text-decoration: none; }
+/* Arrived for you stays small: two tiles side by side on a phone, just picture, title and channel. */
+@media (max-width: 720px) {
+  .arrived-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .arrived-row .card-actions, .arrived-row .chips, .arrived-row .avatar-link, .arrived-row .card-body > .avatar { display: none; }
+  .arrived-row .card-title { font-size: .9rem; }
+  .arrived-row .card-meta br, .arrived-row .card-meta { font-size: .8rem; }
+}

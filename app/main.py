@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -92,6 +92,7 @@ templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
 playlists = playlists_mod.Playlists(DATA_DIR)
 follows = follows_mod.Follows(DATA_DIR)
+autodl = autodl_mod.AutoDownloads(DATA_DIR)
 templates.env.globals["has_avatar"] = channel_meta.has_avatar
 
 
@@ -248,6 +249,7 @@ async def logout(request: Request):
 async def _start_refresher():
     _spawn(_refresh_loop())
     _spawn(_follow_loop())
+    _spawn(_auto_loop())
     channel_meta.want([c["id"] for c in channel_store.all()])
 
 
@@ -577,6 +579,7 @@ async def channel_page(request: Request, cid: str, msg: str = ""):
             "meta": meta,
             "subscribed": bool(subscribed),
             "favourite": favourites.has(cid),
+            "auto": _auto_state(cid),
             "types": video_types.all(),
             "channel_type": video_types.of_channel(cid),
             "msg": msg,
@@ -843,6 +846,166 @@ async def _follow_loop():
                 follows.checked_badly(pid)
             await asyncio.sleep(5)
         await asyncio.sleep(FOLLOW_LOOP_SECONDS)
+
+
+# ---------------------------------------------------------------- auto-download from channels
+
+AUTO_LOOP_SECONDS = 600  # look at the channels with Auto-download this often
+AUTO_RSS_MINUTES = 30  # channels that aren't in the feed are asked directly, this often
+_auto_rss: dict[str, tuple[float, list[dict]]] = {}  # channel id -> (asked at, latest videos)
+
+
+def _today() -> str:
+    return datetime.now(youtube.LOCAL_TZ).date().isoformat()
+
+
+def _auto_latest(cid: str) -> list[dict]:
+    """A channel's latest videos: from the feed when it's subscribed, otherwise asked directly."""
+    if cid in _feed["per_channel"]:
+        return _feed["per_channel"][cid]
+    at, videos = _auto_rss.get(cid, (0, []))
+    if time.time() - at > AUTO_RSS_MINUTES * 60:
+        c = autodl.get(cid) or {}
+        videos = youtube._safe_fetch({"id": cid, "title": c.get("title", "")}) or videos
+        _auto_rss[cid] = (time.time(), videos)
+    return videos
+
+
+def _auto_details(vid: str) -> dict | None:
+    """Length and live state of one video, without downloading it."""
+    import yt_dlp
+
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False, process=False) or {}
+    except Exception:  # noqa: BLE001 - offline, members-only, removed...: look again later
+        return None
+
+
+def _auto_round() -> int:
+    """One pass over the channels with Auto-download. Returns how many videos were queued."""
+    if not autodl.ids():
+        return 0
+    jobs = download_manager.list()
+    have = {j["video_id"] for j in jobs if j["status"] != "failed"}
+    have |= {d["video_id"] for d in download_manager.recently_deleted()}  # deleted on purpose: not again
+    day = _today()
+    total_left = autodl_mod.TOTAL_DAY - autodl.queued_on(day)
+    # Pile-up brake first, so a paused channel shows as paused even on a quiet day.
+    for cid in autodl.ids():
+        c = autodl.get(cid) or {}
+        if not c.get("paused_at") and len(autodl_mod.unopened_auto(jobs, cid, c.get("brake_from") or 0)) >= autodl_mod.PILE_UP:
+            autodl.pause(cid)
+            log.info("Auto-download paused for %s: %d unopened", cid, autodl_mod.PILE_UP)
+    # Everything allowed, newest first across all channels.
+    pool = []
+    for cid in autodl.ids():
+        for v in autodl.candidates(cid, _auto_latest(cid), have):
+            pool.append((v.get("published") or "", cid, v))
+    pool.sort(key=lambda x: x[0], reverse=True)
+    queued = 0
+    for _, cid, v in pool:
+        if total_left <= 0:
+            break
+        c = autodl.get(cid)
+        if not c or c.get("paused_at") or autodl.queued_on(day, cid) >= autodl_mod.PER_CHANNEL_DAY:
+            continue  # waits for tomorrow
+        info = _auto_details(v["id"])
+        verdict = "later" if info is None else autodl_mod.length_verdict(info)
+        if verdict == "ok":
+            if not c.get("title") and v.get("channel"):
+                c["title"] = v["channel"]
+            download_manager.add_auto(v, cid)
+            total_left -= 1
+            queued += 1
+            if len(autodl_mod.unopened_auto(download_manager.list(), cid, c.get("brake_from") or 0)) >= autodl_mod.PILE_UP:
+                autodl.pause(cid)
+        autodl.decide(cid, v["id"], verdict, day)
+        time.sleep(1)  # be gentle with YouTube
+    if queued:
+        log.info("Auto-download: %d video(s) queued", queued)
+    return queued
+
+
+async def _auto_loop():
+    """Look for new videos on channels with Auto-download, after the feed's own check."""
+    await asyncio.sleep(90)  # let the app start up and the feed load first
+    while True:
+        try:
+            await asyncio.wait_for(asyncio.to_thread(_auto_round), 30 * 60)
+        except Exception:  # noqa: BLE001 - never let one bad round stop the next
+            log.exception("Auto-download round failed")
+        await asyncio.sleep(AUTO_LOOP_SECONDS)
+
+
+def _auto_state(cid: str) -> dict:
+    c = autodl.get(cid)
+    if not c:
+        return {"on": False}
+    jobs = download_manager.list()
+    return {
+        "on": True,
+        "paused": bool(c.get("paused_at")),
+        "since": _local_time(c["on_at"]),
+        "today": autodl.queued_on(_today(), cid),
+        "unopened": len(autodl_mod.unopened_auto(jobs, cid)),
+        "total": sum(1 for j in jobs if j.get("auto") == cid and j["status"] == "done"),
+    }
+
+
+@app.post("/api/auto/{cid}")
+async def auto_switch(request: Request, cid: str):
+    """Auto-download for one channel. Body: {"action": "on" | "off" | "resume"}."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    body = await _json_body(request)
+    action = body.get("action")
+    if action == "on":
+        title = str(body.get("title") or "")[:200] or next((c["title"] for c in channel_store.all() if c["id"] == cid), "")
+        await asyncio.to_thread(autodl.turn_on, cid, title)
+    elif action == "off":
+        await asyncio.to_thread(autodl.turn_off, cid)
+    elif action == "resume":
+        await asyncio.to_thread(autodl.resume, cid)
+    else:
+        return JSONResponse({"error": "bad action"}, status_code=400)
+    return _auto_state(cid)
+
+
+def _automation_summary() -> dict:
+    """For Settings: which channels download by themselves, and how many favourites don't yet."""
+    names = {c["id"]: c["title"] for c in channel_store.all()}
+    rows = sorted(({"cid": cid, "title": (autodl.get(cid) or {}).get("title") or names.get(cid) or cid,
+                    "paused": bool((autodl.get(cid) or {}).get("paused_at"))} for cid in autodl.ids()),
+                  key=lambda r: r["title"].lower())
+    favs = [cid for cid in favourites.ids() if cid in names]
+    return {"rows": rows, "favs": len(favs), "favs_off": sum(1 for cid in favs if not autodl.get(cid)),
+            "favs_on": sum(1 for cid in favs if autodl.get(cid)), "today": autodl.queued_on(_today()),
+            "per_channel": autodl_mod.PER_CHANNEL_DAY, "total": autodl_mod.TOTAL_DAY, "pile_up": autodl_mod.PILE_UP}
+
+
+@app.post("/automation/favourites")
+async def auto_favourites(request: Request, on: str = Form("1")):
+    """Turn Auto-download on (or off) for every favourite channel at once."""
+    if not _logged_in(request):
+        return _login_redirect()
+    names = {c["id"]: c["title"] for c in channel_store.all()}
+    favs = [cid for cid in favourites.ids() if cid in names]
+    if on == "1":
+        fresh = [cid for cid in favs if not autodl.get(cid)]
+        for cid in fresh:
+            await asyncio.to_thread(autodl.turn_on, cid, names[cid])
+        msg = f"Auto-download is on for {len(fresh)} more favourite channel{'s' if len(fresh) != 1 else ''}." if fresh \
+            else "All your favourites already have Auto-download on."
+    else:
+        gone = [cid for cid in autodl.ids() if cid in favs]
+        for cid in gone:
+            await asyncio.to_thread(autodl.turn_off, cid)
+        msg = f"Auto-download is off for {len(gone)} favourite channel{'s' if len(gone) != 1 else ''}."
+    return RedirectResponse("/settings?" + urlencode({"msg": msg}) + "#automation", status_code=303)
 
 
 # ---------------------------------------------------------------- search
@@ -1298,6 +1461,13 @@ async def downloads_page(
     deleted = download_manager.recently_deleted()
     cleaned_since = [d for d in deleted if d.get("reason") == "auto" and d.get("deleted_at", 0) > seen_before]
     disk = download_manager.disk_usage()
+    # "Arrived for you": a small, finite row of automatic downloads from the last day, not yet opened.
+    arrived = sorted((j for j in watch_once if j.get("auto") and not j.get("watched") and not j.get("position")
+                      and now - (j.get("finished_at") or 0) < autodl_mod.ARRIVED_HOURS * 3600),
+                     key=lambda j: j.get("finished_at") or 0, reverse=True)
+    auto_paused = [{"cid": cid, "title": c.get("title") or "A channel",
+                    "unopened": len(autodl_mod.unopened_auto(jobs, cid, c.get("brake_from") or 0))}
+                   for cid, c in autodl.paused()]
     tab = "keep" if tab == "keep" or cat or q else "watch"
     if find:
         tab = "find"
@@ -1320,6 +1490,8 @@ async def downloads_page(
             "settings_days": {"finished": settings["cleanup_finished_days"], "partway": settings["cleanup_partway_days"],
                               "new": settings["cleanup_new_days"]},
             "deleted": deleted,
+            "arrived": arrived,
+            "auto_paused": auto_paused,
             "cleaned_since": cleaned_since,
             "used_keep": sum(j.get("size") or 0 for j in kept),
             "used_watch": sum(j.get("size") or 0 for j in watch_once),
@@ -1746,6 +1918,7 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "goal_week": settings_mod.GOAL_WEEK_CHOICES,
         },
         "status": _budget_status(),
+        "auto": _automation_summary(),
         "cat_paths": categories.all_paths(),
         "about": {
             "app_version": APP_VERSION,
