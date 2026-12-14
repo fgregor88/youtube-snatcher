@@ -578,7 +578,7 @@ dialog.sheet p { margin: 0 0 14px; line-height: 1.45; }
 :root { --keep: #e0a100; --keep-soft: rgba(224,161,0,.14); }
 .storage-split { min-width: 260px; flex: 0 1 380px; }
 .split-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
-.split-bar .seg { display: block; height: 100%; }
+.split-bar .seg { display: block; height: 100%; margin: 0; }
 .split-bar .seg:not([style*="width: 0%"]) { min-width: 3px; }
 .seg.keep, .dot.keep { background: var(--keep); }
 .seg.watch, .dot.watch { background: var(--accent); }
@@ -1251,3 +1251,19 @@ dialog.pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh 
   .arrived-row .card-title { font-size: .9rem; }
   .arrived-row .card-meta br, .arrived-row .card-meta { font-size: .8rem; }
 }
+
+/* Storage limit (Settings) and its marker on the storage bars */
+.split-bar-wrap { position: relative; }
+.limit-mark { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--text); }
+.dot.limit { width: 3px; border-radius: 1px; background: var(--text); }
+.space-split { margin: 10px 0 4px; max-width: none; }
+.space-note { margin: 10px 0 2px; }
+.storage-modes { padding-top: 12px; }
+.storage-modes .pls-choice select { margin: 6px 0 2px; max-width: 220px; }
+.space-steps { padding: 6px 0 2px; }
+.space-steps ol { margin: 6px 0 0; padding-left: 22px; line-height: 1.5; }
+.space-steps li { margin-bottom: 4px; }
+.chip.space-chip { background: color-mix(in srgb, #f59e0b 18%, transparent); color: #b45309; }
+:root[data-theme="dark"] .chip.space-chip { color: #fbbf24; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chip.space-chip { color: #fbbf24; } }
+.split-legend a { color: inherit; }

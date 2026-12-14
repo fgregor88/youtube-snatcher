@@ -898,6 +898,10 @@ def _auto_round() -> int:
         if not c.get("paused_at") and len(autodl_mod.unopened_auto(jobs, cid, c.get("brake_from") or 0)) >= autodl_mod.PILE_UP:
             autodl.pause(cid)
             log.info("Auto-download paused for %s: %d unopened", cid, autodl_mod.PILE_UP)
+    # Storage limit close: nothing new comes until there's room again (nothing is deleted to make room).
+    if download_manager.space_state()["near"]:
+        log.info("Auto-download waiting: storage limit nearly reached")
+        return 0
     # Everything allowed, newest first across all channels.
     pool = []
     for cid in autodl.ids():
@@ -984,6 +988,7 @@ def _automation_summary() -> dict:
     favs = [cid for cid in favourites.ids() if cid in names]
     return {"rows": rows, "favs": len(favs), "favs_off": sum(1 for cid in favs if not autodl.get(cid)),
             "favs_on": sum(1 for cid in favs if autodl.get(cid)), "today": autodl.queued_on(_today()),
+            "space_wait": download_manager.space_state()["near"],
             "per_channel": autodl_mod.PER_CHANNEL_DAY, "total": autodl_mod.TOTAL_DAY, "pile_up": autodl_mod.PILE_UP}
 
 
@@ -1308,6 +1313,7 @@ def _ago(ts: float) -> str:
 
 templates.env.filters["ago"] = _ago
 templates.env.globals["day_labels"] = lambda options: {o: f"{o} day{'s' if o != 1 else ''}" for o in options}
+templates.env.globals["gb_labels"] = lambda options: {o: f"{o // 1000} TB" if o >= 1000 and o % 1000 == 0 else f"{o / 1000:g} TB" if o >= 1000 else f"{o} GB" for o in options}
 
 
 def _job_json(job: dict) -> dict:
@@ -1428,6 +1434,7 @@ async def downloading_page(request: Request, msg: str = "", err: str = ""):
             "failed": [j for j in jobs if j["status"] == "failed"],
             "finished": [j for j in jobs if j["status"] == "done" and (j.get("finished_at") or 0) >= midnight],
             "disk": download_manager.disk_usage(),
+            "space_wait": download_manager.space_state()["near"] and any(j.get("auto") and j["status"] == "queued" for j in active),
             "msg": msg,
             "err": err,
         },
@@ -1457,9 +1464,14 @@ async def downloads_page(
     watch_once = [j for j in done if not j.get("kept")]
     now = time.time()
     cleanup = {j["id"]: download_manager.cleanup_info(j, now) for j in watch_once}
-    leaving = sorted((j for j in watch_once if cleanup[j["id"]]["soon"]), key=lambda j: cleanup[j["id"]]["due"])
+    # Close to the storage limit: the videos that would go first also show in Leaving soon, first.
+    space = download_manager.space_state()
+    at_risk = download_manager.space_at_risk(now)
+    space_rank = {j["id"]: i for i, j in enumerate(download_manager.space_order(now)) if j["id"] in at_risk}
+    leaving = sorted((j for j in watch_once if cleanup[j["id"]]["soon"] or j["id"] in at_risk),
+                     key=lambda j: (0, space_rank[j["id"]]) if j["id"] in at_risk else (1, cleanup[j["id"]]["due"]))
     deleted = download_manager.recently_deleted()
-    cleaned_since = [d for d in deleted if d.get("reason") == "auto" and d.get("deleted_at", 0) > seen_before]
+    cleaned_since = [d for d in deleted if d.get("reason") in ("auto", "space") and d.get("deleted_at", 0) > seen_before]
     disk = download_manager.disk_usage()
     # "Arrived for you": a small, finite row of automatic downloads from the last day, not yet opened.
     arrived = sorted((j for j in watch_once if j.get("auto") and not j.get("watched") and not j.get("position")
@@ -1484,11 +1496,14 @@ async def downloads_page(
             "kept": kept,
             "watch_once": watch_once,
             "leaving": leaving,
-            "others": [j for j in watch_once if not cleanup[j["id"]]["soon"]],
+            "others": [j for j in watch_once if not cleanup[j["id"]]["soon"] and j["id"] not in at_risk],
+            "at_risk": at_risk,
+            "space": space,
+            "space_wait": space["near"] and bool(autodl.ids()),
             "cleanup": cleanup,
             "cleanup_on": settings["cleanup_enabled"],
             "settings_days": {"finished": settings["cleanup_finished_days"], "partway": settings["cleanup_partway_days"],
-                              "new": settings["cleanup_new_days"]},
+                              "new": settings["cleanup_new_days"], "auto": settings["cleanup_auto_days"]},
             "deleted": deleted,
             "arrived": arrived,
             "auto_paused": auto_paused,
@@ -1908,6 +1923,9 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "cleanup_finished_days": settings_mod.CLEANUP_FINISHED_CHOICES,
             "cleanup_partway_days": settings_mod.CLEANUP_PARTWAY_CHOICES,
             "cleanup_new_days": settings_mod.CLEANUP_NEW_CHOICES,
+            "cleanup_auto_days": settings_mod.CLEANUP_AUTO_CHOICES,
+            "storage_app_gb": settings_mod.STORAGE_APP_GB_CHOICES,
+            "storage_free_gb": settings_mod.STORAGE_FREE_GB_CHOICES,
             "break_minutes": settings_mod.BREAK_CHOICES,
             "break_away_minutes": settings_mod.BREAK_AWAY_CHOICES,
             "nudge_minutes": settings_mod.NUDGE_CHOICES,
@@ -1919,6 +1937,7 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
         },
         "status": _budget_status(),
         "auto": _automation_summary(),
+        "space": _space_summary(),
         "cat_paths": categories.all_paths(),
         "about": {
             "app_version": APP_VERSION,
@@ -1965,6 +1984,11 @@ async def save_settings(
     cleanup_finished_days: str = Form("7"),
     cleanup_partway_days: str = Form("14"),
     cleanup_new_days: str = Form("30"),
+    cleanup_auto_days: str = Form("7"),
+    storage_on: str = Form(""),
+    storage_mode: str = Form("app"),
+    storage_app_gb: str = Form("300"),
+    storage_free_gb: str = Form("100"),
     break_enabled: str = Form(""),
     break_minutes: str = Form("45"),
     break_away_minutes: str = Form("10"),
@@ -1995,6 +2019,11 @@ async def save_settings(
         "cleanup_finished_days": _pick(cleanup_finished_days, settings_mod.CLEANUP_FINISHED_CHOICES, cur["cleanup_finished_days"]),
         "cleanup_partway_days": _pick(cleanup_partway_days, settings_mod.CLEANUP_PARTWAY_CHOICES, cur["cleanup_partway_days"]),
         "cleanup_new_days": _pick(cleanup_new_days, settings_mod.CLEANUP_NEW_CHOICES, cur["cleanup_new_days"]),
+        "cleanup_auto_days": _pick(cleanup_auto_days, settings_mod.CLEANUP_AUTO_CHOICES, cur["cleanup_auto_days"]),
+        "storage_on": storage_on == "on",
+        "storage_mode": storage_mode if storage_mode in ("app", "free") else cur["storage_mode"],
+        "storage_app_gb": _pick(storage_app_gb, settings_mod.STORAGE_APP_GB_CHOICES, cur["storage_app_gb"]),
+        "storage_free_gb": _pick(storage_free_gb, settings_mod.STORAGE_FREE_GB_CHOICES, cur["storage_free_gb"]),
         "break_enabled": break_enabled == "on",
         "break_minutes": _pick(break_minutes, settings_mod.BREAK_CHOICES, cur["break_minutes"]),
         "break_away_minutes": _pick(break_away_minutes, settings_mod.BREAK_AWAY_CHOICES, cur["break_away_minutes"]),
@@ -2015,7 +2044,34 @@ async def save_settings(
         new["cleanup_floor"] = time.time()
     settings.update(new)
     youtube.set_timezone(new["timezone"])
-    return RedirectResponse("/settings?" + urlencode({"msg": "Settings saved."}), status_code=303)
+    download_manager.reset_space_guard()
+    msg = "Settings saved."
+    space = _space_summary()
+    if space["on"] and space["over"]:
+        msg += (f" You're {_human_size(space['over'])} over the storage limit, so {space['would_go']} Watch once"
+                f" video{'s' if space['would_go'] != 1 else ''} will be cleaned up within 15 minutes."
+                " They stay in Recently deleted for 30 days.")
+        if space["short"]:
+            msg += " Your Library alone is bigger than this limit (it's never touched), so a higher limit may suit better."
+    return RedirectResponse("/settings?" + urlencode({"msg": msg}), status_code=303)
+
+
+def _space_summary() -> dict:
+    """For Settings: the storage limit against what's used now."""
+    st = download_manager.space_state()
+    jobs = [j for j in download_manager.list() if j["status"] == "done"]
+    order = download_manager.space_order()
+    would_go, freed = 0, 0
+    for j in order:
+        if freed >= st["over"]:
+            break
+        would_go += 1
+        freed += j.get("size") or 0
+    return {**st, "disk": download_manager.disk_usage(), "would_go": would_go if st["over"] else 0,
+            "short": st["over"] > freed,
+            "used_keep": sum(j.get("size") or 0 for j in jobs if j.get("kept")),
+            "used_watch": sum(j.get("size") or 0 for j in jobs if not j.get("kept")),
+            "auto_on": bool(autodl.ids())}
 
 
 @app.post("/channels/unsubscribed-on-youtube")
