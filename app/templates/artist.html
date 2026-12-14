@@ -12,7 +12,7 @@
     if (!on && !confirm('Stop following? Albums you already have stay.')) return;
     b.disabled = true;
     try {
-      const r = await fetch('/api/music/follow/{{ cid }}', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({follow: on})});
+      const r = await fetch('/api/music/follow/{{ cid }}', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({follow: on, name: {{ artist.name|tojson }}})});
       if (r.status === 401) { location.href = '/login'; return; }
       if (!r.ok) throw 0;
       b.dataset.on = on ? '1' : '0';
@@ -39,7 +39,7 @@
     <div class="artist-avatar">{% if artist.avatar %}<img src="{{ artist.avatar }}" alt="" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}</div>
     <div class="artist-text">
       <h1>{{ artist.name }}</h1>
-      <div class="muted small artist-count">{{ artist.releases|length }} release{{ "s" if artist.releases|length != 1 }} on YouTube{% set mine = artist.releases|selectattr("id", "in", have)|list %}{% if mine %} · {{ mine|length }} in your music{% endif %}</div>
+      <div class="muted small artist-count">{{ artist.releases|length }} {{ "release" if artist.source != "search" else "album" }}{{ "s" if artist.releases|length != 1 }} on YouTube{% set mine = artist.releases|selectattr("id", "in", have)|list + artist.releases|rejectattr("id", "in", have)|selectattr("playlist_id", "in", have)|list %}{% if mine %} · {{ mine|length }} in your music{% endif %}</div>
     </div>
     <button type="button" class="btn {{ 'follow-on' if following else 'btn-primary' }}" id="follow" data-on="{{ 1 if following else 0 }}">
       {% if following %}<svg><use href="#i-check"/></svg>Following{% else %}<svg><use href="#i-music"/></svg>Follow new releases{% endif %}
@@ -47,15 +47,15 @@
   </div>
   <p class="muted small follow-note" id="follow-note" {% if not following %}hidden{% endif %}>⚡ New albums and singles download by themselves into your music{% if auto_on %}, {{ window }}{% else %} once Automatic downloads are on again in <a class="link" href="/settings#automation">Settings</a>{% endif %}. What's out already isn't downloaded.</p>
   {% if artist.releases %}
-  <h2 class="section-title">Releases <span class="title-note">· albums, EPs and singles, newest first</span></h2>
+  <h2 class="section-title">{% if artist.source == "search" %}Albums <span class="title-note">· found by searching YouTube Music for “{{ artist.name }}”</span>{% else %}Releases <span class="title-note">· albums, EPs and singles, newest first</span>{% endif %}</h2>
   {% set albums = artist.releases %}{% set source = "artist" %}
   <div class="grid album-grid">
     {% for a in albums %}
     <a class="album-tile" href="/music/album/{{ a.id }}">
       <div class="album-cover">
         {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
-        {% if a.id in have %}<span class="music-badge"><svg><use href="#i-check"/></svg>In your music</span>
-        {% elif a.id in busy %}<span class="music-badge busy"><span class="spinner"></span>Downloading</span>{% endif %}
+        {% if a.id in have or (a.playlist_id and a.playlist_id in have) %}<span class="music-badge"><svg><use href="#i-check"/></svg>In your music</span>
+        {% elif a.id in busy or (a.playlist_id and a.playlist_id in busy) %}<span class="music-badge busy"><span class="spinner"></span>Downloading</span>{% endif %}
       </div>
       <h3 class="card-title">{{ a.title }}</h3>
       <div class="card-meta">{{ a.kind }}{% if a.count %} · {{ a.count }} song{{ "s" if a.count != 1 }}{% endif %}</div>

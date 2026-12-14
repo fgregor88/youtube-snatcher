@@ -390,9 +390,14 @@ class Music:
 
     # ------------------------------------------------------------------ artist pages
 
-    def artist(self, cid: str) -> dict:
-        """An artist's releases (albums, EPs and singles), newest first as YouTube lists them."""
-        def fetch():
+    def artist(self, cid: str, name: str = "") -> dict:
+        """An artist's releases (albums, EPs and singles), newest first as YouTube lists them.
+
+        First the channel's Releases tab on YouTube. Many YouTube Music artists have no such tab
+        (yt-dlp then says "This channel does not have a releases tab"), so if that fails or is empty,
+        YouTube Music album search for the artist's name is used, keeping only this artist's albums.
+        """
+        def releases_tab():
             with yt_dlp.YoutubeDL(_flat("1-200")) as ydl:
                 info = ydl.extract_info(f"https://www.youtube.com/channel/{cid}/releases", download=False) or {}
             name = _artist_from_channel(info.get("channel") or info.get("uploader") or info.get("title") or "")
@@ -420,7 +425,27 @@ class Music:
                     "cover": big_cover(_best_thumb(e.get("thumbnails"))),
                     "count": count,
                 })
-            return {"id": cid, "name": name or "Artist", "avatar": avatar, "releases": releases}
+            return {"id": cid, "name": name or "Artist", "avatar": avatar, "releases": releases, "source": "releases"}
+
+        def by_search(known_name: str) -> dict:
+            albums, _ = self.search(known_name)
+            want = known_name.casefold()
+            mine = [a for a in albums if a.get("artist_id") == cid or (a.get("artist") or "").casefold() == want]
+            mine.sort(key=lambda a: a.get("year") or "", reverse=True)  # newest first
+            return {"id": cid, "name": known_name, "avatar": "", "releases": mine, "source": "search"}
+
+        def fetch():
+            try:
+                found = releases_tab()
+                if found["releases"]:
+                    return found
+                known_name = name or (found["name"] if found["name"] != "Artist" else "")
+            except Exception as e:  # noqa: BLE001 - try the search instead
+                log.warning("music: releases tab for %s failed, searching by name instead: %s", cid, e)
+                known_name = name
+            if not known_name:
+                raise RuntimeError("YouTube has no releases tab for this artist, and its name isn't known")
+            return by_search(known_name)
 
         result = self._cached(("artist", cid), fetch)
         # Keep what we learned, without overwriting richer details from search (year, square cover).
@@ -775,10 +800,10 @@ class Music:
 
     # ------------------------------------------------------------------ following bands
 
-    def follow(self, cid: str) -> dict:
+    def follow(self, cid: str, name: str = "") -> dict:
         """Follow a band: from now on its new releases download by themselves (overnight).
         What's out today isn't downloaded (that's what the artist page is for)."""
-        artist = self.artist(cid)
+        artist = self.artist(cid, name)
         with self._lock:
             self.follows[cid] = {"name": artist["name"], "avatar": artist.get("avatar", ""), "since": time.time(),
                                  "seen": [r["id"] for r in artist["releases"]], "checked": time.time(), "got": 0}
@@ -806,7 +831,8 @@ class Music:
             try:
                 with self._lock:
                     self._cache.pop(("artist", cid), None)
-                artist = self.artist(cid)
+                    known_name = (self.follows.get(cid) or {}).get("name", "")
+                artist = self.artist(cid, known_name)
             except Exception as e:  # noqa: BLE001 - try again next time
                 log.warning("music: checking %s failed: %s", cid, e)
                 continue

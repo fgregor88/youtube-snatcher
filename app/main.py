@@ -1362,7 +1362,7 @@ async def music_album_status(request: Request, pid: str):
 
 
 @app.get("/music/artist/{cid}", response_class=HTMLResponse)
-async def music_artist_page(request: Request, cid: str):
+async def music_artist_page(request: Request, cid: str, name: str = ""):
     """A band's releases on YouTube: albums, EPs and singles, newest first."""
     if not _logged_in(request):
         return _login_redirect()
@@ -1370,7 +1370,7 @@ async def music_artist_page(request: Request, cid: str):
         return RedirectResponse("/search", status_code=303)
     error, artist = "", None
     try:
-        artist = await asyncio.wait_for(asyncio.to_thread(music.artist, cid), PLAYLIST_TIMEOUT * 2)
+        artist = await asyncio.wait_for(asyncio.to_thread(music.artist, cid, name.strip()[:100]), PLAYLIST_TIMEOUT * 2)
     except Exception:  # noqa: BLE001 - show the page with "Try again"
         error = "Couldn't reach YouTube for this artist right now."
     return templates.TemplateResponse(request, "artist.html", {
@@ -1400,7 +1400,7 @@ async def music_follow(request: Request, cid: str):
     body = await request.json()
     if body.get("follow"):
         try:
-            await asyncio.wait_for(asyncio.to_thread(music.follow, cid), PLAYLIST_TIMEOUT * 2)
+            await asyncio.wait_for(asyncio.to_thread(music.follow, cid, str(body.get("name") or "")[:100]), PLAYLIST_TIMEOUT * 2)
         except Exception:  # noqa: BLE001
             return JSONResponse({"error": "youtube"}, status_code=502)
     else:
