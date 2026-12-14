@@ -143,6 +143,7 @@
       if (!r.ok) throw new Error();
       render(await r.json());
       toast('Downloading the album, song 1 first');
+      window.watchDownloads?.();  // the red count on the Downloading button
     } catch { toast('Couldn’t start the download'); }
     btn.disabled = false;
   };

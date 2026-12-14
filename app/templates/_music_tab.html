@@ -1,10 +1,6 @@
 {#- My videos › Music: albums you downloaded, grouped by artist. Music is never cleaned up automatically. -#}
 {% if not music_ok %}<div class="notice error">The music folder can't be read or written right now. <a class="link" href="/settings#music">Check Settings › Music</a></div>{% endif %}
 {% if music_groups %}
-<form class="search dl-search music-search" role="search" onsubmit="return false">
-  <svg><use href="#i-search"/></svg>
-  <input type="search" id="music-find" placeholder="Search your music" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search your music">
-</form>
 <p class="tab-hint muted">Saved in {{ music_where }}, in Artist › Album folders. Music is never cleaned up automatically. Listen in Audio Station, Plex or any music player. <a class="link" href="/settings#music">Settings</a></p>
 {% if music_mixes %}
 <section class="music-mixes" data-artist>
@@ -77,6 +73,7 @@
 // Search your music: filters the albums as you type (band, album or song title).
 (function () {
   const input = document.getElementById('music-find');
+  if (!input) return;
   const words = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s+/).filter(Boolean);
   input.addEventListener('input', () => {
     const want = words(input.value);
