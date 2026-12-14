@@ -31,7 +31,7 @@
       <div class="time-row-main">
         <div class="time-row-head">
           {% if c.real %}<a href="/channel/{{ c.cid }}" class="time-name">{{ c.name }}</a>{% else %}<span class="time-name">{{ c.name }}</span>{% endif %}
-          {% if c.real %}<a href="/channel/{{ c.cid }}#channel-type" title="{{ 'Counted automatically (from YouTube’s label or a Library category). Tap to set the channel’s type.' if c.auto else 'Change this channel’s type' }}">{{ type_tag(c.auto or c.type, c.auto) }}</a>{% endif %}
+          {% if c.real %}<a href="/channel/{{ c.cid }}#channel-type" title="{{ 'Counted automatically (from YouTube’s label or a Keepers category). Tap to set the channel’s type.' if c.auto else 'Change this channel’s type' }}">{{ type_tag(c.auto or c.type, c.auto) }}</a>{% endif %}
         </div>
         {% if c.secs %}<div class="meter"><span style="width: {{ (c.secs / top * 100)|round(1) }}%; background: {{ (c.auto or c.type).color }}"></span></div>{% endif %}
         {% if c.yt %}<div class="muted small">Opened on YouTube {{ c.yt }}×</div>{% endif %}
@@ -49,7 +49,7 @@
 
 {% macro categories_panel(s) %}
 <div class="panel time-panel">
-  <h2 class="panel-title">By Library category</h2>
+  <h2 class="panel-title">By Keepers category</h2>
   {% if s.categories %}
   {% set top = s.categories[0].secs or 1 %}
   <ul class="time-list cats">

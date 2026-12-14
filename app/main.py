@@ -114,7 +114,7 @@ templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 ) + sum(1 for a in music.jobs() if a.get("status") in ("queued", "downloading"))  # albums and songs count too
 
-# "New" downloads = finished since the Library page was last opened (on any device).
+# "New" downloads = finished since Keepers page was last opened (on any device).
 # The time it was last opened is kept in settings.json so the PC and the iPhone agree.
 if settings["downloads_seen_at"] is None:
     settings.update({"downloads_seen_at": time.time()})  # first start: nothing counts as new
@@ -722,7 +722,7 @@ async def _whole_playlist(pid: str) -> dict:
 @app.get("/api/playlist/{pid}/plan")
 async def playlist_plan(request: Request, pid: str):
     """What "Download playlist" would do: how many videos are new, which you already have, and
-    where they could go in the Library."""
+    where they could go in Keepers."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
@@ -814,7 +814,7 @@ async def playlist_unfollow(request: Request, pid: str):
 
 def _check_followed(pid: str) -> int:
     """Ask YouTube for a followed playlist and queue the parts it didn't have before.
-    New parts go where the first download went: its Library category, or Watch once."""
+    New parts go where the first download went: its Keepers category, or Temps."""
     f = follows.get(pid)
     if not f:
         return 0
@@ -976,7 +976,7 @@ def _window_label() -> str:
 
 def _auto_came(cid: str | None, since: float) -> tuple[int, int]:
     """Automatic downloads queued since a time, and how many of them you opened (started,
-    finished or moved to your Library)."""
+    finished or moved to Keepers)."""
     by_vid = {j["video_id"]: j for j in download_manager.list()}
     came = opened = 0
     for e in autodl.log_since(since, cid):
@@ -1051,7 +1051,7 @@ async def auto_switch(request: Request, cid: str):
     if action == "save":
         rules = body.get("rules") if isinstance(body.get("rules"), dict) else {}
         if rules.get("dest") and not categories.get(str(rules["dest"])):
-            return JSONResponse({"error": "That Library category doesn't exist any more."}, status_code=400)
+            return JSONResponse({"error": "That Keepers category doesn't exist any more."}, status_code=400)
         if body.get("on") and video_types.of_channel(cid)["id"] in autodl_mod.TICK_TYPES \
                 and not autodl_mod.clean_rules(rules, autodl.rules(cid))["tick"]:
             t = video_types.of_channel(cid)
@@ -1148,7 +1148,7 @@ def _automation_summary() -> dict:
         cat = categories.for_playlist(pid) if f.get("keep") else None
         playlists_rows.append({"pid": pid, "title": f.get("title") or pid, "channel": f.get("channel") or "",
                                "checked": f.get("checked_at") or 0, "error": bool(f.get("error")),
-                               "dest": (_cat_label(cat["id"]) or "Library") if f.get("keep") else "",
+                               "dest": (_cat_label(cat["id"]) or "Keepers") if f.get("keep") else "",
                                "new": len(f.get("new") or [])})
     return {"rows": rows, "on_count": sum(1 for r in rows if r["on"]), "playlists": playlists_rows,
             "favs": len(favs), "favs_off": sum(1 for cid in favs if not autodl.get(cid)),
@@ -1523,7 +1523,7 @@ async def music_cover(request: Request, pid: str):
 
 
 def _music_tab() -> dict:
-    """My videos › Music: your albums grouped by artist (A to Z), newest album first in each."""
+    """Snatched › Music: your albums grouped by artist (A to Z), newest album first in each."""
     albums = music.library()
     groups: dict[str, list] = {}
     for a in sorted(albums, key=lambda a: (a["year"] or "0", a["finished_at"]), reverse=True):
@@ -1863,7 +1863,7 @@ async def add_from_links(request: Request, links: str = Form(...)):
         parts["err"] = "Not a YouTube video link: " + ", ".join(b[:60] for b in bad[:3])
     if lists:
         # A playlist link opens the playlist with its "Download playlist" panel, so you pick where
-        # it goes (Library or Watch once) and whether to follow it, like from a channel page.
+        # it goes (Keepers or Temps) and whether to follow it, like from a channel page.
         notes = [parts.get("msg", ""), parts.get("err", "")]
         if len(lists) > 1:
             notes.append(f"You pasted {len(lists)} playlists. This is the first; paste the others one at a time.")
@@ -1905,7 +1905,7 @@ def _active_jobs(jobs: list[dict]) -> list[dict]:
 
 @app.get("/downloads")
 async def old_downloads_address(request: Request):
-    """The Downloads page is now the Library: old links and bookmarks still work."""
+    """The Downloads page is now Keepers: old links and bookmarks still work."""
     q = request.url.query
     return RedirectResponse("/library" + (f"?{q}" if q else ""), status_code=307)
 
@@ -1952,7 +1952,7 @@ async def downloads_page(
 ):
     if not _logged_in(request):
         return _login_redirect()
-    # One search for the whole page (Watch once, Library and categories). Old Library-only search
+    # One search for the whole page (Temps, Keepers and categories). Old Keepers-only search
     # links (?q=) land in the same place.
     find = search_mod.clean_query(find or q)
     q = ""
@@ -2133,7 +2133,7 @@ def _find_context(done: list[dict], kept: list[dict], find: str) -> dict:
 
 
 def _find_downloads(done: list[dict], text: str) -> list[dict]:
-    """Downloaded videos (Keep and Watch once) whose title, channel or Keep categories contain
+    """Downloaded videos (Keep and Temps) whose title, channel or Keep categories contain
     every word of `text`. Newest download first."""
     words = search_mod.fold(text).split()
 
@@ -2156,7 +2156,7 @@ def _downloads_url(tab: str = "", anchor: str = "", **params) -> str:
 
 
 def _back_to(back: str, tab: str = "", **params) -> str:
-    """Where a form on the Library or Downloading page returns to (the same tab or category page)."""
+    """Where a form on Keepers or Downloading page returns to (the same tab or category page)."""
     if back.startswith(("/library", "/downloading")) and "//" not in back and "\\" not in back:
         q = urlencode({k: v for k, v in params.items() if v})
         return back + (("&" if "?" in back else "?") + q if q else "")
@@ -2165,13 +2165,13 @@ def _back_to(back: str, tab: str = "", **params) -> str:
 
 @app.post("/downloads/{job_id}/keep")
 async def keep_download(request: Request, job_id: str, keep: str = Form("1"), tab: str = Form(""), back: str = Form("")):
-    """☆ Keep / un-keep from the Library page (a plain form, so it works everywhere)."""
+    """☆ Keep / un-keep from Keepers page (a plain form, so it works everywhere)."""
     if not _logged_in(request):
         return _login_redirect()
     job = download_manager.set_kept(job_id, keep == "1")
     msg = ""
     if job:
-        msg = "Added to your Library. It won’t be cleaned up." if keep == "1" else "Moved back to Watch once, with a fresh clock."
+        msg = "Added to Keepers. It won’t be cleaned up." if keep == "1" else "Moved back to Temps, with a fresh clock."
     return RedirectResponse(_back_to(back, tab, msg=msg), status_code=303)
 
 
@@ -2293,7 +2293,7 @@ async def delete_category(request: Request, cid: str):
     c = categories.get(cid)
     parent = c.get("parent") if c else None
     categories.delete(cid)
-    msg = f"Deleted “{c['name']}”. Its videos are still in your Library" + (" and now sit one level up." if parent else ".") if c else ""
+    msg = f"Deleted “{c['name']}”. Its videos are still in Keepers" + (" and now sit one level up." if parent else ".") if c else ""
     return RedirectResponse(_downloads_url("keep", cat=parent or "", msg=msg), status_code=303)
 
 
@@ -2338,7 +2338,7 @@ async def retry_download(request: Request, job_id: str):
 
 def _playlist_next(job: dict) -> dict | None:
     """For a video from "Download playlist": the next part you have (downloaded or on its way),
-    where this one is in the playlist, and the playlist's Library category if it has one."""
+    where this one is in the playlist, and the playlist's Keepers category if it has one."""
     pid, pos = job.get("playlist_id"), job.get("playlist_pos")
     if not pid or not isinstance(pos, int):
         return None
@@ -2562,7 +2562,7 @@ async def save_settings(
         "intention": intention if intention in settings_mod.INTENTION_CHOICES else cur["intention"],
     }
     if new["cleanup_enabled"] and not cur["cleanup_enabled"]:
-        # Switched back on: give every Watch once video a fresh clock instead of deleting a backlog at once.
+        # Switched back on: give every Temps video a fresh clock instead of deleting a backlog at once.
         new["cleanup_floor"] = time.time()
     settings.update(new)
     youtube.set_timezone(new["timezone"])
@@ -2570,11 +2570,11 @@ async def save_settings(
     msg = "Settings saved."
     space = _space_summary()
     if space["on"] and space["over"]:
-        msg += (f" You're {_human_size(space['over'])} over the storage limit, so {space['would_go']} Watch once"
+        msg += (f" You're {_human_size(space['over'])} over the storage limit, so {space['would_go']} Temps"
                 f" video{'s' if space['would_go'] != 1 else ''} will be cleaned up within 15 minutes."
                 " They stay in Recently deleted for 30 days.")
         if space["short"]:
-            msg += " Your Library alone is bigger than this limit (it's never touched), so a higher limit may suit better."
+            msg += " Keepers alone is bigger than this limit (it's never touched), so a higher limit may suit better."
     return RedirectResponse("/settings?" + urlencode({"msg": msg}), status_code=303)
 
 
@@ -2689,12 +2689,12 @@ def _nudge_target() -> dict:
     waiting = [j for j in done if not j.get("kept") and not j.get("watched")]
     if started:
         n = len(started)
-        return {"text": f"Looking for something specific? Your Library has {n} video{'s' if n != 1 else ''} you started.",
+        return {"text": f"Looking for something specific? You have {n} Keeper{'s' if n != 1 else ''} you started.",
                 "label": "Open Continue watching", "href": "/library?tab=keep"}
     if waiting:
         n = len(waiting)
         return {"text": f"Looking for something specific? {n} downloaded video{'s are' if n != 1 else ' is'} waiting for you.",
-                "label": "Open My videos", "href": "/library"}
+                "label": "Open Snatched", "href": "/library"}
     if favourites.ids() and not favourites.view_on:
         return {"text": "Looking for something specific? Your favourite channels are a shorter list.",
                 "label": "Open Favourites", "href": "/?fav=1"}
@@ -3325,7 +3325,7 @@ def _intent_options() -> list[dict]:
     done = [j for j in download_manager.list() if j["status"] == "done"]
     if any(j.get("kept") and (j.get("position") or 0) > 0 and not j.get("watched") for j in done):
         opts.append({"kind": "continue", "emoji": "▶️", "color": "var(--accent)", "title": "Continue watching",
-                     "sub": "opens your Library", "href": "/library?tab=keep"})
+                     "sub": "opens Keepers", "href": "/library?tab=keep"})
     learn = video_types.get("learn")
     if learn["id"] and "type:learn" not in goal_whats and "learn" in video_types.channels.values():
         opts.append({"kind": "learn", "emoji": learn["emoji"], "color": learn["color"], "title": "Learn something",

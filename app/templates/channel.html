@@ -58,7 +58,7 @@
       {% if local.count %}
       <label class="check-row">
         <input type="checkbox" name="delete_videos">
-        <span><strong>Also delete my {{ local.count }} downloaded video{{ "s" if local.count != 1 }}</strong>{% if local.size %} <span class="muted">({{ local.size|size }})</span>{% endif %}<br><span class="muted small">Leave this off to keep them in My videos.</span></span>
+        <span><strong>Also delete my {{ local.count }} downloaded video{{ "s" if local.count != 1 }}</strong>{% if local.size %} <span class="muted">({{ local.size|size }})</span>{% endif %}<br><span class="muted small">Leave this off to keep them in Snatched.</span></span>
       </label>
       {% endif %}
       <div class="sheet-actions">
@@ -99,12 +99,12 @@
       <p class="auto-group">Where they go</p>
       <label class="check-row pls-choice">
         <input type="radio" name="auto-dest" value="" {% if not r.dest or not auto.dest_label %}checked{% endif %}>
-        <span><b>Watch once</b><span class="muted small">Cleans itself up. Gone after a few days if you never open it.</span></span>
+        <span><b>Temps</b><span class="muted small">Cleans itself up. Gone after a few days if you never open it.</span></span>
       </label>
       <label class="check-row pls-choice">
         <input type="radio" name="auto-dest" value="cat" {% if r.dest and auto.dest_label %}checked{% endif %} {% if not cat_paths %}disabled{% endif %}>
-        <span><b>☆ Library category</b><span class="muted small">{% if cat_paths %}Kept until you delete it. Good for lessons and courses.{% else %}Make a category in My videos › Library first.{% endif %}</span>
-          {% if cat_paths %}<select id="auto-cat" aria-label="Library category">{% for c in cat_paths %}<option value="{{ c.id }}" {% if c.id == r.dest %}selected{% endif %}>{% for p in c.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</select>{% endif %}
+        <span><b>☆ Keepers category</b><span class="muted small">{% if cat_paths %}Kept until you delete it. Good for lessons and courses.{% else %}Make a category in Snatched › Keepers first.{% endif %}</span>
+          {% if cat_paths %}<select id="auto-cat" aria-label="Keepers category">{% for c in cat_paths %}<option value="{{ c.id }}" {% if c.id == r.dest %}selected{% endif %}>{% for p in c.path %}{{ p.emoji ~ " " if p.emoji }}{{ p.name }}{{ " › " if not loop.last }}{% endfor %}</option>{% endfor %}</select>{% endif %}
         </span>
       </label>
       <div class="setting">

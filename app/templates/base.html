@@ -54,7 +54,7 @@
       <nav class="tabs" aria-label="Main">
         <a href="/search" class="tab {% if section == 'search' %}active{% endif %}"><svg><use href="#i-search"/></svg><span>Search</span></a>
         <a href="/" class="tab {% if section == 'feed' %}active{% endif %}"><svg><use href="#i-home"/></svg><span>Feed</span></a>
-        {% set n_active = active_downloads() %}{% set n_new = new_downloads() %}<a href="/library" id="library-tab" class="tab {% if section == 'library' %}active{% endif %}"><svg><use href="#i-folder"/></svg><span>My videos</span><b class="pill new-pill" data-new-count title="New downloads you haven’t seen yet" {% if not n_new %}hidden{% endif %}>{{ n_new }}</b></a>
+        {% set n_active = active_downloads() %}{% set n_new = new_downloads() %}<a href="/library" id="library-tab" class="tab {% if section == 'library' %}active{% endif %}"><svg><use href="#i-folder"/></svg><span>Snatched</span><b class="pill new-pill" data-new-count title="New downloads you haven’t seen yet" {% if not n_new %}hidden{% endif %}>{{ n_new }}</b></a>
         <a href="/channels" class="tab {% if section == 'channels' %}active{% endif %}"><svg><use href="#i-list"/></svg><span>Channels</span></a>
         <a href="/settings" class="tab {% if section == 'settings' %}active{% endif %}"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
       </nav>
@@ -136,14 +136,14 @@
     })();
 
     // Downloads: keep the red number on the Downloading button (top bar), the green number on the
-    // Library tab and the buttons on video cards up to date.
+    // Keepers tab and the buttons on video cards up to date.
     // Asks the NAS every 2 seconds while something is downloading (or a card still shows the
     // spinner) and stops when nothing is. Call watchDownloads() right after starting a download.
     (function () {
       let timer;
       const CHECK = '<svg><use href="#i-check"/></svg>', RETRY = '<svg><use href="#i-refresh"/></svg>', DL = '<svg><use href="#i-download"/></svg>';
       // The red number on the Downloading button = downloading + waiting. The green number after
-      // "Library" = finished videos not seen yet on the Library page (on any device).
+      // "Keepers" = finished videos not seen yet on Keepers page (on any device).
       function setBadge(active, fresh) {
         const btn = document.getElementById('downloading-btn');
         if (btn) {

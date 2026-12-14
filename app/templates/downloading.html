@@ -105,7 +105,7 @@
 
 {% if finished or albums_finished %}
 <section>
-  <h2 class="section-title">Finished today <span class="title-note">· {% if finished %}now in <a href="/library" class="link">My videos</a>{% if albums_finished %}, {% endif %}{% endif %}{% if albums_finished %}albums go to <a href="/library?tab=music" class="link">My videos › Music</a>{% endif %}</span></h2>
+  <h2 class="section-title">Finished today <span class="title-note">· {% if finished %}now in <a href="/library" class="link">Snatched</a>{% if albums_finished %}, {% endif %}{% endif %}{% if albums_finished %}albums go to <a href="/library?tab=music" class="link">Snatched › Music</a>{% endif %}</span></h2>
   <div class="jobs">
   {% for a in albums_finished %}
     <div class="job album-job">
@@ -114,7 +114,7 @@
         <a href="{{ a.href or '/library?tab=music' }}" class="job-title">♪ {{ a.title or "Song" }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
         <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>In your music</span> · {% if a.kind == "song" %}Song{% else %}{{ a.done }} song{{ "s" if a.done != 1 }}{% endif %}{% if a.failed_count %} ({{ a.failed_count }} missing){% endif %} · {{ (a.size or 0)|size }} · Music › {{ (a.folder or "")|replace("/", " › ") }}</div>
       </div>
-      <a href="/library?tab=music" class="btn job-play" title="Open in My videos › Music" aria-label="Open in My videos, Music"><svg><use href="#i-music"/></svg><span class="hide-narrow">Open</span></a>
+      <a href="/library?tab=music" class="btn job-play" title="Open in Snatched › Music" aria-label="Open in Snatched, Music"><svg><use href="#i-music"/></svg><span class="hide-narrow">Open</span></a>
     </div>
   {% endfor %}
   {% for j in finished %}
@@ -122,7 +122,7 @@
       <a href="/watch/{{ j.id }}" class="job-thumb"><img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer" loading="lazy"></a>
       <div class="job-info">
         <a href="/watch/{{ j.id }}" class="job-title">{{ j.title }}</a>
-        <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>Ready</span> · in {{ "Keep" if j.kept else "Watch once" }} · {{ (j.size or 0)|size }}</div>
+        <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>Ready</span> · in {{ "Keepers" if j.kept else "Temps" }} · {{ (j.size or 0)|size }}</div>
       </div>
       <a href="/watch/{{ j.id }}" class="btn job-play" title="Watch" aria-label="Watch"><svg><use href="#i-play"/></svg><span class="hide-narrow">Watch</span></a>
     </div>
@@ -135,8 +135,8 @@
 <div class="empty">
   <svg><use href="#i-download"/></svg>
   <h3>Nothing downloading</h3>
-  <p>Paste a YouTube link above, or tap the download button on any video in your feed. Finished videos go to My videos.</p>
-  <a class="btn btn-primary" href="/library">Open My videos</a>
+  <p>Paste a YouTube link above, or tap the download button on any video in your feed. Finished videos go to Snatched.</p>
+  <a class="btn btn-primary" href="/library">Open Snatched</a>
 </div>
 {% endif %}
 {% endblock %}

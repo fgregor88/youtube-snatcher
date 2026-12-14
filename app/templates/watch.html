@@ -7,7 +7,7 @@
 {% block usage %}data-usage="watch" data-usage-job="{{ job.id }}"{% if worth_ask %} data-worth="ask"{% endif %}{% endblock %}
 {% block content %}
 <div class="watch">
-  <a class="back" href="/library"><svg><use href="#i-back"/></svg>My videos</a>
+  <a class="back" href="/library"><svg><use href="#i-back"/></svg>Snatched</a>
   <div class="player">
     <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
   </div>
@@ -68,15 +68,15 @@
   </div>
   <div class="actions">
     <button type="button" class="btn-keep{% if job.kept %} on{% endif %}" id="keep-btn" aria-pressed="{{ 'true' if job.kept else 'false' }}"
-      title="{{ 'In your Library forever. Tap to file it in categories.' if job.kept else 'Add to your Library: kept forever, never cleaned up' }}">
-      <svg><use href="{{ '#i-star-fill' if job.kept else '#i-star' }}"/></svg><span>{{ "In Library" if job.kept else "Library" }}</span>
+      title="{{ 'In Keepers forever. Tap to file it in categories.' if job.kept else 'Add to Keepers: kept forever, never cleaned up' }}">
+      <svg><use href="{{ '#i-star-fill' if job.kept else '#i-star' }}"/></svg><span>{{ "In Keepers" if job.kept else "Keepers" }}</span>
     </button>
     <a class="btn" href="/media/{{ job.id }}?save=1"><svg><use href="#i-save"/></svg>Save to device</a>
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
     <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
   <div class="chips filed-in" id="filed-in" {% if not (job.kept and filed) %}hidden{% endif %}>{% for f in filed %}<a class="chip filed-tag" href="/library?cat={{ f.id }}"><svg><use href="#i-folder"/></svg>{{ trail(f.crumbs) }}</a>{% endfor %}</div>
-  <p class="keep-note muted" id="keep-note">{% if job.kept %}In your Library: this video is never cleaned up.{% elif cleanup and cleanup.on %}Watch once: {% if cleanup.days <= 0 %}cleaned up today{% elif cleanup.days == 1 %}cleaned up tomorrow{% else %}cleaned up in {{ cleanup.days }} days{% endif %}, unless you add it to your Library.{% else %}Watch once (auto-cleanup is off).{% endif %}</p>
+  <p class="keep-note muted" id="keep-note">{% if job.kept %}In Keepers: this video is never cleaned up.{% elif cleanup and cleanup.on %}Temps: {% if cleanup.days <= 0 %}cleaned up today{% elif cleanup.days == 1 %}cleaned up tomorrow{% else %}cleaned up in {{ cleanup.days }} days{% endif %}, unless you add it to Keepers.{% else %}Temps (auto-cleanup is off).{% endif %}</p>
   {% if pl_next %}{% set n = pl_next.next %}
   <section class="pl-next card" id="pl-next">
     {% if n %}
@@ -223,8 +223,8 @@
     });
   }
 
-  // ☆ Library: kept straight away (without reloading, so the video keeps playing), then the
-  // "Add to Library…" panel opens to file it in categories. ★ In Library opens the panel again.
+  // ☆ Keepers: kept straight away (without reloading, so the video keeps playing), then the
+  // "Add to Keepers…" panel opens to file it in categories. ★ In Keepers opens the panel again.
   const keepBtn = document.getElementById('keep-btn');
   keepBtn.addEventListener('click', () => {
     openKeepSheet('{{ job.id }}', {keep: keepBtn.getAttribute('aria-pressed') !== 'true'});
@@ -243,12 +243,12 @@
     keepBtn.classList.toggle('on', s.kept);
     keepBtn.setAttribute('aria-pressed', s.kept);
     keepBtn.querySelector('use').setAttribute('href', s.kept ? '#i-star-fill' : '#i-star');
-    keepBtn.querySelector('span').textContent = s.kept ? 'In Library' : 'Library';
-    keepBtn.title = s.kept ? 'In your Library forever. Tap to file it in categories.' : 'Add to your Library: kept forever, never cleaned up';
+    keepBtn.querySelector('span').textContent = s.kept ? 'In Keepers' : 'Keepers';
+    keepBtn.title = s.kept ? 'In Keepers forever. Tap to file it in categories.' : 'Add to Keepers: kept forever, never cleaned up';
     const c = s.cleanup;
-    document.getElementById('keep-note').textContent = s.kept ? 'In your Library: this video is never cleaned up.'
-      : !c || !c.on ? 'Watch once (auto-cleanup is off).'
-      : `Watch once: cleaned up ${c.days <= 0 ? 'today' : c.days === 1 ? 'tomorrow' : 'in ' + c.days + ' days'}, unless you add it to your Library.`;
+    document.getElementById('keep-note').textContent = s.kept ? 'In Keepers: this video is never cleaned up.'
+      : !c || !c.on ? 'Temps (auto-cleanup is off).'
+      : `Temps: cleaned up ${c.days <= 0 ? 'today' : c.days === 1 ? 'tomorrow' : 'in ' + c.days + ' days'}, unless you add it to Keepers.`;
     const filed = document.getElementById('filed-in');
     filed.innerHTML = s.filed.map(f => `<a class="chip filed-tag" href="/library?cat=${f.id}"><svg><use href="#i-folder"/></svg>${trailHtml(f.crumbs)}</a>`).join('');
     filed.hidden = !(s.kept && s.filed.length);

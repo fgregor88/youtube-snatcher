@@ -24,7 +24,7 @@
   <script>window.KEEP_CONTEXT = {{ cat.id | tojson }};</script>
   <div class="cat-head">
     <nav class="crumbs" aria-label="Where you are">
-      <a href="/library?tab=keep" class="crumb-root" data-drop-cat=""><svg><use href="#i-star-fill"/></svg>Library</a>
+      <a href="/library?tab=keep" class="crumb-root" data-drop-cat="">⭐ Keepers</a>
       {% if crumbs|length > 1 %}<span class="sep">›</span>{{ trail(crumbs[:-1], links=True) }}{% endif %}
       <span class="sep">›</span>
     </nav>
@@ -60,7 +60,7 @@
   <div class="empty small-empty">
     <svg><use href="#i-folder"/></svg>
     <h3>Nothing filed here yet</h3>
-    <p>Open a video in your Library, tap ★ In Library and type “{{ cat.name[:3] }}” to file it here.</p>
+    <p>Open a video in Keepers, tap ★ In Keepers and type “{{ cat.name[:3] }}” to file it here.</p>
   </div>
   {% endif %}
 
@@ -78,7 +78,7 @@
       <label for="ce-move">Move to</label>
       <div class="form-row tight">
         <select id="ce-move" name="parent">
-          <option value="" {% if not cat.parent %}selected{% endif %}>Top level of Library</option>
+          <option value="" {% if not cat.parent %}selected{% endif %}>Top level of Keepers</option>
           {% for r in targets %}<option value="{{ r.id }}" {% if r.id == cat.parent %}selected{% endif %}>{% for c in r.path %}{{ c.emoji ~ " " if c.emoji }}{{ c.name }}{% if not loop.last %} › {% endif %}{% endfor %}</option>{% endfor %}
         </select>
         <button class="btn">Move</button>
@@ -100,7 +100,7 @@
     {% endif %}
     <form method="post" action="/categories/{{ cat.id }}/delete" class="cat-edit-row" onsubmit="return confirm('Delete the category “{{ cat.name|e }}”? No videos are deleted.')">
       <label>Delete category</label>
-      <p class="muted small">No videos are deleted. {% if cat.parent %}Its videos and sub-categories move up into {{ crumbs[-2].name }}.{% else %}Its sub-categories move to the top level, and its videos stay in your Library.{% endif %}</p>
+      <p class="muted small">No videos are deleted. {% if cat.parent %}Its videos and sub-categories move up into {{ crumbs[-2].name }}.{% else %}Its sub-categories move to the top level, and its videos stay in Keepers.{% endif %}</p>
       <button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete “{{ cat.name }}”</button>
     </form>
     <div class="sheet-actions"><button type="button" class="btn" id="cat-edit-close" autofocus>Close</button></div>
@@ -108,7 +108,7 @@
 
 {% else %}
   <div id="keep-results">
-    {# ---------------- top of the Library ---------------- #}
+    {# ---------------- top of Keepers ---------------- #}
     {% if practising %}
     <h2 class="section-title">Continue watching</h2>
     <div class="practise-row">
@@ -134,23 +134,23 @@
       {% for i in tiles %}{{ folder(i) }}{% endfor %}
       {{ new_folder() }}
     </div>
-    {% if not tiles %}<p class="tab-hint muted">Make categories as you go: tap ★ In Library on any video and type a name, like “🎸 Guitar”. Categories can go inside categories, as deep as you like.</p>{% endif %}
+    {% if not tiles %}<p class="tab-hint muted">Make categories as you go: tap ★ In Keepers on any video and type a name, like “🎸 Guitar”. Categories can go inside categories, as deep as you like.</p>{% endif %}
 
     {% if kept %}
     <div class="list-head">
-      <h2 class="section-title">{% if has_categories %}Not in a category <span>· {{ videos|length }}</span>{% else %}All Library videos{% endif %}</h2>
+      <h2 class="section-title">{% if has_categories %}Not in a category <span>· {{ videos|length }}</span>{% else %}All Keepers{% endif %}</h2>
       {% if videos|length > 1 %}{{ sort_links("/library?tab=keep") }}{% endif %}
     </div>
     {% if videos %}
     <div class="grid">{% for j in videos %}{{ dl_card(j, "keep", tags.get(j.id)) }}{% endfor %}</div>
     {% else %}
-    <p class="tab-hint muted">Every video in your Library is filed in a category.</p>
+    <p class="tab-hint muted">Every video in Keepers is filed in a category.</p>
     {% endif %}
     {% else %}
     <div class="empty">
       <svg><use href="#i-star"/></svg>
-      <h3>Nothing in your Library yet</h3>
-      <p>Tap ☆ Library on a video (here or in the player) and it stays forever. Everything else cleans itself up after you’ve watched it.</p>
+      <h3>Nothing in Keepers yet</h3>
+      <p>Tap ☆ Keepers on a video (here or in the player) and it stays forever. Everything else cleans itself up after you’ve watched it.</p>
     </div>
     {% endif %}
   </div>

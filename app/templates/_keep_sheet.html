@@ -3,7 +3,7 @@
    after something changed (detail = the video's new keep state). #}
 <dialog class="sheet keep-sheet" id="keep-sheet" aria-labelledby="ks-title">
   <div class="ks-head">
-    <h3 id="ks-title">Add to Library…</h3>
+    <h3 id="ks-title">Add to Keepers…</h3>
     <span class="ks-status" id="ks-status"></span>
   </div>
   <div class="search ks-search">
@@ -12,7 +12,7 @@
   </div>
   <div class="ks-body" id="ks-body"></div>
   <div class="sheet-actions ks-actions">
-    <button type="button" class="btn-ghost" id="ks-unkeep" hidden>Move back to Watch once</button>
+    <button type="button" class="btn-ghost" id="ks-unkeep" hidden>Move back to Temps</button>
     <button type="button" class="btn-primary ks-done" id="ks-done">Done</button>
   </div>
 </dialog>
@@ -50,7 +50,7 @@
   }
 
   function showStatus() {
-    statusEl.innerHTML = data.kept ? '<svg><use href="#i-star-fill"/></svg>In Library' : '';
+    statusEl.innerHTML = data.kept ? '<svg><use href="#i-star-fill"/></svg>In Keepers' : '';
     unkeepBtn.hidden = !data.kept;
   }
 
@@ -130,7 +130,7 @@
     try {
       Object.assign(data, await post(`/api/keep/${job}`, {keep: false}));
       changed = true; close();
-      toast('Moved back to Watch once');
+      toast('Moved back to Temps');
     } catch { toast('Couldn’t save that. Check the connection and try again.'); }
   });
 
