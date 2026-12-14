@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% set section = "library" %}
+{% block title %}{{ mix.name }} · YT Snatcher{% endblock %}
+{% block content %}
+<div class="mix-page">
+  <a class="back" href="/library?tab=music"><svg><use href="#i-back"/></svg>My music</a>
+  <div class="page-head">
+    <div>
+      <h1>{{ mix.name }}</h1>
+      <div class="sub muted">Your playlist · {{ mix.songs|length }} song{{ "s" if mix.songs|length != 1 }} · saved as Music › {{ mix.file.replace("/", " › ") }}</div>
+    </div>
+  </div>
+  <div class="playlist-actions mix-actions">
+    {% if mix.songs|selectattr("ok")|list %}<button type="button" class="btn-primary" id="mix-play"><svg><use href="#i-play"/></svg>Play</button>{% endif %}
+    <button type="button" class="btn" id="mix-rename"><svg><use href="#i-edit"/></svg>Rename</button>
+    <button type="button" class="btn btn-danger" id="mix-delete"><svg><use href="#i-trash"/></svg>Delete playlist</button>
+  </div>
+  <p class="muted small">Audio Station finds this playlist in the music folder (Playlists). Deleting it never deletes songs.</p>
+  {% if mix.songs %}
+  <ol class="track-list mix-list">
+    {% for t in mix.songs %}
+    <li class="track{% if t.ok %} playable{% else %} bad{% endif %}" data-idx="{{ t.idx }}" data-play-key="{{ t.pid }}:{{ t.pos }}"{% if t.ok %} tabindex="0" role="button"{% endif %}>
+      <img class="song-thumb" src="/music/cover/{{ t.pid }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+      <span class="track-title">{{ t.title }}<span class="muted small">{{ t.artist }}{% if t.album %} · {{ t.album }}{% endif %}{% if not t.ok %} · not in the music folder{% endif %}</span></span>
+      <span class="mix-tools">
+        <button type="button" class="icon-btn" data-act="up" title="Move up" aria-label="Move up" {% if loop.first %}disabled{% endif %}><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="icon-btn" data-act="down" title="Move down" aria-label="Move down" {% if loop.last %}disabled{% endif %}><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="icon-btn" data-act="remove" title="Take out of this playlist" aria-label="Take out of this playlist"><svg><use href="#i-x"/></svg></button>
+      </span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <div class="empty"><svg><use href="#i-music"/></svg><h3>No songs yet</h3><p>Open an album in your music and tap + next to a song, or Add to playlist.</p><a class="btn btn-primary" href="/library?tab=music">My music</a></div>
+  {% endif %}
+  {% include "_music_player.html" %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const mid = {{ mix.id|tojson }};
+  const songs = {{ mix.songs|tojson }};
+  const ok = songs.filter(s => s.ok);
+  const player = musicPlayer(ok.map((s, n) => ({src: `/music/file/${s.pid}/${s.pos}`, key: `${s.pid}:${s.pos}`, title: s.title,
+    sub: `${s.artist}${s.album ? ' · ' + s.album : ''} · ${n + 1} of ${ok.length}`, cover: `/music/cover/${s.pid}`, artist: s.artist, album: s.album})));
+  const edit = async (body, after) => {
+    try {
+      const r = await fetch(`/api/music/mix/${mid}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw 0;
+      after ? after() : location.reload();
+    } catch { toast('Couldn’t change the playlist. Try again.'); }
+  };
+  document.getElementById('mix-play')?.addEventListener('click', () => player.play(0));
+  document.querySelectorAll('.mix-list .track').forEach(li => {
+    const idx = +li.dataset.idx, n = ok.findIndex(s => s.idx === idx);
+    li.addEventListener('click', e => {
+      const b = e.target.closest('[data-act]');
+      if (b) return edit({action: b.dataset.act, idx});
+      if (n >= 0) player.tap(n);
+    });
+    li.addEventListener('keydown', e => { if (e.target === li && n >= 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); player.tap(n); } });
+  });
+  document.getElementById('mix-rename').onclick = () => {
+    const name = prompt('New name for this playlist', {{ mix.name|tojson }});
+    if (name && name.trim()) edit({action: 'rename', name: name.trim()});
+  };
+  document.getElementById('mix-delete').onclick = () => {
+    if (confirm('Delete this playlist? The songs stay in your music.')) edit({action: 'delete'}, () => location.assign('/library?tab=music'));
+  };
+})();
+</script>
+{% endblock %}

@@ -92,6 +92,10 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Artist pages**: tap a band under Search › Music, or the band's name on an album page, for all its releases on YouTube (albums, EPs and singles, newest first), with "In your music" marks.
 - **Album player**: an album you have plays right on its album page, from the music folder (no YouTube needed): Play, or tap a song. It plays the album in order and stops at the end, keeps going with the iPhone locked, and shows the song on the lock screen.
 - **Paste a link**: a `music.youtube.com` album link (or any `OLAK5uy_…` album playlist link) pasted on the Downloading page opens the album page.
+- **Follow a band**: Follow new releases on an artist page. Twice a day the app looks at the bands you follow; a new album or single downloads by itself, inside the Automation night window (and never while Automatic downloads are off). What was already out when you followed isn't downloaded. The list is in Settings › Music.
+- **Single songs**: Search › Music also lists songs; the download button saves one song as `<music>/Artist/Singles/Title.m4a`. A pasted `music.youtube.com/watch?v=…` link does the same. Single songs play right in My videos › Music.
+- **MP3**: Settings › Music › Sound format. M4A (as YouTube sends it) stays the default; MP3 is converted (VBR about 190 kbit/s) with ID3 tags and the cover. Applies to new downloads.
+- **Your own playlists**: + next to a song on an album page (or Add to playlist for the whole album). Playlists show in My videos › Music, play in the app, can be reordered and renamed, and are saved as `.m3u8` files in `<music>/Playlists` with relative paths, so Audio Station can read them.
 - Music is separate from videos and is never deleted automatically (not by Watch once tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
 
 ## Keep vs. Watch once

@@ -64,6 +64,25 @@ def album_id_ok(aid: str) -> bool:
     return bool(BROWSE_ID_RE.fullmatch(aid or "") or ALBUM_PLAYLIST_RE.fullmatch(aid or ""))
 
 
+SONG_KEY_RE = re.compile(r"song-[0-9A-Za-z_-]{11}")
+VIDEO_ID_RE = re.compile(r"[0-9A-Za-z_-]{11}")
+_MUSIC_SONG_LINK = re.compile(r"music\.youtube\.com/watch\?(?:[^\s]*&)?v=([0-9A-Za-z_-]{11})")
+FORMATS = ("m4a", "mp3")
+FOLLOW_CHECK_HOURS = 12
+MIX_FOLDER = "Playlists"
+
+
+def job_id_ok(key: str) -> bool:
+    """An album (OLAK5uy_…/MPREb_…) or a single song (song-<video id>) on the music list."""
+    return album_id_ok(key) or bool(SONG_KEY_RE.fullmatch(key or ""))
+
+
+def song_from_link(text: str) -> str:
+    """The video ID of a pasted music.youtube.com song link (music.youtube.com/watch?v=…), or ""."""
+    m = _MUSIC_SONG_LINK.search(text or "")
+    return m.group(1) if m else ""
+
+
 def music_dir(data_dir: Path) -> tuple[Path, str]:
     """Where music goes, and which kind of place that is ("env", "share" or "data")."""
     env = os.environ.get("MUSIC_DIR", "").strip()
@@ -169,6 +188,31 @@ def album_details(renderer: dict) -> dict:
     }
 
 
+def song_details(renderer: dict) -> dict:
+    """Title, artist, album, length and picture of one song in YouTube Music search results.
+
+    The second line reads like "Song • Northbound Owls • Lanterns in the Snow • 3:45" (the kind is
+    sometimes left out).
+    """
+    title = "".join(r.get("text", "") for r in _runs(renderer, 0)).strip()
+    parts, cur = [], []
+    for r in _runs(renderer, 1):
+        if r.get("text", "").strip() == "•":
+            parts.append(cur)
+            cur = []
+        else:
+            cur.append(r)
+    parts.append(cur)
+    texts = ["".join(r.get("text", "") for r in runs).strip() for runs in parts]
+    texts = [t for t in texts if t and t.lower() not in ("song", "video")]
+    duration = next((t for t in texts if re.fullmatch(r"\d{1,2}(:\d\d){1,2}", t)), "")
+    rest = [t for t in texts if t != duration and not re.search(r"\b(plays|views)\b", t)]
+    thumbs = ((((renderer.get("thumbnail") or {}).get("musicThumbnailRenderer") or {})
+               .get("thumbnail") or {}).get("thumbnails") or [])
+    return {"title": title, "artist": rest[0] if rest else "", "album": rest[1] if len(rest) > 1 else "",
+            "duration": duration, "cover": big_cover(_best_thumb(thumbs), 240)}
+
+
 def _teach_ytdlp_album_details():
     """yt-dlp keeps only the album ID from YouTube Music search results. Keep the details too.
 
@@ -188,6 +232,8 @@ def _teach_ytdlp_album_details():
             bid = (((renderer.get("navigationEndpoint") or {}).get("browseEndpoint") or {}).get("browseId") or "")
             if entry and BROWSE_ID_RE.fullmatch(bid):
                 entry["snatcher_album"] = album_details(renderer)
+            elif entry and VIDEO_ID_RE.fullmatch(str(entry.get("id") or "")):
+                entry["snatcher_song"] = song_details(renderer)
         except Exception:  # noqa: BLE001
             pass
         return entry
@@ -221,18 +267,25 @@ class Music:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             self.albums: dict[str, dict] = saved.get("albums") or {}
             self.known: dict[str, dict] = saved.get("known") or {}
+            self.prefs: dict = saved.get("prefs") or {}
+            self.follows: dict[str, dict] = saved.get("follows") or {}
+            self.mixes: dict[str, dict] = saved.get("mixes") or {}
         except (OSError, ValueError, AttributeError):
-            self.albums, self.known = {}, {}
+            self.albums, self.known, self.prefs, self.follows, self.mixes = {}, {}, {}, {}, {}
+        # Set by the app: may automatic downloads (new releases of bands you follow) run right now?
+        self.may_auto = lambda: True
         for pid, a in list(self.albums.items()):
             if a.get("cancel"):
                 self._drop(pid)  # cancelled just before a restart
             elif a.get("status") == "downloading":
                 a["status"] = "queued"  # carry on after a restart
         threading.Thread(target=self._worker, daemon=True).start()
+        threading.Thread(target=self._follow_loop, daemon=True).start()
 
     def _save(self):
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"albums": self.albums, "known": self.known}, ensure_ascii=False, indent=1),
+        tmp.write_text(json.dumps({"albums": self.albums, "known": self.known, "prefs": self.prefs,
+                                   "follows": self.follows, "mixes": self.mixes}, ensure_ascii=False, indent=1),
                        encoding="utf-8")
         tmp.replace(self.path)
 
@@ -385,6 +438,11 @@ class Music:
             folder = a.get("folder") or (a.get("prev") or {}).get("folder") or ""
         path = self._inside(folder)
         out: dict[int, Path] = {}
+        if a.get("kind") == "song" or (a.get("prev") or {}).get("kind") == "song":
+            name = a.get("file") or (a.get("prev") or {}).get("file") or ""
+            if path and name and (path / name).is_file():
+                out[1] = path / name
+            return out
         if path and path.is_dir():
             for f in path.iterdir():
                 m = re.match(r"(\d{1,3}) ", f.name)
@@ -484,7 +542,7 @@ class Music:
                         out.add(a["browse_id"])
             return out
 
-    def add(self, album: dict) -> dict:
+    def add(self, album: dict, auto: bool = False) -> dict:
         """Queue an album (as album() returned it). Songs already in its folder are kept, not fetched again."""
         pid = album["playlist_id"]
         with self._lock:
@@ -515,6 +573,8 @@ class Music:
                 "size": 0,
                 "size_mb": album.get("size_mb") or 0,
                 "added_at": time.time(),
+                "format": self.format(),
+                "auto": auto,
             }
             if prev:
                 self.albums[pid]["prev"] = prev
@@ -526,7 +586,8 @@ class Music:
     def _worker(self):
         while True:
             with self._lock:
-                queued = [a for a in self.albums.values() if a.get("status") == "queued"]
+                auto_ok = self._auto_ok()
+                queued = [a for a in self.albums.values() if a.get("status") == "queued" and (auto_ok or not a.get("auto"))]
                 job = min(queued, key=lambda a: a.get("added_at", 0)) if queued else None
                 if job:
                     job["status"] = "downloading"
@@ -548,7 +609,15 @@ class Music:
                     job.update(status="failed", error=str(e).replace("ERROR: ", "")[:300], step="")
                     self._save()
 
+    def _auto_ok(self) -> bool:
+        try:
+            return bool(self.may_auto())
+        except Exception:  # noqa: BLE001
+            return True
+
     def _run(self, job: dict):
+        if job.get("kind") == "song":
+            return self._run_song(job)
         if not self.folder_ready():
             raise RuntimeError(f"The music folder can't be written to ({self.root}).")
         tmp = self.tmp / job["playlist_id"]
@@ -563,7 +632,8 @@ class Music:
             with self._lock:
                 job.update(current=t["pos"], step="song")
                 self._save()
-            if folder and list(folder.glob(f"{t['pos']:02d} *.m4a")):
+            if folder and any(f.suffix.lower() in AUDIO_SUFFIXES and ".part." not in f.name
+                              for f in folder.glob(f"{t['pos']:02d} *")):
                 job["done"] += 1  # already there (downloaded before): keep it
                 continue
             try:
@@ -595,10 +665,11 @@ class Music:
                 "track": f"{t['pos']}/{total}",
                 "date": job.get("year") or "",
             }
-            out = folder / f"{t['pos']:02d} {safe_name(title, 120)}.m4a"
+            fmt = job.get("format") or "m4a"
+            out = folder / f"{t['pos']:02d} {safe_name(title, 120)}.{fmt}"
             with self._lock:
                 job["step"] = "tags"
-            _tag(src, out, tags, cover)
+            _tag(src, out, tags, cover, fmt)
             src.unlink(missing_ok=True)
             job["done"] += 1
         shutil.rmtree(tmp, ignore_errors=True)
@@ -610,6 +681,260 @@ class Music:
                 job.update(status="done", step="", size=size, finished_at=time.time(), error="")
                 job.pop("prev", None)
             self._save()
+
+    def _run_song(self, job: dict):
+        """One song into <music>/Artist/Singles/Title.m4a (tags from YouTube, cover embedded)."""
+        if not self.folder_ready():
+            raise RuntimeError(f"The music folder can't be written to ({self.root}).")
+        tmp = self.tmp / job["playlist_id"]
+        tmp.mkdir(parents=True, exist_ok=True)
+        t = job["tracks"][0]
+        with self._lock:
+            job.update(current=1, step="song", failed=[], done=0)
+            self._save()
+        src, info = self._fetch_song(t["id"], tmp)
+        artists = info.get("artists") or ([info["artist"]] if info.get("artist") else [])
+        artist = job.get("artist") or (artists[0] if artists else "") or _artist_from_channel(info.get("channel") or "")
+        title = info.get("track") or job.get("title") or info.get("title") or "Song"
+        year = str(info.get("release_year") or "")
+        fmt = job.get("format") or "m4a"
+        folder = self.root / safe_name(artist or "Unknown artist", 80) / "Singles"
+        folder.mkdir(parents=True, exist_ok=True)
+        _open_up(folder)
+        _open_up(folder.parent)
+        with self._lock:
+            job.update(step="cover", artist=artist or "Unknown artist", title=title, year=year,
+                       album=info.get("album") or "")
+        cover = self._cover(job, info, tmp, tmp)  # a picture for this song only, not the folder
+        tags = {"title": title, "artist": ", ".join(artists) or artist, "album_artist": artist,
+                "album": info.get("album") or title, "date": year}
+        out = folder / f"{safe_name(title, 120)}.{fmt}"
+        with self._lock:
+            job["step"] = "tags"
+        _tag(src, out, tags, cover, fmt)
+        shutil.rmtree(tmp, ignore_errors=True)
+        with self._lock:
+            job.update(status="done", step="", done=1, size=out.stat().st_size, finished_at=time.time(), error="",
+                       folder=str(out.parent.relative_to(self.root)), file=out.name)
+            job.pop("prev", None)
+            self._save()
+
+    def add_song(self, video_id: str, title: str = "", artist: str = "", cover: str = "") -> dict:
+        """Queue one song (from Search › Music › Songs, or a pasted music.youtube.com song link)."""
+        key = f"song-{video_id}"
+        with self._lock:
+            a = self.albums.get(key)
+            if a and a.get("status") in ("queued", "downloading"):
+                return a
+            prev = (a or {}).get("prev") or ({k: v for k, v in a.items() if k != "prev"}
+                                             if a and a.get("status") == "done" else None)
+            self.albums[key] = {
+                "playlist_id": key, "kind": "song", "browse_id": "", "title": title, "artist": artist, "year": "",
+                "cover": cover, "tracks": [{"id": video_id, "title": title or "Song", "pos": 1}], "total": 1,
+                "done": 0, "current": 0, "failed": [], "status": "queued", "step": "", "error": "",
+                "folder": "", "size": 0, "size_mb": 4, "added_at": time.time(), "format": self.format(), "auto": False,
+            }
+            if prev:
+                self.albums[key]["prev"] = prev
+            self._save()
+            job = self.albums[key]
+        self._wake.set()
+        return job
+
+    def songs(self, q: str) -> list[dict]:
+        """Songs for `q` from YouTube Music (a short list: one batch)."""
+        def fetch():
+            url = "https://music.youtube.com/search?" + urlencode({"q": q}) + "#songs"
+            with yt_dlp.YoutubeDL(_flat("1-12")) as ydl:
+                info = ydl.extract_info(url, download=False) or {}
+            out, seen = [], set()
+            for e in info.get("entries") or []:
+                e = e or {}
+                vid = str(e.get("id") or "")
+                if not VIDEO_ID_RE.fullmatch(vid) or vid in seen:
+                    continue
+                seen.add(vid)
+                d = e.get("snatcher_song") or {}
+                out.append({"id": vid, "title": d.get("title") or e.get("title") or "Song",
+                            "artist": d.get("artist") or _artist_from_channel(e.get("channel") or ""),
+                            "album": d.get("album", ""), "duration": d.get("duration", ""),
+                            "cover": d.get("cover") or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"})
+            return out
+        return self._cached(("songs", q.casefold()), fetch)
+
+    # ------------------------------------------------------------------ settings: format
+
+    def format(self) -> str:
+        f = (self.prefs or {}).get("format")
+        return f if f in FORMATS else "m4a"
+
+    def set_format(self, fmt: str):
+        with self._lock:
+            self.prefs["format"] = fmt if fmt in FORMATS else "m4a"
+            self._save()
+
+    # ------------------------------------------------------------------ following bands
+
+    def follow(self, cid: str) -> dict:
+        """Follow a band: from now on its new releases download by themselves (overnight).
+        What's out today isn't downloaded (that's what the artist page is for)."""
+        artist = self.artist(cid)
+        with self._lock:
+            self.follows[cid] = {"name": artist["name"], "avatar": artist.get("avatar", ""), "since": time.time(),
+                                 "seen": [r["id"] for r in artist["releases"]], "checked": time.time(), "got": 0}
+            self._save()
+            return dict(self.follows[cid])
+
+    def unfollow(self, cid: str) -> bool:
+        with self._lock:
+            gone = self.follows.pop(cid, None)
+            self._save()
+        return bool(gone)
+
+    def following(self) -> list[dict]:
+        with self._lock:
+            return sorted(({"id": cid, **{k: v for k, v in f.items() if k != "seen"}} for cid, f in self.follows.items()),
+                          key=lambda f: f["name"].casefold())
+
+    def check_follows(self, force: bool = False) -> int:
+        """Look for new releases of the bands you follow, and queue them as automatic downloads."""
+        now = time.time()
+        with self._lock:
+            due = [cid for cid, f in self.follows.items() if force or now - (f.get("checked") or 0) > FOLLOW_CHECK_HOURS * 3600]
+        queued = 0
+        for cid in due:
+            try:
+                with self._lock:
+                    self._cache.pop(("artist", cid), None)
+                artist = self.artist(cid)
+            except Exception as e:  # noqa: BLE001 - try again next time
+                log.warning("music: checking %s failed: %s", cid, e)
+                continue
+            with self._lock:
+                f = self.follows.get(cid)
+                if not f:
+                    continue
+                new = [r for r in artist["releases"] if r["id"] not in set(f.get("seen") or [])]
+                f["checked"] = time.time()
+                f["seen"] = list(dict.fromkeys((f.get("seen") or []) + [r["id"] for r in new]))[-500:]
+                self._save()
+            for r in new:
+                try:
+                    album = self.album(r["id"])
+                    if album["tracks"] and r["id"] not in self.have():
+                        self.add(album, auto=True)
+                        queued += 1
+                        with self._lock:
+                            if cid in self.follows:
+                                self.follows[cid]["got"] = (self.follows[cid].get("got") or 0) + 1
+                                self.follows[cid]["last_new"] = time.time()
+                                self._save()
+                except Exception as e:  # noqa: BLE001
+                    log.warning("music: new release %s failed: %s", r["id"], e)
+        return queued
+
+    def _follow_loop(self):
+        time.sleep(120)  # let the app start first
+        while True:
+            try:
+                self.check_follows()
+            except Exception:  # noqa: BLE001
+                log.exception("music: follow check failed")
+            time.sleep(1800)
+
+    # ------------------------------------------------------------------ your own playlists (mixes)
+
+    def mix_list(self) -> list[dict]:
+        with self._lock:
+            return sorted(({"id": mid, "name": m["name"], "count": len(m.get("items") or []),
+                            "covers": list(dict.fromkeys(i["pid"] for i in m.get("items") or []))[:4],
+                            "updated": m.get("updated", 0)} for mid, m in self.mixes.items()),
+                          key=lambda m: m["name"].casefold())
+
+    def mix(self, mid: str) -> dict | None:
+        """A playlist with its songs: title, artist and album of each, and whether its file is there."""
+        with self._lock:
+            m = self.mixes.get(mid)
+            if not m:
+                return None
+            m = json.loads(json.dumps(m))
+            jobs = {pid: dict(a) for pid, a in self.albums.items()}
+        songs = []
+        for i, it in enumerate(m.get("items") or []):
+            a = jobs.get(it["pid"]) or {}
+            t = next((t for t in a.get("tracks") or [] if t["pos"] == it["pos"]), {})
+            songs.append({"idx": i, "pid": it["pid"], "pos": it["pos"],
+                          "title": (a.get("title") if a.get("kind") == "song" else t.get("title")) or it.get("title") or "Song",
+                          "artist": a.get("artist") or "", "album": "" if a.get("kind") == "song" else a.get("title", ""),
+                          "ok": it["pos"] in self.files(it["pid"])})
+        return {"id": mid, "name": m["name"], "songs": songs, "file": f"{MIX_FOLDER}/{safe_name(m['name'], 100)}.m3u8"}
+
+    def mix_create(self, name: str) -> str:
+        name = (name or "").strip()[:80] or "My playlist"
+        mid = f"m{int(time.time() * 1000):x}"
+        with self._lock:
+            self.mixes[mid] = {"name": name, "items": [], "created": time.time(), "updated": time.time()}
+            self._save()
+        self._write_mix(mid)
+        return mid
+
+    def mix_change(self, mid: str, action: str, pid: str = "", positions: list[int] | None = None,
+                   idx: int = -1, name: str = "") -> bool:
+        """add (songs of one album), remove / up / down (one song by its place), rename, delete."""
+        with self._lock:
+            m = self.mixes.get(mid)
+            if not m:
+                return False
+            items = m.setdefault("items", [])
+            old_name = m["name"]
+            if action == "add":
+                a = self.albums.get(pid) or {}
+                titles = {t["pos"]: t["title"] for t in a.get("tracks") or []}
+                for pos in positions or []:
+                    if not any(i["pid"] == pid and i["pos"] == pos for i in items):
+                        items.append({"pid": pid, "pos": pos, "title": titles.get(pos, "")})
+            elif action == "remove" and 0 <= idx < len(items):
+                items.pop(idx)
+            elif action in ("up", "down") and 0 <= idx < len(items):
+                j = idx - 1 if action == "up" else idx + 1
+                if 0 <= j < len(items):
+                    items[idx], items[j] = items[j], items[idx]
+            elif action == "rename" and name.strip():
+                m["name"] = name.strip()[:80]
+            elif action == "delete":
+                self.mixes.pop(mid)
+            else:
+                return False
+            m["updated"] = time.time()
+            self._save()
+        if action in ("rename", "delete"):
+            (self.root / MIX_FOLDER / f"{safe_name(old_name, 100)}.m3u8").unlink(missing_ok=True)
+        if action != "delete":
+            self._write_mix(mid)
+        return True
+
+    def _write_mix(self, mid: str):
+        """Save the playlist as an .m3u8 file in <music>/Playlists, with paths relative to it, so
+        Audio Station (and other players that read the folder) can open it."""
+        m = self.mix(mid)
+        if not m:
+            return
+        lines = ["#EXTM3U", f"#PLAYLIST:{m['name']}"]
+        for s in m["songs"]:
+            f = self.files(s["pid"]).get(s["pos"])
+            if not f:
+                continue
+            rel = os.path.relpath(f, self.root / MIX_FOLDER).replace(os.sep, "/")
+            lines += [f"#EXTINF:-1,{s['artist']} - {s['title']}", rel]
+        try:
+            folder = self.root / MIX_FOLDER
+            folder.mkdir(parents=True, exist_ok=True)
+            _open_up(folder)
+            path = self.root / m["file"]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            _open_up(path)
+        except OSError as e:
+            log.warning("music: couldn't write playlist %s: %s", m["file"], e)
 
     # ------------------------------------------------------------------ Downloading page, My videos › Music
 
@@ -666,6 +991,7 @@ class Music:
                 row = {k: v for k, v in a.items() if k not in ("tracks", "prev")}
                 row["failed_count"] = len(a.get("failed") or [])
                 row["link"] = a.get("browse_id") or pid
+                row["href"] = "/library?tab=music" if a.get("kind") == "song" else f"/music/album/{row['link']}"
                 out.append(row)
         return sorted(out, key=lambda a: a.get("added_at") or 0)
 
@@ -680,6 +1006,7 @@ class Music:
                 rows.append({
                     "playlist_id": pid,
                     "link": a.get("browse_id") or pid,
+                    "href": "" if a.get("kind") == "song" else f"/music/album/{a.get('browse_id') or pid}",
                     "title": base.get("title") or "Album",
                     "artist": base.get("artist") or "Unknown artist",
                     "year": base.get("year") or "",
@@ -692,11 +1019,13 @@ class Music:
                     "titles": [t.get("title", "") for t in base.get("tracks") or []],
                     "finished_at": base.get("finished_at") or 0,
                     "busy": a.get("status") in ("queued", "downloading"),
+                    "kind": base.get("kind") or "album",
+                    "album": base.get("album") or "",
                 })
         for r in rows:
             folder = self._inside(r["folder"])
-            r["found"] = bool(folder and folder.is_dir())
-            r["has_cover"] = bool(folder and (folder / "cover.jpg").is_file())
+            r["found"] = bool(folder and folder.is_dir()) and (r["kind"] != "song" or bool(self.files(r["playlist_id"])))
+            r["has_cover"] = bool(folder and (folder / "cover.jpg").is_file()) and r["kind"] != "song"
         return sorted(rows, key=lambda r: r["finished_at"], reverse=True)
 
     def used(self) -> int:
@@ -797,22 +1126,28 @@ class Cancelled(Exception):
     """The album was cancelled on the Downloading page."""
 
 
-def _tag(src: Path, out: Path, tags: dict, cover: Path | None):
+def _tag(src: Path, out: Path, tags: dict, cover: Path | None, fmt: str = "m4a"):
     """Copy the song into an .m4a with tags and the cover. AAC is copied as is; anything else
-    (rarely, YouTube only has Opus) becomes AAC 192k so it plays on iPhone and in Audio Station."""
-    part = out.with_name(out.stem + ".part.m4a")
+    (rarely, YouTube only has Opus) becomes AAC 192k so it plays on iPhone and in Audio Station.
+    fmt="mp3" converts to MP3 (VBR, about 190 kbit/s) with ID3 tags and the cover instead."""
+    part = out.with_name(out.stem + ".part." + fmt)
     cmd = ["ffmpeg", "-loglevel", "error", "-y", "-i", str(src)]
     if cover:
         cmd += ["-i", str(cover), "-map", "0:a:0", "-map", "1:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
     else:
         cmd += ["-map", "0:a:0"]
-    aac = src.suffix.lower() in (".m4a", ".mp4", ".aac")
-    cmd += ["-c:a", "copy"] if aac else ["-c:a", "aac", "-b:a", "192k"]
+    if fmt == "mp3":
+        cmd += ["-c:a", "libmp3lame", "-q:a", "2", "-id3v2_version", "3"]
+    else:
+        aac = src.suffix.lower() in (".m4a", ".mp4", ".aac")
+        cmd += ["-c:a", "copy"] if aac else ["-c:a", "aac", "-b:a", "192k"]
     cmd += ["-map_metadata", "-1"]
     for k, v in tags.items():
         if v:
             cmd += ["-metadata", f"{k}={v}"]
-    cmd += ["-f", "ipod", str(part)]
+    if fmt == "mp3" and cover:
+        cmd += ["-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
+    cmd += ["-f", "mp3" if fmt == "mp3" else "ipod", str(part)]
     subprocess.run(cmd, check=True, timeout=600, capture_output=True)
     part.replace(out)
     _open_up(out)
