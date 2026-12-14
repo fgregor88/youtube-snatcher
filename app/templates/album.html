@@ -19,7 +19,7 @@
       </div>
       <div class="album-text">
         <h1>{{ album.title }}</h1>
-        {% if album.artist %}<div class="album-artist">{% if album.artist_id %}<a class="link-plain artist-link" href="/music/artist/{{ album.artist_id }}">{{ album.artist }}<svg><use href="#i-chevron"/></svg></a>{% else %}{{ album.artist }}{% endif %}</div>{% endif %}
+        {% if album.artist %}<div class="album-artist">{% if album.artist_id %}<a class="link-plain artist-link" href="/music/artist/{{ album.artist_id }}?name={{ album.artist|urlencode }}">{{ album.artist }}<svg><use href="#i-chevron"/></svg></a>{% else %}{{ album.artist }}{% endif %}</div>{% endif %}
         <div class="muted small">
           {%- if album.year %}{{ album.year }} · {% endif %}{{ album.kind }} · {{ album.tracks|length }} song{{ "s" if album.tracks|length != 1 }}
           {%- if album.minutes %} · {{ album.minutes }} min{% endif %}

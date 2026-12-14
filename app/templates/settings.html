@@ -270,7 +270,7 @@
         <div class="follow-list">
           {% for f in music.following %}
           <div class="follow-row">
-            <a class="link-plain" href="/music/artist/{{ f.id }}"><b>{{ f.name }}</b></a>
+            <a class="link-plain" href="/music/artist/{{ f.id }}?name={{ f.name|urlencode }}"><b>{{ f.name }}</b></a>
             <span class="muted small">since {{ f.since|ago }}{% if f.got %} · {{ f.got }} new release{{ "s" if f.got != 1 }} downloaded{% endif %}</span>
             <form method="post" action="/music/unfollow/{{ f.id }}"><button class="btn btn-ghost small-btn">Stop following</button></form>
           </div>
