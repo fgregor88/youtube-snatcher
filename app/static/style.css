@@ -1199,3 +1199,17 @@ dialog.pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh 
   .pl-sheet .sheet-actions { bottom: calc(-18px - env(safe-area-inset-bottom)); padding-bottom: calc(18px + env(safe-area-inset-bottom)); margin-bottom: calc(-18px - env(safe-area-inset-bottom)); }
   .playlist-info .pl-in-library { grid-column: 1 / -1; }
 }
+/* ---------- player: next part of a downloaded playlist ---------- */
+.pl-next { display: flex; gap: 14px; align-items: center; padding: 14px; margin: 16px 0 6px; background: var(--surface); border-radius: 16px; border: 2px solid transparent; transition: border-color .3s; }
+.pl-next.finished { border-color: var(--accent); }
+.pl-next .thumb { width: 200px; flex-shrink: 0; border-radius: 10px; }
+.pl-next-text { min-width: 0; flex: 1; }
+.pl-next-label { font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.pl-next .card-title { margin: 0 0 10px; }
+.pl-next-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pl-next-note { margin: 0 0 16px; }
+@media (max-width: 720px) {
+  .pl-next { align-items: flex-start; gap: 12px; padding: 12px; }
+  .pl-next .thumb { width: 120px; }
+  .pl-next-actions .btn { flex: 1; white-space: nowrap; padding: 0 12px; }
+}

@@ -133,7 +133,8 @@ class DownloadManager:
             jobs = []
             for v in videos:
                 job = self._add_locked(v["id"], v.get("title", ""), v.get("channel", ""), v.get("thumbnail", ""))
-                job.update(playlist_id=playlist["id"], playlist_title=playlist.get("title", ""), playlist_pos=v.get("pos"))
+                job.update(playlist_id=playlist["id"], playlist_title=playlist.get("title", ""), playlist_pos=v.get("pos"),
+                           playlist_count=playlist.get("count"))
                 if keep and not job.get("kept"):
                     job["kept"] = True
                     job["kept_at"] = time.time()

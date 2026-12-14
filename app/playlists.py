@@ -263,6 +263,7 @@ class Playlists:
             "channel": channel,
             "channel_id": cid,
             "videos": videos,
+            "count": count if isinstance(count, int) else None,
             "cut_off": isinstance(count, int) and count > MAX_DOWNLOAD,
         }
         with self._lock:

@@ -758,7 +758,7 @@ async def playlist_download(request: Request, pid: str):
         if not cat:
             return JSONResponse({"error": "empty name"}, status_code=400)
         categories.link_playlist(cat["id"], pid)
-    jobs = download_manager.add_playlist(videos, {"id": pid, "title": pl["title"]}, keep)
+    jobs = download_manager.add_playlist(videos, {"id": pid, "title": pl["title"], "count": pl.get("count") or len(pl["videos"])}, keep)
     if cat:
         categories.file_many([j["video_id"] for j in jobs], cat["id"])
     added = [v["id"] for v in videos if status.get(v["id"]) in (None, "failed")]
@@ -1528,6 +1528,26 @@ async def retry_download(request: Request, job_id: str):
     return RedirectResponse("/downloading", status_code=303)
 
 
+def _playlist_next(job: dict) -> dict | None:
+    """For a video from "Download playlist": the next part you have (downloaded or on its way),
+    where this one is in the playlist, and the playlist's Library category if it has one."""
+    pid, pos = job.get("playlist_id"), job.get("playlist_pos")
+    if not pid or not isinstance(pos, int):
+        return None
+    later = [j for j in download_manager.list()
+             if j.get("playlist_id") == pid and isinstance(j.get("playlist_pos"), int) and j["playlist_pos"] > pos]
+    nxt = min(later, key=lambda j: j["playlist_pos"]) if later else None
+    cat = categories.for_playlist(pid)
+    return {
+        "pid": pid,
+        "pos": pos,
+        "count": job.get("playlist_count"),
+        "title": job.get("playlist_title") or "Playlist",
+        "next": nxt,
+        "done_url": _downloads_url("keep", cat=cat["id"]) if cat else "/library",
+    }
+
+
 @app.get("/watch/{job_id}", response_class=HTMLResponse)
 async def watch_page(request: Request, job_id: str):
     if not _logged_in(request):
@@ -1540,7 +1560,8 @@ async def watch_page(request: Request, job_id: str):
         request, "watch.html",
         {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
          "filed": _keep_state(job)["filed"], "types": video_types.all(), **_video_type_info(job),
-         "worth_ask": bool(settings["worth_it"]) and job["video_id"] not in usage.ratings},
+         "worth_ask": bool(settings["worth_it"]) and job["video_id"] not in usage.ratings,
+         "pl_next": _playlist_next(job)},
     )
 
 
