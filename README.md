@@ -32,6 +32,7 @@ Most behaviour is set on the app's **Settings** page (saved in `/data/settings.j
 | `SECRET_KEY`   | auto    | Signs login sessions. Generated and stored in `/data` if not set |
 | `MAX_HEIGHT`   | `1080`  | Highest video quality to download (720, 1080, 1440, 2160) |
 | `DOWNLOAD_DIR` | `/data/downloads` | Where videos are saved. Mount a NAS shared folder here to keep them elsewhere |
+| `MUSIC_DIR`    | `/music` if mounted, else `/data/music` | Where downloaded albums are saved. Mount the NAS's `music` shared folder (e.g. its `YT Snatcher` subfolder) at `/music` |
 | `PARALLEL_DOWNLOADS` | `1` | How many videos download at the same time |
 | `HTTPS_ONLY`   | `false` | Set to `true` when the app is served only over HTTPS |
 
@@ -79,6 +80,13 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Feed**: the search box filters the videos the app already has (about the newest 15 per channel) by title, channel name and description, as you type. Older videos aren't there; search the channel instead.
 - **Channel page**: "Search this channel" uses YouTube's own channel search, so it covers all of the channel's videos.
 - **Downloads**: "Search all my downloads" finds downloaded videos (Keep and Watch once) by title, channel and Keep category, as you type.
+
+## Music
+
+- **Search tab › Music**: finds albums on YouTube Music (band name, album name, or both). Covers, artist, year, and an "In your music" mark on albums you already have. If YouTube Music search fails, ordinary YouTube search for album playlists (`OLAK5uy_…`) is used instead.
+- **Album page**: cover, songs in order with lengths, songs YouTube doesn't have, and **Download album** with the expected size. Progress ("Song 4 of 11") shows on the page.
+- **Files**: M4A (AAC, as YouTube sends it, no converting), tagged with title, artist, album, album artist, track n/total and year, with the square cover embedded and saved as `cover.jpg`. Layout: `<music>/Artist/Album (Year)/01 Title.m4a`. Downloading an album again only fetches missing songs.
+- Music is separate from videos and is never deleted automatically (not by Watch once tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
 
 ## Keep vs. Watch once
 

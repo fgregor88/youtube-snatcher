@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% set section = "search" %}
+{% block title %}{{ album.title if album else "Album" }} · YT Snatcher{% endblock %}
+{% block usage %}data-usage="scroll"{% endblock %}
+{% block content %}
+<div class="playlist-page album-page">
+  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/search')"><svg><use href="#i-back"/></svg>{{ album.artist if album and album.artist else "Back" }}</a>
+
+  {% if error %}
+  <div class="notice error">{{ error }}</div>
+  <div class="empty"><svg><use href="#i-music"/></svg><h3>Couldn't load this album</h3><p>YouTube didn't answer. It may be busy, or the album isn't available in your country.</p><a class="btn" href="">Try again</a></div>
+  {% else %}
+  {% set job = album.job %}
+  <div class="playlist-layout">
+    <aside class="playlist-info album-info">
+      <div class="album-cover album-hero">
+        {% if album.cover %}<img src="{{ album.cover }}" alt="" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
+      </div>
+      <div class="album-text">
+        <h1>{{ album.title }}</h1>
+        {% if album.artist %}<div class="album-artist">{{ album.artist }}</div>{% endif %}
+        <div class="muted small">
+          {%- if album.year %}{{ album.year }} · {% endif %}{{ album.kind }} · {{ album.tracks|length }} song{{ "s" if album.tracks|length != 1 }}
+          {%- if album.minutes %} · {{ album.minutes }} min{% endif %}
+        </div>
+      </div>
+
+      <div class="playlist-actions album-actions">
+        {% if album.tracks %}
+        <button type="button" class="btn-primary" id="album-download" {% if not folder_ok %}disabled{% endif %}
+          {% if job and job.status in ("queued", "downloading") %}hidden{% endif %}>
+          <svg><use href="#i-download"/></svg><span id="album-download-text">{% if job and job.status == "done" %}Download again{% else %}Download album{% endif %}{% if album.size_mb %} · about {{ album.size_mb }} MB{% endif %}</span>
+        </button>
+        {% endif %}
+        <a class="btn" href="https://music.youtube.com/playlist?list={{ album.playlist_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube Music</a>
+      </div>
+
+      <div class="album-where muted small">
+        <svg><use href="#i-folder"/></svg>
+        <span>Saves to Music › {{ album.folder.replace("/", " › ") }}<br>in {{ place }}. Music is never cleaned up automatically.</span>
+      </div>
+      {% if not folder_ok %}<div class="notice error">The music folder can't be written to right now, so downloading is switched off. Check the music folder setup on the NAS.</div>{% endif %}
+
+      <div class="album-status" id="album-status" {% if not job %}hidden{% endif %}></div>
+
+      {% if album.missing %}
+      <div class="notice album-missing"><svg><use href="#i-music"/></svg><span>{{ album.missing }} song{{ "s" if album.missing != 1 }} of this album {{ "aren't" if album.missing != 1 else "isn't" }} available on YouTube here, so {{ "they're" if album.missing != 1 else "it's" }} left out.</span></div>
+      {% endif %}
+    </aside>
+
+    <section class="playlist-videos">
+      <div class="playlist-videos-head"><h2 class="section-title">Songs</h2></div>
+      {% if album.tracks %}
+      <ol class="track-list">
+        {% for t in album.tracks %}
+        <li class="track" data-pos="{{ t.pos }}">
+          <span class="track-no">{{ t.pos }}</span>
+          <span class="track-title">{{ t.title }}{% if t.artist and t.artist != album.artist %}<span class="muted small">{{ t.artist }}</span>{% endif %}</span>
+          <span class="track-time muted">{{ t.duration }}</span>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <div class="empty"><svg><use href="#i-music"/></svg><h3>No songs</h3><p>None of this album's songs are available on YouTube here.</p></div>
+      {% endif %}
+    </section>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if album %}
+<script>
+(function () {
+  const aid = {{ aid|tojson }}, pid = {{ album.playlist_id|tojson }};
+  const box = document.getElementById('album-status'), btn = document.getElementById('album-download');
+  const btnText = document.getElementById('album-download-text');
+  const sizeText = {{ (" · about " ~ album.size_mb ~ " MB" if album.size_mb else "")|tojson }};
+  let timer = null;
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+  const mb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
+
+  function render(st) {
+    clearTimeout(timer);
+    document.querySelectorAll('.track').forEach(t => t.classList.remove('now', 'got', 'bad'));
+    if (!st || !st.status) { box.hidden = true; return; }
+    box.hidden = false;
+    const active = st.status === 'queued' || st.status === 'downloading';
+    if (btn) btn.hidden = active;
+    const bad = new Set((st.failed || []).map(f => f.pos));
+    document.querySelectorAll('.track').forEach(t => {
+      const pos = +t.dataset.pos;
+      if (bad.has(pos)) t.classList.add('bad');
+      else if (active && pos === st.current) t.classList.add('now');
+      else if (st.status === 'done' || (active && pos < st.current)) t.classList.add('got');
+    });
+    const failed = (st.failed || []).length
+      ? `<div class="small">${st.failed.length} song${st.failed.length === 1 ? '' : 's'} couldn’t be downloaded: ${st.failed.map(f => esc(f.title)).join(', ')}. Tap Download again to retry ${st.failed.length === 1 ? 'it' : 'them'}.</div>` : '';
+    if (st.status === 'queued') {
+      box.className = 'album-status notice';
+      box.innerHTML = '<span class="spinner"></span><span>Waiting to start…</span>';
+    } else if (st.status === 'downloading') {
+      const step = st.step === 'cover' ? 'Getting the cover' : st.step === 'tags' ? 'Tags and cover' : 'Downloading';
+      const pct = st.total ? Math.round(100 * Math.max(0, st.current - 1) / st.total) : 0;
+      box.className = 'album-status notice';
+      box.innerHTML = `<span class="spinner"></span><span class="album-progress"><span><b>Song ${st.current} of ${st.total}</b> <span class="muted small">· ${step}</span></span>
+        <div class="bar"><div style="width:${pct}%"></div></div>${failed}</span>`;
+    } else if (st.status === 'done') {
+      box.className = 'album-status notice ok';
+      box.innerHTML = `<svg><use href="#i-check"/></svg><span><span><b>In your music</b> · ${st.done} song${st.done === 1 ? '' : 's'}${st.size ? ' · ' + mb(st.size) : ''}</span>
+        <span class="small">Music › ${esc((st.folder || '').replaceAll('/', ' › '))}</span>${failed}</span>`;
+      if (btnText) btnText.textContent = 'Download again' + sizeText;
+    } else {
+      box.className = 'album-status notice error';
+      box.innerHTML = `<span><b>Download failed.</b> ${esc(st.error)}</span>`;
+      if (btnText) btnText.textContent = 'Try again' + sizeText;
+    }
+    if (active) timer = setTimeout(poll, 3000);
+  }
+  async function poll() {
+    try {
+      const r = await fetch(`/api/music/album/${pid}/status`);
+      if (r.status === 401) { location.href = '/login'; return; }
+      render(await r.json());
+    } catch { timer = setTimeout(poll, 10000); }
+  }
+  if (btn) btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const r = await fetch(`/api/music/album/${aid}/download`, {method: 'POST'});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      render(await r.json());
+      toast('Downloading the album, song 1 first');
+    } catch { toast('Couldn’t start the download'); }
+    btn.disabled = false;
+  };
+  render({{ album.job|tojson }});
+})();
+</script>
+{% endif %}
+{% endblock %}

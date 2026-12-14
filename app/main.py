@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -91,6 +91,7 @@ categories = categories_mod.Categories(DATA_DIR / "categories.json")
 templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
 playlists = playlists_mod.Playlists(DATA_DIR)
+music = music_mod.Music(DATA_DIR, playlists)
 follows = follows_mod.Follows(DATA_DIR)
 autodl = autodl_mod.AutoDownloads(DATA_DIR)
 templates.env.globals["has_avatar"] = channel_meta.has_avatar
@@ -1276,6 +1277,76 @@ async def search_playlists(request: Request, q: str = ""):
                                       {"playlists": items, "cid": "", "following": follows.badges(), "search": q})
     resp.headers["X-Count"] = str(len(items))
     return resp
+
+
+@app.get("/api/search/music", response_class=HTMLResponse)
+async def search_music(request: Request, q: str = ""):
+    """Albums for q from YouTube Music, as square covers (the Music side of the Search tab)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    q = search_mod.clean_query(q)
+    if not q:
+        return JSONResponse({"error": "empty"}, status_code=400)
+    try:
+        albums, source = await asyncio.wait_for(asyncio.to_thread(music.search, q), SEARCH_TIMEOUT * 2)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    resp = templates.TemplateResponse(request, "_music_albums.html", {
+        "albums": albums, "source": source, "search": q, "have": music.have(), "busy": music.busy()})
+    resp.headers["X-Count"] = str(len(albums))
+    resp.headers["Cache-Control"] = "no-store"  # the "In your music" marks change
+    return resp
+
+
+# ---------------------------------------------------------------- music: album page and album download
+
+
+def _music_place() -> str:
+    """Where the music folder is, in words, for the album page."""
+    if music.place == "share":
+        return "the NAS's music folder"
+    if music.place == "env":
+        return str(music.root)
+    return "the app's data folder (data/music)"
+
+
+@app.get("/music/album/{aid}", response_class=HTMLResponse)
+async def music_album_page(request: Request, aid: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    if not music_mod.album_id_ok(aid):
+        return RedirectResponse("/search", status_code=303)
+    error, album = "", None
+    try:
+        album = await asyncio.wait_for(asyncio.to_thread(music.album, aid), PLAYLIST_TIMEOUT * 2)
+    except Exception:  # noqa: BLE001 - show the page with "Try again"
+        error = "Couldn't reach YouTube for this album right now."
+    return templates.TemplateResponse(request, "album.html", {
+        "aid": aid, "album": album, "error": error, "place": _music_place(), "folder_ok": music.folder_ready()})
+
+
+@app.post("/api/music/album/{aid}/download")
+async def music_album_download(request: Request, aid: str):
+    """Download the whole album into the Music folder (songs already there are kept)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not music_mod.album_id_ok(aid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        album = await asyncio.wait_for(asyncio.to_thread(music.album, aid), PLAYLIST_TIMEOUT * 2)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    if not album["tracks"]:
+        return JSONResponse({"error": "empty"}, status_code=400)
+    await asyncio.to_thread(music.add, album)
+    return music.status(album["playlist_id"])
+
+
+@app.get("/api/music/album/{pid}/status")
+async def music_album_status(request: Request, pid: str):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    return music.status(pid) or {"status": ""}
 
 
 @app.post("/api/search/forget")
