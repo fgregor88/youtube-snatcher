@@ -110,6 +110,11 @@
   <svg><use href="#i-search"/></svg>
   <input type="search" name="find" id="dl-find" value="{{ find }}" placeholder="Search my videos & categories" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search my videos and categories">
 </form>
+{% elif tab == "music" and music_groups %}
+<form class="search dl-search" role="search" id="music-search" onsubmit="return false">
+  <svg><use href="#i-search"/></svg>
+  <input type="search" id="music-find" placeholder="Search your music" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search your music">
+</form>
 {% endif %}
 <div id="dl-body">
 {% if find %}

@@ -1371,7 +1371,6 @@ dialog.pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh 
 .segmented a.seg-music.on { color: var(--text); }
 .job img.job-cover { width: 64px; aspect-ratio: 1; }
 @media (max-width: 480px) { .job img.job-cover { width: 56px; } }
-.music-search { margin-top: 14px; }
 .music-artist { margin-top: 8px; }
 .album-item { min-width: 0; }
 .music-forget { margin: -2px 0 0; }

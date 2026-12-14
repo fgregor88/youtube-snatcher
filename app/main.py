@@ -112,7 +112,7 @@ searcher = search_mod.Search(DATA_DIR)
 templates.env.globals["is_favourite"] = favourites.has
 templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
-)
+) + sum(1 for a in music.jobs() if a.get("status") in ("queued", "downloading"))  # albums and songs count too
 
 # "New" downloads = finished since the Library page was last opened (on any device).
 # The time it was last opened is kept in settings.json so the PC and the iPhone agree.
