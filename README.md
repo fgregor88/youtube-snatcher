@@ -86,6 +86,9 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Search tab › Music**: finds albums on YouTube Music (band name, album name, or both). Covers, artist, year, and an "In your music" mark on albums you already have. If YouTube Music search fails, ordinary YouTube search for album playlists (`OLAK5uy_…`) is used instead.
 - **Album page**: cover, songs in order with lengths, songs YouTube doesn't have, and **Download album** with the expected size. Progress ("Song 4 of 11") shows on the page.
 - **Files**: M4A (AAC, as YouTube sends it, no converting), tagged with title, artist, album, album artist, track n/total and year, with the square cover embedded and saved as `cover.jpg`. Layout: `<music>/Artist/Album (Year)/01 Title.m4a`. Downloading an album again only fetches missing songs.
+- **Downloading page**: an album is one row ("Song 4 of 11 · Tags and cover"), with cancel (stops after the current song; songs already saved stay), and retry or remove for failed albums.
+- **My videos › Music**: a third half next to Watch once and Library. Albums grouped by artist, a search box (band, album or song title), and a purple Music part in the storage bar. Covers come from each album's `cover.jpg`, so they show without YouTube; album pages of albums you have also open from what's saved when YouTube doesn't answer.
+- **Settings › Music**: where the music folder is and whether the app can write to it, the format, the folder naming, and the one-time guide to put music in the NAS's `music` shared folder.
 - Music is separate from videos and is never deleted automatically (not by Watch once tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
 
 ## Keep vs. Watch once

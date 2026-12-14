@@ -12,6 +12,8 @@
       <music>/Artist/Album (Year)/01 Song title.m4a
   <music> is MUSIC_DIR, or /music when the NAS's music share is mounted there, else data/music.
 - Music is never deleted automatically (not by the Watch once tidy-up, nor the storage limit).
+- The Downloading page shows albums as one row each (cancel, retry), and My videos › Music lists
+  the finished ones by artist. Settings › Music shows where the folder is.
 - music.json keeps the albums you downloaded (and the album details search found), so the
   "In your music" mark and the album page survive a restart.
 """
@@ -209,8 +211,10 @@ class Music:
             self.known: dict[str, dict] = saved.get("known") or {}
         except (OSError, ValueError, AttributeError):
             self.albums, self.known = {}, {}
-        for a in self.albums.values():
-            if a.get("status") == "downloading":
+        for pid, a in list(self.albums.items()):
+            if a.get("cancel"):
+                self._drop(pid)  # cancelled just before a restart
+            elif a.get("status") == "downloading":
                 a["status"] = "queued"  # carry on after a restart
         threading.Thread(target=self._worker, daemon=True).start()
 
@@ -417,6 +421,10 @@ class Music:
             a = self.albums.get(pid)
             if a and a.get("status") in ("queued", "downloading"):
                 return a
+            # Downloading a finished album again: remember how it was, so cancelling (or a failure)
+            # doesn't take it out of My videos › Music.
+            prev = (a or {}).get("prev") or ({k: v for k, v in a.items() if k != "prev"}
+                                             if a and a.get("status") == "done" else None)
             self.albums[pid] = {
                 "playlist_id": pid,
                 "browse_id": album.get("browse_id", ""),
@@ -434,8 +442,11 @@ class Music:
                 "error": "",
                 "folder": (a or {}).get("folder") or "",
                 "size": 0,
+                "size_mb": album.get("size_mb") or 0,
                 "added_at": time.time(),
             }
+            if prev:
+                self.albums[pid]["prev"] = prev
             self._save()
             job = self.albums[pid]
         self._wake.set()
@@ -455,6 +466,11 @@ class Music:
                 continue
             try:
                 self._run(job)
+            except Cancelled:
+                shutil.rmtree(self.tmp / job["playlist_id"], ignore_errors=True)
+                with self._lock:
+                    self._drop(job["playlist_id"])
+                    self._save()
             except Exception as e:  # noqa: BLE001 - shown on the album page
                 log.exception("music download failed")
                 with self._lock:
@@ -471,6 +487,8 @@ class Music:
         cover = None
         job["failed"], job["done"] = [], 0
         for t in job["tracks"]:
+            if job.get("cancel"):
+                raise Cancelled()
             with self._lock:
                 job.update(current=t["pos"], step="song")
                 self._save()
@@ -519,7 +537,142 @@ class Music:
                 job.update(status="failed", error="None of the songs could be downloaded.", step="")
             else:
                 job.update(status="done", step="", size=size, finished_at=time.time(), error="")
+                job.pop("prev", None)
             self._save()
+
+    # ------------------------------------------------------------------ Downloading page, My videos › Music
+
+    def _drop(self, pid: str):
+        """Take an album off the list (lock held). If it was in your music before, it stays there."""
+        a = self.albums.pop(pid, None)
+        if a and a.get("prev"):
+            self.albums[pid] = a["prev"]
+
+    def cancel(self, pid: str) -> bool:
+        """Stop an album that's waiting or downloading. A downloading one stops after the current song.
+        Songs already in the folder stay there (Download album later fills in the rest)."""
+        with self._lock:
+            a = self.albums.get(pid)
+            if not a or a.get("status") not in ("queued", "downloading"):
+                return False
+            if a["status"] == "queued":
+                self._drop(pid)
+            else:
+                a["cancel"] = True
+            self._save()
+        return True
+
+    def retry(self, pid: str) -> bool:
+        """Download a failed album again, with the song list it already has (no need to ask YouTube first)."""
+        with self._lock:
+            a = self.albums.get(pid)
+            if not a or a.get("status") != "failed" or not a.get("tracks"):
+                return False
+            a.update(status="queued", error="", step="", done=0, current=0, failed=[], added_at=time.time())
+            a.pop("cancel", None)
+            self._save()
+        self._wake.set()
+        return True
+
+    def forget(self, pid: str) -> bool:
+        """Take a failed album, or one whose folder is gone, off the list. Never deletes files."""
+        with self._lock:
+            a = self.albums.get(pid)
+            if not a or a.get("status") in ("queued", "downloading"):
+                return False
+            if a.get("status") == "failed":
+                self._drop(pid)
+            else:
+                self.albums.pop(pid, None)
+            self._save()
+        return True
+
+    def jobs(self) -> list[dict]:
+        """Every album on the list, without its song list, oldest first (for the Downloading page)."""
+        with self._lock:
+            out = []
+            for pid, a in self.albums.items():
+                row = {k: v for k, v in a.items() if k not in ("tracks", "prev")}
+                row["failed_count"] = len(a.get("failed") or [])
+                row["link"] = a.get("browse_id") or pid
+                out.append(row)
+        return sorted(out, key=lambda a: a.get("added_at") or 0)
+
+    def library(self) -> list[dict]:
+        """Albums in your music (finished, or finished before and now downloading again), newest first."""
+        with self._lock:
+            rows = []
+            for pid, a in self.albums.items():
+                base = a if a.get("status") == "done" else a.get("prev")
+                if not base or base.get("status") != "done":
+                    continue
+                rows.append({
+                    "playlist_id": pid,
+                    "link": a.get("browse_id") or pid,
+                    "title": base.get("title") or "Album",
+                    "artist": base.get("artist") or "Unknown artist",
+                    "year": base.get("year") or "",
+                    "songs": base.get("done") or 0,
+                    "total": base.get("total") or 0,
+                    "missing": len(base.get("failed") or []),
+                    "size": base.get("size") or 0,
+                    "folder": base.get("folder") or "",
+                    "cover_url": base.get("cover") or "",
+                    "titles": [t.get("title", "") for t in base.get("tracks") or []],
+                    "finished_at": base.get("finished_at") or 0,
+                    "busy": a.get("status") in ("queued", "downloading"),
+                })
+        for r in rows:
+            folder = self._inside(r["folder"])
+            r["found"] = bool(folder and folder.is_dir())
+            r["has_cover"] = bool(folder and (folder / "cover.jpg").is_file())
+        return sorted(rows, key=lambda r: r["finished_at"], reverse=True)
+
+    def used(self) -> int:
+        """Bytes of music in your music folder (as measured when each album finished)."""
+        with self._lock:
+            return sum(((a if a.get("status") == "done" else a.get("prev") or {}).get("size") or 0)
+                       for a in self.albums.values()
+                       if a.get("status") == "done" or (a.get("prev") or {}).get("status") == "done")
+
+    def _inside(self, folder: str) -> Path | None:
+        """An album folder inside the music folder (never outside it)."""
+        if not folder:
+            return None
+        try:
+            root = self.root.resolve()
+            path = (root / folder).resolve()
+        except OSError:
+            return None
+        return path if path != root and root in path.parents else None
+
+    def cover_file(self, pid: str) -> tuple[Path | None, str]:
+        """The album's cover.jpg in the music folder, or else the cover's address on YouTube."""
+        with self._lock:
+            a = self.albums.get(pid) or {}
+            folder, url = a.get("folder") or (a.get("prev") or {}).get("folder") or "", a.get("cover") or ""
+        path = self._inside(folder)
+        if path and (path / "cover.jpg").is_file():
+            return path / "cover.jpg", url
+        return None, url
+
+    def album_offline(self, aid: str) -> dict | None:
+        """The album page from what's saved here, for when YouTube doesn't answer (only albums you have)."""
+        with self._lock:
+            a = next((x for pid, x in self.albums.items() if aid in (pid, x.get("browse_id"))), None)
+            if not a:
+                return None
+            a = dict(a)
+        pid = a["playlist_id"]
+        tracks = [{"id": t["id"], "title": t["title"], "pos": t["pos"], "duration": "", "seconds": 0, "artist": ""}
+                  for t in a.get("tracks") or []]
+        return {
+            "id": aid, "browse_id": a.get("browse_id", ""), "playlist_id": pid, "title": a.get("title") or "Album",
+            "artist": a.get("artist", ""), "artist_id": "", "year": a.get("year", ""), "kind": "Album",
+            "cover": a.get("cover", ""), "tracks": tracks, "missing": 0, "minutes": 0, "size_mb": a.get("size_mb") or 0,
+            "folder": a.get("folder") or album_folder(a.get("artist", ""), a.get("title", ""), a.get("year", "")),
+            "job": self.status(pid), "offline": True,
+        }
 
     @staticmethod
     def _fetch_song(video_id: str, tmp: Path) -> tuple[Path, dict]:
@@ -567,6 +720,10 @@ class Music:
             finally:
                 raw.unlink(missing_ok=True)
         return None
+
+
+class Cancelled(Exception):
+    """The album was cancelled on the Downloading page."""
 
 
 def _tag(src: Path, out: Path, tags: dict, cover: Path | None):

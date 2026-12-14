@@ -1,0 +1,68 @@
+{#- My videos › Music: albums you downloaded, grouped by artist. Music is never cleaned up automatically. -#}
+{% if not music_ok %}<div class="notice error">The music folder can't be read or written right now. <a class="link" href="/settings#music">Check Settings › Music</a></div>{% endif %}
+{% if music_groups %}
+<form class="search dl-search music-search" role="search" onsubmit="return false">
+  <svg><use href="#i-search"/></svg>
+  <input type="search" id="music-find" placeholder="Search your music" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search your music">
+</form>
+<p class="tab-hint muted">Saved in {{ music_where }}, in Artist › Album folders. Music is never cleaned up automatically. Listen in Audio Station, Plex or any music player. <a class="link" href="/settings#music">Settings</a></p>
+<div id="music-list">
+  {% for artist, albums in music_groups %}
+  <section class="music-artist" data-artist>
+    <h2 class="section-title">{{ artist }} <span class="title-note">· {{ albums|length }} album{{ "s" if albums|length != 1 }}</span></h2>
+    <div class="grid album-grid">
+      {% for a in albums %}
+      <div class="album-item" data-hay="{{ (a.artist ~ ' ' ~ a.title ~ ' ' ~ a.year ~ ' ' ~ a.titles|join(' '))|lower }}">
+      <a class="album-tile" href="/music/album/{{ a.link }}">
+        <div class="album-cover">
+          {% if a.has_cover or a.cover_url %}<img src="/music/cover/{{ a.playlist_id }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
+          {% if a.busy %}<span class="music-badge busy"><span class="spinner"></span>Downloading again</span>
+          {% elif not a.found %}<span class="music-badge gone">Not in the music folder</span>{% endif %}
+        </div>
+        <h3 class="card-title">{{ a.title }}</h3>
+        <div class="card-meta">{% if a.year %}{{ a.year }} · {% endif %}{{ a.songs }} song{{ "s" if a.songs != 1 }}{% if a.missing %} · {{ a.missing }} missing{% endif %} · {{ a.size|size }}</div>
+      </a>
+      {% if not a.found and not a.busy %}
+      <form method="post" action="/music/album/{{ a.playlist_id }}/forget" class="music-forget" onsubmit="return confirm('Take this album off the list? Nothing is deleted.')">
+        <input type="hidden" name="back" value="/library?tab=music">
+        <button class="btn btn-ghost small-btn" title="The folder was moved or deleted on the NAS">Remove from list</button>
+      </form>
+      {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+<div class="empty small-empty" id="music-none" hidden><svg><use href="#i-search"/></svg><h3>Nothing found</h3><p>No band, album or song in your music matches that.</p></div>
+<script>
+// Search your music: filters the albums as you type (band, album or song title).
+(function () {
+  const input = document.getElementById('music-find');
+  const words = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s+/).filter(Boolean);
+  input.addEventListener('input', () => {
+    const want = words(input.value);
+    let any = false;
+    document.querySelectorAll('#music-list [data-artist]').forEach(sec => {
+      let shown = 0;
+      sec.querySelectorAll('.album-item').forEach(t => {
+        const hay = t.dataset.hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const ok = want.every(w => hay.includes(w));
+        t.hidden = !ok;
+        shown += ok;
+      });
+      sec.hidden = !shown;
+      any = any || shown > 0;
+    });
+    document.getElementById('music-none').hidden = any;
+  });
+})();
+</script>
+{% else %}
+<div class="empty">
+  <svg><use href="#i-music"/></svg>
+  <h3>No music yet</h3>
+  <p>Find a band or an album in Search › ♪ Music and tap Download album. Albums land here, grouped by band, and in {{ music_where }}.</p>
+  <a class="btn btn-primary" href="/search">Go to Search</a>
+</div>
+{% endif %}

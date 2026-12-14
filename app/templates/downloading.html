@@ -5,7 +5,8 @@
 <div class="page-head">
   <div>
     <h1>Downloading</h1>
-    <div class="sub muted">{% if now or waiting %}{{ now|length }} downloading · {{ waiting|length }} waiting{% else %}Nothing downloading right now{% endif %}{% if disk.total %} · {{ disk.free|size }} free on the NAS{% endif %}</div>
+    {% set n_now = now|length + albums_now|length %}{% set n_wait = waiting|length + albums_waiting|length %}
+    <div class="sub muted">{% if n_now or n_wait %}{% if albums_now or albums_waiting %}{% if albums_now %}{{ albums_now|length }} album{{ "s" if albums_now|length != 1 }}{% if now %} and {% endif %}{% endif %}{% if now %}{{ now|length }} video{{ "s" if now|length != 1 }}{% endif %}{% if n_now %} downloading · {% endif %}{{ n_wait }} waiting{% else %}{{ now|length }} downloading · {{ waiting|length }} waiting{% endif %}{% else %}Nothing downloading right now{% endif %}{% if disk.total %} · {{ disk.free|size }} free on the NAS{% endif %}</div>
   </div>
 </div>
 
@@ -34,26 +35,55 @@
   </div>
 {% endmacro %}
 
-{% if now %}
+{% macro album_row(a, n=none) %}
+  <div class="job album-job" data-album="{{ a.playlist_id }}" data-status="{{ a.status }}">
+    {% if n %}<span class="job-num">{{ n }}</span>{% endif %}
+    <a href="/music/album/{{ a.link }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
+    <div class="job-info">
+      <a href="/music/album/{{ a.link }}" class="job-title">♪ {{ a.title }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
+      {% if a.status == "downloading" %}
+      {% set pct = (100 * ((a.current or 1) - 1) / a.total)|round|int if a.total else 0 %}
+      <div class="bar"><div style="width: {{ pct }}%"></div></div>
+      <div class="job-sub status">{% if a.cancel %}Stopping after this song…{% else %}Song {{ a.current or 1 }} of {{ a.total }} · {{ "Tags and cover" if a.step in ("cover", "tags") else "Audio" }}{% if a.failed_count %} · {{ a.failed_count }} couldn’t download{% endif %}{% endif %}</div>
+      {% else %}
+      <div class="job-sub">Album · {{ a.total }} song{{ "s" if a.total != 1 }}{% if a.size_mb %} · about {{ a.size_mb }} MB{% endif %}</div>
+      {% endif %}
+    </div>
+    <form method="post" action="/music/album/{{ a.playlist_id }}/cancel"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Cancel" aria-label="Cancel"><svg><use href="#i-x"/></svg></button></form>
+  </div>
+{% endmacro %}
+
+{% if now or albums_now %}
 <section>
   <h2 class="section-title">Downloading now</h2>
-  <div class="jobs">{% for j in now %}{{ job_row(j) }}{% endfor %}</div>
+  <div class="jobs">{% for a in albums_now %}{{ album_row(a) }}{% endfor %}{% for j in now %}{{ job_row(j) }}{% endfor %}</div>
 </section>
 {% endif %}
 
-{% if waiting %}
+{% if waiting or albums_waiting %}
 <section>
   <h2 class="section-title">Waiting list <span class="title-note">· next one starts by itself</span></h2>
   {% if night_wait %}<p class="muted small">⚡ {% if auto_off %}Automatic downloads are switched off in <a class="link" href="/settings#automation">Settings</a>, so they wait here.{% else %}Automatic downloads wait for tonight ({{ window }}). <a class="link" href="/settings#automation">Change</a>{% endif %}</p>{% endif %}
   {% if space_wait %}<p class="muted small">⚡ Automatic downloads wait until there's room under your <a class="link" href="/settings#storage">storage limit</a>.</p>{% endif %}
-  <div class="jobs">{% for j in waiting %}{{ job_row(j, loop.index) }}{% endfor %}</div>
+  <div class="jobs">{% for a in albums_waiting %}{{ album_row(a, loop.index) }}{% endfor %}{% for j in waiting %}{{ job_row(j, loop.index + albums_waiting|length) }}{% endfor %}</div>
 </section>
 {% endif %}
 
-{% if failed %}
+{% if failed or albums_failed %}
 <section>
   <h2 class="section-title">Couldn’t download</h2>
   <div class="jobs">
+  {% for a in albums_failed %}
+    <div class="job album-job">
+      <a href="/music/album/{{ a.link }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
+      <div class="job-info">
+        <a href="/music/album/{{ a.link }}" class="job-title">♪ {{ a.title }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
+        <div class="job-sub error">{{ a.error or "The album couldn’t be downloaded." }}</div>
+      </div>
+      <form method="post" action="/music/album/{{ a.playlist_id }}/retry"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Try again" aria-label="Try again"><svg><use href="#i-refresh"/></svg></button></form>
+      <form method="post" action="/music/album/{{ a.playlist_id }}/forget"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Remove" aria-label="Remove"><svg><use href="#i-x"/></svg></button></form>
+    </div>
+  {% endfor %}
   {% for j in failed %}
     <div class="job">
       <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
@@ -69,10 +99,20 @@
 </section>
 {% endif %}
 
-{% if finished %}
+{% if finished or albums_finished %}
 <section>
-  <h2 class="section-title">Finished today <span class="title-note">· now in <a href="/library" class="link">My videos</a></span></h2>
+  <h2 class="section-title">Finished today <span class="title-note">· {% if finished %}now in <a href="/library" class="link">My videos</a>{% if albums_finished %}, {% endif %}{% endif %}{% if albums_finished %}albums go to <a href="/library?tab=music" class="link">My videos › Music</a>{% endif %}</span></h2>
   <div class="jobs">
+  {% for a in albums_finished %}
+    <div class="job album-job">
+      <a href="/music/album/{{ a.link }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
+      <div class="job-info">
+        <a href="/music/album/{{ a.link }}" class="job-title">♪ {{ a.title }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
+        <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>In your music</span> · {{ a.done }} song{{ "s" if a.done != 1 }}{% if a.failed_count %} ({{ a.failed_count }} missing){% endif %} · {{ (a.size or 0)|size }} · Music › {{ (a.folder or "")|replace("/", " › ") }}</div>
+      </div>
+      <a href="/library?tab=music" class="btn job-play" title="Open in My videos › Music" aria-label="Open in My videos, Music"><svg><use href="#i-music"/></svg><span class="hide-narrow">Open</span></a>
+    </div>
+  {% endfor %}
   {% for j in finished %}
     <div class="job">
       <a href="/watch/{{ j.id }}" class="job-thumb"><img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer" loading="lazy"></a>
@@ -87,7 +127,7 @@
 </section>
 {% endif %}
 
-{% if not (now or waiting or failed or finished) %}
+{% if not (now or waiting or failed or finished or albums_now or albums_waiting or albums_failed or albums_finished) %}
 <div class="empty">
   <svg><use href="#i-download"/></svg>
   <h3>Nothing downloading</h3>
@@ -109,11 +149,27 @@ if (/[?&](msg|err)=/.test(location.search)) history.replaceState(null, '', '/dow
 
 // Live progress: poll while anything is downloading or waiting. When one finishes, the next one
 // starts, or one fails, reload so it moves to the right list.
-const rows = () => [...document.querySelectorAll('.job[data-status]')];
+const rows = () => [...document.querySelectorAll('.job[data-status]:not([data-album])')];
+const albumRows = () => [...document.querySelectorAll('.job[data-album]')];
+async function pollAlbums() {
+  // An album row: song n of N. When it finishes, fails or is cancelled, reload.
+  const albums = await (await fetch('/api/music/jobs', {cache: 'no-store'})).json();
+  const byId = Object.fromEntries(albums.map(a => [a.playlist_id, a]));
+  for (const el of albumRows()) {
+    const a = byId[el.dataset.album];
+    if (!a || a.status !== el.dataset.status) { location.replace('/downloading'); return false; }
+    if (a.status !== 'downloading' || !el.querySelector('.status') || /Stopping/.test(el.querySelector('.status').textContent)) continue;
+    el.querySelector('.bar div').style.width = (a.total ? Math.round(100 * Math.max(0, a.current - 1) / a.total) : 0) + '%';
+    el.querySelector('.status').textContent = [`Song ${a.current || 1} of ${a.total}`, ['cover', 'tags'].includes(a.step) ? 'Tags and cover' : 'Audio',
+      a.failed_count && `${a.failed_count} couldn’t download`].filter(Boolean).join(' · ');
+  }
+  return true;
+}
 async function poll() {
-  if (!rows().length) return;
+  if (!rows().length && !albumRows().length) return;
   try {
-    const jobs = await (await fetch('/api/downloads', {cache: 'no-store'})).json();
+    if (albumRows().length && !(await pollAlbums())) return;
+    const jobs = rows().length ? await (await fetch('/api/downloads', {cache: 'no-store'})).json() : [];
     const byId = Object.fromEntries(jobs.map(j => [j.id, j]));
     for (const el of rows()) {
       const j = byId[el.dataset.id];

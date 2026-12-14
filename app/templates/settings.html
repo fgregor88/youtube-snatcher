@@ -233,6 +233,70 @@
     <div class="save-bar" style="margin-top:16px"><button class="btn-primary">Save settings</button></div>
   </form>
 
+  <div class="panel" id="music">
+    <h3>♪ Music</h3>
+    <p class="muted small" style="margin:2px 0 6px">Albums you download from Search › ♪ Music. They're kept apart from your videos and are never cleaned up automatically. The storage limit only ever touches videos.</p>
+    <div class="setting setting-wide">
+      <div class="label"><strong>Music folder</strong>
+        {% if not music.ok %}
+        <span class="music-state bad">✕ Can't write to the music folder ({{ music.root }}). Downloading albums is switched off until this is fixed. Check the folder's permissions in File Station, or the line in the setup guide below.</span>
+        {% elif music.place == "share" %}
+        <span class="music-state ok">✓ Connected: the NAS's music shared folder</span>
+        <span>Audio Station and Plex can read it. On Windows, open the NAS's <b>music</b> folder in Explorer.</span>
+        {% elif music.place == "env" %}
+        <span class="music-state ok">✓ Using <code>{{ music.root }}</code></span>
+        <span>Set by MUSIC_DIR in the container's setup.</span>
+        {% else %}
+        <span class="music-state warn">The app's own data folder: <code>docker/youtube-snatcher/data/music</code></span>
+        <span>Albums download fine, but Audio Station doesn't look here. The guide below moves music to the NAS's music folder (one extra line in Container Manager).</span>
+        {% endif %}
+        <span>{{ music.albums }} album{{ "s" if music.albums != 1 }}{% if music.albums %} by {{ music.artists }} artist{{ "s" if music.artists != 1 }} · {{ music.used|size }}{% endif %}{% if music.albums %} · <a class="link" href="/library?tab=music">My videos › Music</a>{% endif %}</span>
+      </div>
+    </div>
+    <div class="setting setting-wide">
+      <div class="label"><strong>Sound format</strong>
+        <span><b class="music-strong">M4A (AAC), exactly as YouTube sends it.</b> No converting, so no quality is lost. About 128 kbit/s, roughly 1 MB per minute of music (an album is usually 40 to 60 MB). Plays on iPhone, Windows, Audio Station and Plex.</span>
+        <span>That's the best YouTube gives without a Premium login: fine for phones, PCs and normal speakers, not CD quality.</span>
+      </div>
+    </div>
+    <div class="setting setting-wide">
+      <div class="label"><strong>Names and folders</strong>
+        {% set ex = music.sample %}
+        <pre class="music-tree">Music/
+  {{ ex.artist if ex else "Northbound Owls" }}/
+    {{ ex.folder.split("/")[-1] if ex else "Lanterns in the Snow (2021)" }}/
+      01 {{ ex.titles[0] if ex and ex.titles else "Harbour Lights" }}.m4a
+      02 {{ ex.titles[1] if ex and ex.titles|length > 1 else "Paper Coast" }}.m4a
+      …
+      cover.jpg</pre>
+        <span>The same album twice? Songs already in its folder are kept, and only missing ones are downloaded.</span>
+      </div>
+    </div>
+    <div class="setting setting-wide">
+      <div class="label"><strong>Tags</strong>
+        <span>Song title, artist, album, album artist, track number, year and the album cover are written into every file, so music players sort them properly. Albums with many different artists get “Various Artists” as album artist.</span>
+      </div>
+    </div>
+    <div class="setting setting-wide">
+      <div class="label"><strong>Songs YouTube doesn't have</strong>
+        <span>Skipped, and the rest of the album downloads. The album page says which ones are missing.</span>
+      </div>
+    </div>
+    <details class="music-guide" {% if music.place == "data" %}open{% endif %}>
+      <summary><strong>Put music in the NAS's music folder</strong> <span class="muted small">· one-time setup, about 5 minutes{% if music.place == "share" %} · already done{% endif %}</span></summary>
+      <ol>
+        <li><b>Make the folder.</b> Open DSM › <b>File Station</b> › open the <b>music</b> shared folder › <b>Create</b> › <b>Create folder</b> › name it <code>YT Snatcher</code>.</li>
+        <li><b>Check which volume it's on.</b> Right-click the <b>music</b> shared folder › <b>Properties</b>. The location shows something like <code>/volume1/music</code>.</li>
+        <li><b>Stop the app.</b> <b>Container Manager</b> › <b>Project</b> › <b>youtube-snatcher</b> › <b>Action</b> › <b>Stop</b>.</li>
+        <li><b>Add one line to the setup.</b> On the project, open <b>YAML Configurations</b> (or <b>Edit</b>). Under <code>volumes:</code>, below <code>- ./data:/data</code>, add this line with the same indentation (change <code>volume1</code> if step 2 said otherwise):
+          <pre class="music-tree">      - "/volume1/music/YT Snatcher:/music"</pre>Save.</li>
+        <li><b>Start it again.</b> <b>Action</b> › <b>Build</b>, then make sure it's running.</li>
+        <li><b>Check.</b> Come back to this page. Music folder should say “Connected: the NAS's music shared folder”.</li>
+      </ol>
+      <p class="muted small">Albums you downloaded before stay in <code>data/music</code>. To keep them, move their folders into <code>music/YT Snatcher</code> in File Station. If albums don't show up in Audio Station, open <b>Control Panel</b> › <b>Indexing Service</b> › <b>Re-index</b>.</p>
+    </details>
+  </div>
+
   <div class="panel" id="automation">
     <h3>⚡ Automation</h3>
     <p class="muted small" style="margin:2px 0 6px">Everything that downloads by itself, in one place. New videos are noticed when the feed checks your channels; the downloads run {% if s.auto_window %}at night, {{ auto.window }}{% else %}right away{% endif %}.</p>
