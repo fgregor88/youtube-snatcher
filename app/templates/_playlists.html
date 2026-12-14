@@ -1,21 +1,25 @@
-{#- A channel's playlists as tiles. All of them at once: no endless scroll. -#}
+{#- Playlists as tiles (a channel's Playlists tab, or the Playlists side of Search). All of them at once: no endless scroll. -#}
 {% if playlists %}
 <div class="grid playlist-grid">
   {% for p in playlists %}
-  <a class="playlist-tile" href="/playlist/{{ p.id }}?ch={{ cid }}">
+  {% set ch = cid or p.channel_id or "" %}
+  <a class="playlist-tile" href="/playlist/{{ p.id }}{% if ch %}?ch={{ ch }}{% endif %}">
     <div class="playlist-cover">
       <span class="layer l2"></span><span class="layer l1"></span>
       <div class="thumb">
         {% if p.thumbnail %}<img src="{{ p.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
         <span class="playlist-count"><svg><use href="#i-list"/></svg>{% if p.count is not none %}<b>{{ p.count }}</b><small>video{{ "s" if p.count != 1 }}</small>{% else %}<small>Playlist</small>{% endif %}</span>
+        {% if p.id in following %}<span class="follow-badge"><svg><use href="#i-check"/></svg>Following{% if following[p.id] %} · {{ following[p.id] }} new{% endif %}</span>{% endif %}
       </div>
     </div>
     <h3 class="card-title">{{ p.title }}</h3>
-    <div class="card-meta">{% if p.count is not none %}{{ p.count }} video{{ "s" if p.count != 1 }} · {% endif %}Playlist</div>
+    <div class="card-meta">{% if search and p.channel %}{{ p.channel }}<br>{% endif %}{% if p.count is not none %}{{ p.count }} video{{ "s" if p.count != 1 }} · {% endif %}Playlist</div>
   </a>
   {% endfor %}
 </div>
-<div class="feed-end"><span>That's all {{ playlists|length }} playlist{{ "s" if playlists|length != 1 }}.</span></div>
+<div class="feed-end"><span>{% if search %}That's all the playlists for this search.{% else %}That's all {{ playlists|length }} playlist{{ "s" if playlists|length != 1 }}.{% endif %}</span></div>
+{% elif search %}
+<div class="empty"><svg><use href="#i-list"/></svg><h3>No playlists found</h3><p>YouTube found no playlists for “{{ search }}”. Try other words.</p></div>
 {% else %}
 <div class="empty"><svg><use href="#i-list"/></svg><h3>No playlists</h3><p>This channel has no public playlists.</p></div>
 {% endif %}

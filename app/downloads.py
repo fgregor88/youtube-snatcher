@@ -56,6 +56,22 @@ def video_id_from(text: str) -> str | None:
     return None
 
 
+_PLAYLIST_LINK = re.compile(r"(?:youtube\.com|youtube-nocookie\.com)/[^\s]*?[?&]list=([0-9A-Za-z_-]{10,64})")
+
+
+def playlist_id_from(text: str) -> str | None:
+    """The playlist ID of a playlist link (youtube.com/playlist?list=…).
+
+    A link to one video that happens to be in a playlist (watch?v=…&list=…) stays a video link.
+    Mixes (lists starting with RD) are made up by YouTube on the fly, so they don't count.
+    """
+    text = text.strip()
+    m = _PLAYLIST_LINK.search(text)
+    if not m or video_id_from(text) or m.group(1).startswith("RD"):
+        return None
+    return m.group(1)
+
+
 def first_category(info: dict) -> str:
     """YouTube's category label for a video, as yt-dlp reports it, e.g. "Education". "" if none."""
     cats = info.get("categories") or []

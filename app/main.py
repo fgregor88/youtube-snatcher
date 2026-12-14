@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import os
 import secrets
@@ -17,9 +18,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
+log = logging.getLogger("uvicorn.error")
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -89,6 +91,7 @@ categories = categories_mod.Categories(DATA_DIR / "categories.json")
 templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
 playlists = playlists_mod.Playlists(DATA_DIR)
+follows = follows_mod.Follows(DATA_DIR)
 templates.env.globals["has_avatar"] = channel_meta.has_avatar
 
 
@@ -244,6 +247,7 @@ async def logout(request: Request):
 @app.on_event("startup")
 async def _start_refresher():
     _spawn(_refresh_loop())
+    _spawn(_follow_loop())
     channel_meta.want([c["id"] for c in channel_store.all()])
 
 
@@ -625,7 +629,7 @@ async def channel_playlists(request: Request, cid: str):
         items = await asyncio.wait_for(asyncio.to_thread(playlists.of_channel, cid), PLAYLIST_TIMEOUT)
     except Exception:  # noqa: BLE001
         return JSONResponse({"error": "youtube"}, status_code=502)
-    resp = templates.TemplateResponse(request, "_playlists.html", {"playlists": items, "cid": cid})
+    resp = templates.TemplateResponse(request, "_playlists.html", {"playlists": items, "cid": cid, "following": follows.badges()})
     resp.headers["X-Count"] = str(len(items))
     return resp
 
@@ -638,7 +642,7 @@ async def _playlist_page(pid: str, start: int) -> dict:
 
 
 @app.get("/playlist/{pid}", response_class=HTMLResponse)
-async def playlist_page(request: Request, pid: str, ch: str = ""):
+async def playlist_page(request: Request, pid: str, ch: str = "", download: str = "", msg: str = ""):
     if not _logged_in(request):
         return _login_redirect()
     if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
@@ -653,6 +657,10 @@ async def playlist_page(request: Request, pid: str, ch: str = ""):
         channel_meta.want([cid], front=True)
     channel = (pl or {}).get("channel") or (channel_meta.get(cid).get("title") if cid else "") or ""
     status = download_manager.status_by_video()
+    followed = follows.get(pid)
+    new_parts = len((followed or {}).get("new") or [])
+    if followed:
+        await asyncio.to_thread(follows.seen_page, pid)
     return templates.TemplateResponse(
         request,
         "playlist.html",
@@ -666,6 +674,10 @@ async def playlist_page(request: Request, pid: str, ch: str = ""):
             "downloaded": sum(1 for v in (pl or {}).get("videos", []) if status.get(v["id"]) == "done"),
             "next_start": 1 + playlists_mod.PAGE_SIZE,
             "linked_url": _downloads_url("keep", cat=linked["id"]) if (linked := categories.for_playlist(pid)) else "",
+            "following": bool(followed),
+            "new_parts": new_parts,
+            "open_download": download == "1" and bool(pl and pl["videos"]),
+            "msg": msg[:200],
         },
     )
 
@@ -730,13 +742,15 @@ async def playlist_plan(request: Request, pid: str):
         "name": linked["name"] if linked else pl["title"][:categories_mod.MAX_NAME],
         "parent": (linked or {}).get("parent") or "",
         "linked": {"id": linked["id"], "crumbs": _crumbs(linked["id"])} if linked else None,
+        "following": bool(follows.get(pid)),
     }
 
 
 @app.post("/api/playlist/{pid}/download")
 async def playlist_download(request: Request, pid: str):
     """Download every video of a playlist you don't have yet, in playlist order.
-    Send {"where": "keep", "name": "…", "parent": category id or ""} or {"where": "once"}."""
+    Send {"where": "keep", "name": "…", "parent": category id or ""} or {"where": "once"}.
+    Add "follow": true to download new parts automatically later (false stops following)."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
@@ -761,6 +775,11 @@ async def playlist_download(request: Request, pid: str):
     jobs = download_manager.add_playlist(videos, {"id": pid, "title": pl["title"], "count": pl.get("count") or len(pl["videos"])}, keep)
     if cat:
         categories.file_many([j["video_id"] for j in jobs], cat["id"])
+    if body.get("follow") is True:
+        await asyncio.to_thread(follows.follow, pid, pl["title"], pl.get("channel") or "", pl.get("channel_id") or "",
+                                keep, [v["id"] for v in pl["videos"]])
+    elif body.get("follow") is False:
+        await asyncio.to_thread(follows.unfollow, pid)
     added = [v["id"] for v in videos if status.get(v["id"]) in (None, "failed")]
     if added:
         usage.picked_download()  # one pick for the whole playlist
@@ -768,7 +787,62 @@ async def playlist_download(request: Request, pid: str):
     return {
         "added": added,
         "category": {"id": cat["id"], "crumbs": _crumbs(cat["id"]), "url": _downloads_url("keep", cat=cat["id"])} if cat else None,
+        "following": bool(follows.get(pid)),
     }
+
+
+# ---------------------------------------------------------------- follow a playlist
+
+FOLLOW_LOOP_SECONDS = 600  # look for followed playlists that are due a check this often
+
+
+@app.post("/api/playlist/{pid}/unfollow")
+async def playlist_unfollow(request: Request, pid: str):
+    """Stop following: nothing new downloads by itself any more. What's downloaded stays."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    await asyncio.to_thread(follows.unfollow, pid)
+    return {"following": False}
+
+
+def _check_followed(pid: str) -> int:
+    """Ask YouTube for a followed playlist and queue the parts it didn't have before.
+    New parts go where the first download went: its Library category, or Watch once."""
+    f = follows.get(pid)
+    if not f:
+        return 0
+    try:
+        pl = playlists.whole(pid, fresh=True)
+    except Exception:  # noqa: BLE001 - YouTube busy or the playlist went private: try next round
+        follows.checked_badly(pid)
+        return 0
+    fresh = follows.take_new(pid, pl["videos"], pl.get("title") or "")
+    if not fresh:
+        return 0
+    status = download_manager.status_by_video()
+    keep = bool(f.get("keep"))
+    if not keep:
+        fresh = [v for v in fresh if status.get(v["id"]) in (None, "failed")]
+    if not fresh:
+        return 0
+    jobs = download_manager.add_playlist(fresh, {"id": pid, "title": pl["title"], "count": pl.get("count") or len(pl["videos"])}, keep)
+    if keep and (cat := categories.for_playlist(pid)):
+        categories.file_many([j["video_id"] for j in jobs], cat["id"])
+    log.info("Followed playlist %s: %d new part(s) queued", pid, len(fresh))
+    return len(fresh)
+
+
+async def _follow_loop():
+    """Check followed playlists every few hours, one at a time, in the background."""
+    await asyncio.sleep(60)  # let the app start up first
+    while True:
+        for pid in follows.due():
+            try:
+                await asyncio.wait_for(asyncio.to_thread(_check_followed, pid), PLAYLIST_TIMEOUT * 3)
+            except Exception:  # noqa: BLE001
+                follows.checked_badly(pid)
+            await asyncio.sleep(5)
+        await asyncio.sleep(FOLLOW_LOOP_SECONDS)
 
 
 # ---------------------------------------------------------------- search
@@ -823,6 +897,24 @@ async def search_youtube(request: Request, q: str = "", start: int = 1):
     resp.headers["X-Next-Start"] = str(max(1, start) + search_mod.BATCH)
     resp.headers["X-Found"] = str(found)
     resp.headers["X-Shown"] = str(len(videos))
+    return resp
+
+
+@app.get("/api/search/playlists", response_class=HTMLResponse)
+async def search_playlists(request: Request, q: str = ""):
+    """Playlists for q from all of YouTube, as tiles (the Playlists side of the Search tab)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    q = search_mod.clean_query(q)
+    if not q:
+        return JSONResponse({"error": "empty"}, status_code=400)
+    try:
+        items = await asyncio.wait_for(asyncio.to_thread(searcher.playlists, q), SEARCH_TIMEOUT)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    resp = templates.TemplateResponse(request, "_playlists.html",
+                                      {"playlists": items, "cid": "", "following": follows.badges(), "search": q})
+    resp.headers["X-Count"] = str(len(items))
     return resp
 
 
@@ -1088,9 +1180,12 @@ async def add_from_links(request: Request, links: str = Form(...)):
     """Download videos from pasted YouTube links (one or more, any common link format)."""
     if not _logged_in(request):
         return _login_redirect()
-    ids, bad = [], []
+    ids, bad, lists = [], [], []
     for part in re.split(r"[\s,]+", links.strip())[:50]:
         if not part:
+            continue
+        if pid := downloads.playlist_id_from(part):
+            lists.append(pid) if pid not in lists else None
             continue
         vid = downloads.video_id_from(part)
         (ids.append(vid) if vid and vid not in ids else None) if vid else bad.append(part)
@@ -1105,6 +1200,14 @@ async def add_from_links(request: Request, links: str = Form(...)):
         )
     if bad:
         parts["err"] = "Not a YouTube video link: " + ", ".join(b[:60] for b in bad[:3])
+    if lists:
+        # A playlist link opens the playlist with its "Download playlist" panel, so you pick where
+        # it goes (Library or Watch once) and whether to follow it, like from a channel page.
+        notes = [parts.get("msg", ""), parts.get("err", "")]
+        if len(lists) > 1:
+            notes.append(f"You pasted {len(lists)} playlists. This is the first; paste the others one at a time.")
+        q = {"download": "1"} | ({"msg": " ".join(n for n in notes if n)} if any(notes) else {})
+        return RedirectResponse(f"/playlist/{lists[0]}?{urlencode(q)}", status_code=303)
     return RedirectResponse("/downloading" + ("?" + urlencode(parts) if parts else ""), status_code=303)
 
 
