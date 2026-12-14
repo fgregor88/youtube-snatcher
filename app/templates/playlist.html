@@ -7,6 +7,7 @@
 <div class="playlist-page">
   <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('{{ '/channel/' ~ cid ~ '#playlists' if cid else '/' }}')"><svg><use href="#i-back"/></svg>{{ channel or "Back" }}</a>
 
+  {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
   {% if error %}
   <div class="notice error">{{ error }}</div>
   <div class="empty"><svg><use href="#i-list"/></svg><h3>Couldn't load this playlist</h3><p>YouTube didn't answer. It may be busy, or the playlist is private.</p><a class="btn" href="">Try again</a></div>
@@ -29,6 +30,11 @@
       <div class="playlist-actions">
         {% if pl.videos %}<button type="button" class="btn-primary" id="pl-download"><svg><use href="#i-download"/></svg>Download playlist</button>{% endif %}
         <a class="btn" href="https://www.youtube.com/playlist?list={{ pid }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube</a>
+      </div>
+      <div class="pl-follow" id="pl-follow" {% if not following %}hidden{% endif %}>
+        <svg><use href="#i-check"/></svg>
+        <span><b>Following</b><span class="muted small" id="pl-follow-text">{% if new_parts %}{{ new_parts }} new part{{ "s" if new_parts != 1 }} downloaded since you last looked.{% else %}New parts download by themselves.{% endif %}</span></span>
+        <button type="button" class="btn-ghost small" id="pl-unfollow">Stop following</button>
       </div>
       <a class="btn btn-ghost pl-in-library" id="pl-in-library" href="{{ linked_url or '' }}" {% if not linked_url %}hidden{% endif %}><svg><use href="#i-folder"/></svg>Open in your Library</a>
     </aside>
@@ -73,6 +79,10 @@
     <label class="check-row pls-choice">
       <input type="radio" name="where" value="once">
       <span><b>Watch once</b><span class="muted small" id="pls-once-text">Each one cleans itself up after you watch it, like any other download.</span></span>
+    </label>
+    <label class="check-row pls-follow">
+      <input type="checkbox" id="pls-follow" {% if following %}checked{% endif %}>
+      <span><b>Follow this playlist</b><span class="muted small">When the channel adds new videos to it, they download by themselves into the same place. The app checks every few hours.</span></span>
     </label>
     <p class="muted small pls-order"><svg class="ic"><use href="#i-list"/></svg> Downloads in playlist order, part 1 first, so you can start watching while the rest come in.</p>
   </form>
@@ -132,6 +142,7 @@ document.addEventListener('submit', async e => {
     nameIn.disabled = parentSel.disabled = !keep;
     if (plan.new) { goText.textContent = `Download ${plural(plan.new, 'video')}`; go.disabled = busy; }
     else if (keep && plan.have) { goText.textContent = 'Add to Library'; go.disabled = busy; }
+    else if (document.getElementById('pls-follow').checked !== plan.following) { goText.textContent = document.getElementById('pls-follow').checked ? 'Follow' : 'Stop following'; go.disabled = busy; }
     else { goText.textContent = 'Nothing new to download'; go.disabled = true; }
     const parts = [plan.new ? plural(plan.new, 'new video') : `Nothing new, you already have ${plan.have === 1 ? 'it' : 'all ' + plan.have}`];
     if (plan.time) parts.push(plan.time + ' in total');
@@ -161,6 +172,7 @@ document.addEventListener('submit', async e => {
         .map(c => `<option value="${c.id}">${esc(pathText(c.crumbs))}</option>`).join('');
     parentSel.value = plan.parent || '';
     nameIn.value = plan.name;
+    document.getElementById('pls-follow').checked = plan.following;
     linkedEl.hidden = !plan.linked;
     if (plan.linked) linkedEl.textContent = `You downloaded this playlist before into ${pathText(plan.linked.crumbs)}. New videos go there too.`;
     form.hidden = false;
@@ -169,6 +181,8 @@ document.addEventListener('submit', async e => {
 
   form.addEventListener('change', refresh);
   open.onclick = () => { d.showModal(); load(); };
+  {% if open_download %}open.click();  // came here from a pasted playlist link
+  history.replaceState(null, '', location.pathname + location.search.replace(/[?&](download|msg)=[^&]*/g, '').replace(/^&/, '?'));{% endif %}
   document.getElementById('pls-cancel').onclick = () => d.close();
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
 
@@ -180,7 +194,8 @@ document.addEventListener('submit', async e => {
     try {
       const r = await fetch('/api/playlist/{{ pid }}/download', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(keep ? {where: 'keep', name: nameIn.value.trim(), parent: parentSel.value} : {where: 'once'}),
+        body: JSON.stringify(Object.assign(keep ? {where: 'keep', name: nameIn.value.trim(), parent: parentSel.value} : {where: 'once'},
+                                           {follow: document.getElementById('pls-follow').checked})),
       });
       if (r.status === 401) { location.href = '/login'; return; }
       if (!r.ok) throw new Error();
@@ -195,12 +210,33 @@ document.addEventListener('submit', async e => {
         }
       }
       if (res.category) { const l = document.getElementById('pl-in-library'); l.href = res.category.url; l.hidden = false; }
+      window.showFollowing?.(res.following);
       d.close();
-      toast(added.size ? `Downloading ${plural(added.size, 'video')}, part 1 first` : 'Added to your Library');
+      toast(added.size ? `Downloading ${plural(added.size, 'video')}, part 1 first` : res.following ? 'Following this playlist' : 'Added to your Library');
       window.watchDownloads?.();
     } catch {
       goText.textContent = 'Couldn’t start · Try again'; go.disabled = false;
     } finally { busy = false; }
+  };
+})();
+
+// "Following": stop it here. What's downloaded stays.
+(function () {
+  const box = document.getElementById('pl-follow');
+  window.showFollowing = on => {
+    box.hidden = !on;
+    if (on) document.getElementById('pl-follow-text').textContent = 'New parts download by themselves.';
+    document.getElementById('pls-follow').checked = !!on;
+  };
+  document.getElementById('pl-unfollow').onclick = async e => {
+    e.target.disabled = true;
+    try {
+      const r = await fetch('/api/playlist/{{ pid }}/unfollow', {method: 'POST'});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      window.showFollowing(false); toast('Stopped following. Your downloads stay.');
+    } catch { toast('Couldn’t stop following'); }
+    e.target.disabled = false;
   };
 })();
 

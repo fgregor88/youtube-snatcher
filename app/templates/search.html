@@ -25,9 +25,18 @@
   <button type="button" class="btn-ghost small clear-recent" id="clear-recent">Clear</button>
 </div>
 
+{% if q %}
+<div class="search-switch segmented" id="search-switch" role="tablist" aria-label="Show">
+  <button type="button" role="tab" class="on" aria-selected="true" data-view="videos">Videos</button>
+  <button type="button" role="tab" aria-selected="false" data-view="playlists">Playlists</button>
+</div>
+<div id="search-playlists" hidden></div>
+{% endif %}
+<div id="search-videos">
 <div id="results-head" class="results-head muted small" hidden></div>
 <div class="grid" id="results"></div>
 <div class="feed-end" id="results-end" hidden></div>
+</div>
 
 {% if not q %}
 <div class="empty search-empty" id="search-empty">
@@ -106,6 +115,45 @@
   document.getElementById('clear-recent').onclick = async () => {
     if (await forget('')) { box.hidden = true; toast('Recent searches cleared'); }
   };
+})();
+
+// Videos | Playlists switch. Playlists are only asked for when you tap that side (one batch, then it
+// stops). "#playlists" in the address opens that side, so Back from a playlist lands there again.
+(function () {
+  const sw = document.getElementById('search-switch');
+  if (!sw) return;
+  const q = {{ q|tojson }};
+  const box = document.getElementById('search-playlists'), videos = document.getElementById('search-videos');
+  let state = 'idle';  // idle | loading | ready
+  async function load() {
+    state = 'loading';
+    box.innerHTML = '<div class="feed-end"><span class="spinner"></span><span>Asking YouTube for playlists…</span></div>';
+    try {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 60000);
+      const r = await fetch(`/api/search/playlists?${new URLSearchParams({q})}`, {signal: ctl.signal}).finally(() => clearTimeout(timer));
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      box.innerHTML = await r.text();
+      state = 'ready';
+    } catch {
+      state = 'idle';
+      box.innerHTML = '<div class="feed-end"><button type="button" class="btn" id="pl-retry">Couldn’t reach YouTube · Try again</button></div>';
+      document.getElementById('pl-retry').onclick = load;
+    }
+  }
+  function show(view) {
+    const pl = view === 'playlists';
+    sw.querySelectorAll('button').forEach(b => {
+      const on = b.dataset.view === view;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    videos.hidden = pl;
+    box.hidden = !pl;
+    history.replaceState(null, '', location.pathname + location.search + (pl ? '#playlists' : ''));
+    if (pl && state === 'idle') load();
+  }
+  sw.addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.view); });
+  if (location.hash === '#playlists') show('playlists');
 })();
 
 // Download buttons (also on cards added later).

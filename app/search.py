@@ -11,16 +11,19 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import yt_dlp
 
 from .channel_meta import _fmt_duration, _video_from_entry
+from .playlists import PLAYLIST_ID_RE, _best_thumb
 
 log = logging.getLogger("uvicorn.error")
 
 BATCH = 20  # results per batch on the Search tab
 MAX_RESULTS = 40  # ...and never more than this for one search
+PLAYLIST_RESULTS = 20  # playlists for one search: one batch, then it stops
+PLAYLIST_FILTER = "EgIQAw=="  # YouTube's own "Type: Playlist" search filter
 CHANNEL_BATCH = 30  # results per batch when searching inside a channel
 RECENT_KEEP = 10
 CACHE_SECONDS = 600
@@ -109,6 +112,32 @@ class Search:
 
         videos = self._cached(("yt", q.casefold(), start), fetch)
         return videos, end < MAX_RESULTS and len(videos) > 0
+
+    def playlists(self, q: str) -> list[dict]:
+        """Up to PLAYLIST_RESULTS playlists for `q` from all of YouTube (Mixes left out)."""
+
+        def fetch():
+            url = "https://www.youtube.com/results?" + urlencode({"search_query": q, "sp": PLAYLIST_FILTER})
+            with yt_dlp.YoutubeDL(_opts(f"1-{PLAYLIST_RESULTS}")) as ydl:
+                info = ydl.extract_info(url, download=False) or {}
+            out, seen = [], set()
+            for e in info.get("entries") or []:
+                pid = (e or {}).get("id") or ""
+                if (not PLAYLIST_ID_RE.fullmatch(pid) or pid in seen or pid.startswith("RD")
+                        or e.get("ie_key") not in (None, "YoutubeTab")):
+                    continue
+                seen.add(pid)
+                out.append({
+                    "id": pid,
+                    "title": e.get("title") or "Playlist",
+                    "thumbnail": _best_thumb(e.get("thumbnails")),
+                    "count": e.get("playlist_count"),
+                    "channel": e.get("channel") or e.get("uploader") or "",
+                    "channel_id": e.get("channel_id") or "",
+                })
+            return out[:PLAYLIST_RESULTS]
+
+        return self._cached(("pl", q.casefold()), fetch)
 
     def channel(self, cid: str, q: str, start: int = 1) -> tuple[list[dict], bool]:
         """Videos from one channel that YouTube's channel search finds for `q`."""

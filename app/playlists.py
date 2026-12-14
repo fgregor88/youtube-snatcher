@@ -229,16 +229,16 @@ class Playlists:
 
     # ------------------------------------------------------------------ the whole playlist, for downloading it
 
-    def whole(self, pid: str) -> dict:
+    def whole(self, pid: str, fresh: bool = False) -> dict:
         """The playlist's title and channel plus all its videos in order (up to MAX_DOWNLOAD).
 
         Kept in memory for an hour, so the "Download playlist" panel and the download itself
-        ask YouTube only once.
+        ask YouTube only once. fresh=True (checking a followed playlist) always asks YouTube.
         """
         now = time.time()
         key = (pid, 0)  # page 0 = the whole playlist
         with self._lock:
-            if key in self._pages and now - self._pages[key][0] < PAGE_KEEP_SECONDS:
+            if not fresh and key in self._pages and now - self._pages[key][0] < PAGE_KEEP_SECONDS:
                 return self._pages[key][1]
         with yt_dlp.YoutubeDL(_opts(f"1-{MAX_DOWNLOAD}")) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/playlist?list={pid}", download=False) or {}
