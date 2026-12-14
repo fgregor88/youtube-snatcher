@@ -15,7 +15,7 @@
   <div class="playlist-layout">
     <aside class="playlist-info album-info">
       <div class="album-cover album-hero">
-        {% if album.cover %}<img src="{{ album.cover }}" alt="" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
+        {% if album.cover %}<img src="{{ album.cover }}" alt="" referrerpolicy="no-referrer" onerror="this.hidden=true">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
       </div>
       <div class="album-text">
         <h1>{{ album.title }}</h1>
