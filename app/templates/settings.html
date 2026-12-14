@@ -253,20 +253,47 @@
         <span>{{ music.albums }} album{{ "s" if music.albums != 1 }}{% if music.albums %} by {{ music.artists }} artist{{ "s" if music.artists != 1 }} · {{ music.used|size }}{% endif %}{% if music.albums %} · <a class="link" href="/library?tab=music">My videos › Music</a>{% endif %}</span>
       </div>
     </div>
-    <div class="setting setting-wide">
+    <form method="post" action="/music/settings" class="setting setting-wide music-format">
       <div class="label"><strong>Sound format</strong>
-        <span><b class="music-strong">M4A (AAC), exactly as YouTube sends it.</b> No converting, so no quality is lost. About 128 kbit/s, roughly 1 MB per minute of music (an album is usually 40 to 60 MB). Plays on iPhone, Windows, Audio Station and Plex.</span>
-        <span>That's the best YouTube gives without a Premium login: fine for phones, PCs and normal speakers, not CD quality.</span>
+        <label class="check-row pls-choice"><input type="radio" name="format" value="m4a" {% if music.format != "mp3" %}checked{% endif %} onchange="this.form.submit()">
+          <span><b>M4A (AAC), exactly as YouTube sends it</b><span class="muted small">Recommended. No converting, so no quality is lost. About 1 MB per minute. Plays on iPhone, Windows, Audio Station and Plex.</span></span></label>
+        <label class="check-row pls-choice"><input type="radio" name="format" value="mp3" {% if music.format == "mp3" %}checked{% endif %} onchange="this.form.submit()">
+          <span><b>MP3 (converted)</b><span class="muted small">Plays anywhere, even old car stereos. Converting loses a little quality, and files are about half again as big.</span></span></label>
+        <span>For new downloads only. That's the best YouTube gives without a Premium login: about 128 kbit/s, fine for phones, PCs and normal speakers, not CD quality.</span>
+        <noscript><button class="btn">Save</button></noscript>
+      </div>
+    </form>
+    <div class="setting setting-wide">
+      <div class="label"><strong>Bands you follow</strong>
+        {% if music.following %}
+        <span>New albums and singles download by themselves{% if s.auto_enabled %}, {% if s.auto_window %}at night ({{ auto.window }}){% else %}right away{% endif %}{% else %} once Automatic downloads are on again (see Automation){% endif %}. Checked twice a day.</span>
+        <div class="follow-list">
+          {% for f in music.following %}
+          <div class="follow-row">
+            <a class="link-plain" href="/music/artist/{{ f.id }}"><b>{{ f.name }}</b></a>
+            <span class="muted small">since {{ f.since|ago }}{% if f.got %} · {{ f.got }} new release{{ "s" if f.got != 1 }} downloaded{% endif %}</span>
+            <form method="post" action="/music/unfollow/{{ f.id }}"><button class="btn btn-ghost small-btn">Stop following</button></form>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <span>None yet. Open a band's page (Search › ♪ Music › the band's name) and tap Follow new releases.</span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="setting setting-wide">
+      <div class="label"><strong>Single songs and playlists</strong>
+        <span>Single songs from Search go to Music › Artist › Singles. Your own playlists are saved as .m3u8 files in Music › Playlists, which Audio Station reads.</span>
       </div>
     </div>
     <div class="setting setting-wide">
       <div class="label"><strong>Names and folders</strong>
-        {% set ex = music.sample %}
+        {% set ex = music.sample if music.sample and music.sample.kind != "song" else none %}
         <pre class="music-tree">Music/
   {{ ex.artist if ex else "Northbound Owls" }}/
     {{ ex.folder.split("/")[-1] if ex else "Lanterns in the Snow (2021)" }}/
-      01 {{ ex.titles[0] if ex and ex.titles else "Harbour Lights" }}.m4a
-      02 {{ ex.titles[1] if ex and ex.titles|length > 1 else "Paper Coast" }}.m4a
+      01 {{ ex.titles[0] if ex and ex.titles else "Harbour Lights" }}.{{ music.format }}
+      02 {{ ex.titles[1] if ex and ex.titles|length > 1 else "Paper Coast" }}.{{ music.format }}
       …
       cover.jpg</pre>
         <span>The same album twice? Songs already in its folder are kept, and only missing ones are downloaded.</span>

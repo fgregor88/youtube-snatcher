@@ -92,6 +92,7 @@ templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
 playlists = playlists_mod.Playlists(DATA_DIR)
 music = music_mod.Music(DATA_DIR, playlists)
+music.may_auto = download_manager.auto_window_open  # new releases of bands you follow wait for the night window
 follows = follows_mod.Follows(DATA_DIR)
 autodl = autodl_mod.AutoDownloads(DATA_DIR)
 templates.env.globals["has_avatar"] = channel_meta.has_avatar
@@ -1287,12 +1288,20 @@ async def search_music(request: Request, q: str = ""):
     q = search_mod.clean_query(q)
     if not q:
         return JSONResponse({"error": "empty"}, status_code=400)
+    async def songs():
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(music.songs, q), SEARCH_TIMEOUT * 2)
+        except Exception:  # noqa: BLE001 - albums still show
+            return []
+    song_task = asyncio.create_task(songs())
     try:
         albums, source = await asyncio.wait_for(asyncio.to_thread(music.search, q), SEARCH_TIMEOUT * 2)
     except Exception:  # noqa: BLE001
+        song_task.cancel()
         return JSONResponse({"error": "youtube"}, status_code=502)
     resp = templates.TemplateResponse(request, "_music_albums.html", {
-        "albums": albums, "source": source, "search": q, "have": music.have(), "busy": music.busy()})
+        "albums": albums, "source": source, "search": q, "have": music.have(), "busy": music.busy(),
+        "songs": (await song_task)[:8]})
     resp.headers["X-Count"] = str(len(albums))
     resp.headers["Cache-Control"] = "no-store"  # the "In your music" marks change
     return resp
@@ -1324,7 +1333,8 @@ async def music_album_page(request: Request, aid: str):
         if not album:
             error = "Couldn't reach YouTube for this album right now."
     return templates.TemplateResponse(request, "album.html", {
-        "aid": aid, "album": album, "error": error, "place": _music_place(), "folder_ok": music.folder_ready()})
+        "aid": aid, "album": album, "error": error, "place": _music_place(), "folder_ok": music.folder_ready(),
+        "mixes": music.mix_list()})
 
 
 @app.post("/api/music/album/{aid}/download")
@@ -1348,7 +1358,7 @@ async def music_album_download(request: Request, aid: str):
 async def music_album_status(request: Request, pid: str):
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
-    return music.status(pid) or {"status": ""}
+    return (music.status(pid) if music_mod.job_id_ok(pid) else None) or {"status": ""}
 
 
 @app.get("/music/artist/{cid}", response_class=HTMLResponse)
@@ -1364,7 +1374,8 @@ async def music_artist_page(request: Request, cid: str):
     except Exception:  # noqa: BLE001 - show the page with "Try again"
         error = "Couldn't reach YouTube for this artist right now."
     return templates.TemplateResponse(request, "artist.html", {
-        "cid": cid, "artist": artist, "error": error, "have": music.have(), "busy": music.busy()})
+        "cid": cid, "artist": artist, "error": error, "have": music.have(), "busy": music.busy(),
+        "following": cid in music.follows, "auto_on": settings["auto_enabled"], "window": _window_label()})
 
 
 @app.get("/music/file/{pid}/{pos}")
@@ -1372,11 +1383,109 @@ async def music_file(request: Request, pid: str, pos: int):
     """One song of an album in your music, for the album player (streams, so seeking works)."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
-    path = (await asyncio.to_thread(music.files, pid)).get(pos) if music_mod.album_id_ok(pid) else None
+    path = (await asyncio.to_thread(music.files, pid)).get(pos) if music_mod.job_id_ok(pid) else None
     if not path:
         return JSONResponse({"error": "not found"}, status_code=404)
     return FileResponse(path, media_type="audio/mpeg" if path.suffix.lower() == ".mp3" else "audio/mp4",
                         headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/music/follow/{cid}")
+async def music_follow(request: Request, cid: str):
+    """Follow a band (its new releases download by themselves, overnight) or stop following it."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not music_mod.CHANNEL_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    body = await request.json()
+    if body.get("follow"):
+        try:
+            await asyncio.wait_for(asyncio.to_thread(music.follow, cid), PLAYLIST_TIMEOUT * 2)
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"error": "youtube"}, status_code=502)
+    else:
+        await asyncio.to_thread(music.unfollow, cid)
+    return {"following": cid in music.follows}
+
+
+@app.post("/music/unfollow/{cid}")
+async def music_unfollow_form(request: Request, cid: str):
+    """Stop following a band (from Settings › Music)."""
+    if not _logged_in(request):
+        return _login_redirect()
+    await asyncio.to_thread(music.unfollow, cid)
+    return RedirectResponse("/settings?" + urlencode({"msg": "Stopped following. Albums you have stay."}) + "#music", status_code=303)
+
+
+@app.post("/music/settings")
+async def music_settings(request: Request, format: str = Form("m4a")):
+    """Settings › Music: the sound format for new downloads."""
+    if not _logged_in(request):
+        return _login_redirect()
+    music.set_format(format)
+    label = "MP3" if music.format() == "mp3" else "M4A"
+    return RedirectResponse("/settings?" + urlencode({"msg": f"New music downloads as {label}."}) + "#music", status_code=303)
+
+
+@app.post("/api/music/song/{vid}/download")
+async def music_song_download(request: Request, vid: str):
+    """Download one song (from Search › Music › Songs) into Artist/Singles."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not music_mod.VIDEO_ID_RE.fullmatch(vid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    clean = lambda k: str(body.get(k) or "")[:200]  # noqa: E731
+    cover = clean("cover") if clean("cover").startswith("https://") else ""
+    job = await asyncio.to_thread(music.add_song, vid, clean("title"), clean("artist"), cover)
+    return {"status": job["status"], "key": job["playlist_id"]}
+
+
+@app.get("/music/mix/{mid}", response_class=HTMLResponse)
+async def music_mix_page(request: Request, mid: str):
+    """One of your own playlists: play it, reorder it, take songs out, rename or delete it."""
+    if not _logged_in(request):
+        return _login_redirect()
+    mix = await asyncio.to_thread(music.mix, mid)
+    if not mix:
+        return RedirectResponse("/library?tab=music", status_code=303)
+    return templates.TemplateResponse(request, "mix.html", {"mix": mix, "place": _music_place()})
+
+
+@app.post("/api/music/mix")
+async def music_mix_new(request: Request):
+    """A new playlist, optionally with songs of one album (or one single song) in it."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await request.json()
+    mid = await asyncio.to_thread(music.mix_create, str(body.get("name") or ""))
+    pid = str(body.get("pid") or "")
+    if music_mod.job_id_ok(pid):
+        positions = [int(p) for p in body.get("positions") or [] if str(p).isdigit()]
+        await asyncio.to_thread(music.mix_change, mid, "add", pid, positions)
+    return {"id": mid}
+
+
+@app.post("/api/music/mix/{mid}")
+async def music_mix_edit(request: Request, mid: str):
+    """add / remove / up / down / rename / delete."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await request.json()
+    pid = str(body.get("pid") or "")
+    if body.get("action") == "add" and not music_mod.job_id_ok(pid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        idx = int(body.get("idx", -1))
+    except (TypeError, ValueError):
+        idx = -1
+    positions = [int(p) for p in body.get("positions") or [] if str(p).isdigit()]
+    ok = await asyncio.to_thread(music.mix_change, mid, str(body.get("action") or ""), pid, positions, idx,
+                                 str(body.get("name") or ""))
+    return JSONResponse({"ok": ok}, status_code=200 if ok else 400)
 
 
 @app.get("/api/music/jobs")
@@ -1394,7 +1503,7 @@ async def music_album_action(request: Request, pid: str, action: str, back: str 
     if not _logged_in(request):
         return _login_redirect()
     done = {"cancel": music.cancel, "retry": music.retry, "forget": music.forget}.get(action)
-    ok = bool(done and music_mod.album_id_ok(pid) and await asyncio.to_thread(done, pid))
+    ok = bool(done and music_mod.job_id_ok(pid) and await asyncio.to_thread(done, pid))
     msg = {"cancel": "Album cancelled. Songs already in the Music folder stay there.",
            "retry": "Trying the album again.", "forget": "Taken off the list. No files were deleted."}.get(action, "")
     return RedirectResponse(_back_to(back, msg=msg) if ok else _back_to(back), status_code=303)
@@ -1405,7 +1514,7 @@ async def music_cover(request: Request, pid: str):
     """An album's cover: its cover.jpg in the Music folder (works without YouTube), else YouTube's picture."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
-    path, url = music.cover_file(pid) if music_mod.album_id_ok(pid) else (None, "")
+    path, url = music.cover_file(pid) if music_mod.job_id_ok(pid) else (None, "")
     if path:
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
     if url.startswith("https://"):
@@ -1422,6 +1531,7 @@ def _music_tab() -> dict:
     return {
         "music_count": len(albums),
         "music_groups": sorted(groups.items(), key=lambda g: g[0].casefold()),
+        "music_mixes": music.mix_list(),
         "music_artists": len(groups),
         "music_ok": music.folder_ready(),
         "music_where": _music_place(),
@@ -1441,6 +1551,8 @@ def _music_summary() -> dict:
         "artists": len({a["artist"] for a in albums}),
         "used": music.used(),
         "sample": sample,
+        "format": music.format(),
+        "following": music.following(),
     }
 
 
@@ -1726,6 +1838,10 @@ async def add_from_links(request: Request, links: str = Form(...)):
     for part in re.split(r"[\s,]+", links.strip())[:50]:
         if not part:
             continue
+        if vid := music_mod.song_from_link(part):
+            # A YouTube Music song: download it as a single song into Artist/Singles.
+            music.add_song(vid)
+            return RedirectResponse("/downloading?" + urlencode({"msg": "Downloading the song into your music."}), status_code=303)
         if aid := music_mod.album_from_link(part):
             # A YouTube Music album: open its album page (Download album is there).
             return RedirectResponse(f"/music/album/{aid}", status_code=303)
@@ -1811,6 +1927,7 @@ async def downloading_page(request: Request, msg: str = "", err: str = ""):
             "albums_now": [a for a in albums if a["status"] == "downloading"],
             "albums_waiting": [a for a in albums if a["status"] == "queued"],
             "albums_failed": [a for a in albums if a["status"] == "failed"],
+            "albums_auto_wait": not download_manager.auto_window_open() and any(a.get("auto") and a["status"] == "queued" for a in albums),
             "albums_finished": sorted((a for a in albums if a["status"] == "done" and (a.get("finished_at") or 0) >= midnight),
                                       key=lambda a: a.get("finished_at") or 0, reverse=True),
             "now": [j for j in active if j["status"] == "downloading"],

@@ -1,6 +1,32 @@
 {% extends "base.html" %}
 {% set section = "search" %}
 {% block title %}{{ artist.name if artist else "Artist" }} · YT Snatcher{% endblock %}
+
+{% block scripts %}
+{% if artist %}
+<script>
+(function () {
+  const b = document.getElementById('follow');
+  b.onclick = async () => {
+    const on = b.dataset.on !== '1';
+    if (!on && !confirm('Stop following? Albums you already have stay.')) return;
+    b.disabled = true;
+    try {
+      const r = await fetch('/api/music/follow/{{ cid }}', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({follow: on})});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw 0;
+      b.dataset.on = on ? '1' : '0';
+      b.className = 'btn ' + (on ? 'follow-on' : 'btn-primary');
+      b.innerHTML = on ? '<svg><use href="#i-check"/></svg>Following' : '<svg><use href="#i-music"/></svg>Follow new releases';
+      document.getElementById('follow-note').hidden = !on;
+      toast(on ? 'Following. New releases come by themselves.' : 'Not following any more.');
+    } catch { toast('Couldn’t reach YouTube. Try again.'); }
+    b.disabled = false;
+  };
+})();
+</script>
+{% endif %}
+{% endblock %}
 {% block usage %}data-usage="scroll"{% endblock %}
 {% block content %}
 <div class="artist-page">
@@ -13,9 +39,13 @@
     <div class="artist-avatar">{% if artist.avatar %}<img src="{{ artist.avatar }}" alt="" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}</div>
     <div class="artist-text">
       <h1>{{ artist.name }}</h1>
-      <div class="muted small">{{ artist.releases|length }} release{{ "s" if artist.releases|length != 1 }} on YouTube{% set mine = artist.releases|selectattr("id", "in", have)|list %}{% if mine %} · {{ mine|length }} in your music{% endif %}</div>
+      <div class="muted small artist-count">{{ artist.releases|length }} release{{ "s" if artist.releases|length != 1 }} on YouTube{% set mine = artist.releases|selectattr("id", "in", have)|list %}{% if mine %} · {{ mine|length }} in your music{% endif %}</div>
     </div>
+    <button type="button" class="btn {{ 'follow-on' if following else 'btn-primary' }}" id="follow" data-on="{{ 1 if following else 0 }}">
+      {% if following %}<svg><use href="#i-check"/></svg>Following{% else %}<svg><use href="#i-music"/></svg>Follow new releases{% endif %}
+    </button>
   </div>
+  <p class="muted small follow-note" id="follow-note" {% if not following %}hidden{% endif %}>⚡ New albums and singles download by themselves into your music{% if auto_on %}, {{ window }}{% else %} once Automatic downloads are on again in <a class="link" href="/settings#automation">Settings</a>{% endif %}. What's out already isn't downloaded.</p>
   {% if artist.releases %}
   <h2 class="section-title">Releases <span class="title-note">· albums, EPs and singles, newest first</span></h2>
   {% set albums = artist.releases %}{% set source = "artist" %}

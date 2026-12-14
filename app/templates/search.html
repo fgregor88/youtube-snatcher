@@ -186,5 +186,21 @@ document.addEventListener('submit', async e => {
     f.replaceWith(a); toast('Added to downloads'); window.watchDownloads?.();
   } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>'; toast('Couldn’t add the download'); }
 });
+
+// Search › Music › Songs: download one song into Artist › Singles.
+document.getElementById('search-music')?.addEventListener('click', async e => {
+  const b = e.target.closest('.song-dl');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const r = await fetch(`/api/music/song/${b.dataset.song}/download`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({title: b.dataset.title, artist: b.dataset.artist, cover: b.dataset.cover})});
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) throw 0;
+    b.outerHTML = '<span class="song-state"><span class="spinner"></span></span>';
+    toast('Downloading the song into your music');
+    window.watchDownloads?.();
+  } catch { b.disabled = false; toast('Couldn’t start the download'); }
+});
 </script>
 {% endblock %}

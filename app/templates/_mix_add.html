@@ -1,0 +1,44 @@
+{#- "Add to playlist" sheet: pick one of your playlists or make a new one. openMixAdd(pid, positions, label). -#}
+<dialog class="sheet mix-sheet" id="mix-sheet" aria-labelledby="mix-title">
+  <h3 id="mix-title">Add to playlist</h3>
+  <p class="muted small" id="mix-what"></p>
+  <div class="mix-choices">
+    {% for m in mixes %}<button type="button" class="btn mix-pick" data-mix="{{ m.id }}"><svg><use href="#i-music"/></svg><span>{{ m.name }}</span><span class="muted small">{{ m.count }} song{{ "s" if m.count != 1 }}</span></button>{% endfor %}
+  </div>
+  <form class="mix-new" id="mix-new">
+    <input type="text" id="mix-name" placeholder="New playlist name" maxlength="80" autocomplete="off">
+    <button class="btn-primary">Make it</button>
+  </form>
+  <div class="sheet-actions"><button type="button" class="btn" id="mix-close">Cancel</button></div>
+</dialog>
+<script>
+(function () {
+  const d = document.getElementById('mix-sheet');
+  let what = null;
+  window.openMixAdd = (pid, positions, label) => {
+    what = {pid, positions};
+    document.getElementById('mix-what').textContent = label;
+    d.showModal();
+  };
+  async function send(url, body, done) {
+    try {
+      const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw 0;
+      d.close();
+      toast(done);
+      setTimeout(() => location.reload(), 600);  // so the new playlist shows in this list next time
+    } catch { toast('Couldn’t save the playlist. Try again.'); }
+  }
+  d.querySelectorAll('.mix-pick').forEach(b => b.onclick = () =>
+    send(`/api/music/mix/${b.dataset.mix}`, {action: 'add', ...what}, `Added to ${b.querySelector('span').textContent}`));
+  document.getElementById('mix-new').onsubmit = e => {
+    e.preventDefault();
+    const name = document.getElementById('mix-name').value.trim();
+    if (!name) return document.getElementById('mix-name').focus();
+    send('/api/music/mix', {name, ...what}, `Made “${name}”`);
+  };
+  document.getElementById('mix-close').onclick = () => d.close();
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+})();
+</script>

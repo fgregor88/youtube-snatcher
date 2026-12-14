@@ -38,15 +38,18 @@
 {% macro album_row(a, n=none) %}
   <div class="job album-job" data-album="{{ a.playlist_id }}" data-status="{{ a.status }}">
     {% if n %}<span class="job-num">{{ n }}</span>{% endif %}
-    <a href="/music/album/{{ a.link }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
+    <a href="{{ a.href or '/library?tab=music' }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
     <div class="job-info">
-      <a href="/music/album/{{ a.link }}" class="job-title">♪ {{ a.title }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
-      {% if a.status == "downloading" %}
+      <a href="{{ a.href or '/library?tab=music' }}" class="job-title">♪ {{ a.title or "Song" }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
+      {% if a.status == "downloading" and a.kind == "song" %}
+      <div class="bar"><div style="width: 50%"></div></div>
+      <div class="job-sub status">{{ "Tags and cover" if a.step in ("cover", "tags") else "Audio" }}</div>
+      {% elif a.status == "downloading" %}
       {% set pct = (100 * ((a.current or 1) - 1) / a.total)|round|int if a.total else 0 %}
       <div class="bar"><div style="width: {{ pct }}%"></div></div>
       <div class="job-sub status">{% if a.cancel %}Stopping after this song…{% else %}Song {{ a.current or 1 }} of {{ a.total }} · {{ "Tags and cover" if a.step in ("cover", "tags") else "Audio" }}{% if a.failed_count %} · {{ a.failed_count }} couldn’t download{% endif %}{% endif %}</div>
       {% else %}
-      <div class="job-sub">Album · {{ a.total }} song{{ "s" if a.total != 1 }}{% if a.size_mb %} · about {{ a.size_mb }} MB{% endif %}</div>
+      <div class="job-sub">{% if a.kind == "song" %}Song{% else %}Album · {{ a.total }} song{{ "s" if a.total != 1 }}{% if a.size_mb %} · about {{ a.size_mb }} MB{% endif %}{% endif %}{% if a.auto %} · ⚡ new release{% endif %}{% if a.format == "mp3" %} · MP3{% endif %}</div>
       {% endif %}
     </div>
     <form method="post" action="/music/album/{{ a.playlist_id }}/cancel"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Cancel" aria-label="Cancel"><svg><use href="#i-x"/></svg></button></form>
@@ -64,6 +67,7 @@
 <section>
   <h2 class="section-title">Waiting list <span class="title-note">· next one starts by itself</span></h2>
   {% if night_wait %}<p class="muted small">⚡ {% if auto_off %}Automatic downloads are switched off in <a class="link" href="/settings#automation">Settings</a>, so they wait here.{% else %}Automatic downloads wait for tonight ({{ window }}). <a class="link" href="/settings#automation">Change</a>{% endif %}</p>{% endif %}
+  {% if albums_auto_wait %}<p class="muted small">⚡ New releases of bands you follow wait for {% if auto_off %}Automatic downloads to be switched on in <a class="link" href="/settings#automation">Settings</a>{% else %}tonight ({{ window }}){% endif %}.</p>{% endif %}
   {% if space_wait %}<p class="muted small">⚡ Automatic downloads wait until there's room under your <a class="link" href="/settings#storage">storage limit</a>.</p>{% endif %}
   <div class="jobs">{% for a in albums_waiting %}{{ album_row(a, loop.index) }}{% endfor %}{% for j in waiting %}{{ job_row(j, loop.index + albums_waiting|length) }}{% endfor %}</div>
 </section>
@@ -75,9 +79,9 @@
   <div class="jobs">
   {% for a in albums_failed %}
     <div class="job album-job">
-      <a href="/music/album/{{ a.link }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
+      <a href="{{ a.href or '/library?tab=music' }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
       <div class="job-info">
-        <a href="/music/album/{{ a.link }}" class="job-title">♪ {{ a.title }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
+        <a href="{{ a.href or '/library?tab=music' }}" class="job-title">♪ {{ a.title or "Song" }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
         <div class="job-sub error">{{ a.error or "The album couldn’t be downloaded." }}</div>
       </div>
       <form method="post" action="/music/album/{{ a.playlist_id }}/retry"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Try again" aria-label="Try again"><svg><use href="#i-refresh"/></svg></button></form>
@@ -105,10 +109,10 @@
   <div class="jobs">
   {% for a in albums_finished %}
     <div class="job album-job">
-      <a href="/music/album/{{ a.link }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
+      <a href="{{ a.href or '/library?tab=music' }}" class="job-thumb"><img class="job-cover" src="/music/cover/{{ a.playlist_id }}" alt="" onerror="this.hidden=true" referrerpolicy="no-referrer" loading="lazy"></a>
       <div class="job-info">
-        <a href="/music/album/{{ a.link }}" class="job-title">♪ {{ a.title }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
-        <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>In your music</span> · {{ a.done }} song{{ "s" if a.done != 1 }}{% if a.failed_count %} ({{ a.failed_count }} missing){% endif %} · {{ (a.size or 0)|size }} · Music › {{ (a.folder or "")|replace("/", " › ") }}</div>
+        <a href="{{ a.href or '/library?tab=music' }}" class="job-title">♪ {{ a.title or "Song" }}{% if a.artist %} · {{ a.artist }}{% endif %}</a>
+        <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>In your music</span> · {% if a.kind == "song" %}Song{% else %}{{ a.done }} song{{ "s" if a.done != 1 }}{% endif %}{% if a.failed_count %} ({{ a.failed_count }} missing){% endif %} · {{ (a.size or 0)|size }} · Music › {{ (a.folder or "")|replace("/", " › ") }}</div>
       </div>
       <a href="/library?tab=music" class="btn job-play" title="Open in My videos › Music" aria-label="Open in My videos, Music"><svg><use href="#i-music"/></svg><span class="hide-narrow">Open</span></a>
     </div>
