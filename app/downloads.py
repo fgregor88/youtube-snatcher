@@ -78,6 +78,7 @@ class DownloadManager:
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self.jobs: dict[str, dict] = {}
+        self._last_added = 0.0
         self._load()
         for n in range(MAX_WORKERS):
             threading.Thread(target=self._worker, args=(n,), daemon=True).start()
@@ -116,39 +117,66 @@ class DownloadManager:
 
     def add(self, video_id: str, title: str = "", channel: str = "", thumbnail: str = "") -> dict:
         with self._lock:
-            # Downloading it again takes it off the "Recently deleted" list.
-            gone = next((d for d in self.deleted if d["video_id"] == video_id), None)
-            if gone:
-                self.deleted.remove(gone)
-                self._save_deleted()
-            for job in self.jobs.values():
-                if job["video_id"] == video_id and job["status"] != "failed":
-                    return job
-            # Retry of a failed one: reuse the entry.
-            job = next((j for j in self.jobs.values() if j["video_id"] == video_id), None)
-            if job is None:
-                job = {"id": uuid.uuid4().hex[:12], "video_id": video_id, "added_at": time.time()}
-                self.jobs[job["id"]] = job
-            job.update(
-                title=title or job.get("title") or video_id,
-                channel=channel or job.get("channel", ""),
-                thumbnail=thumbnail or job.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
-                status="queued",
-                progress=0,
-                speed="",
-                eta="",
-                error="",
-                file="",
-                size=0,
-            )
-            if gone:
-                job["channel_id"] = job.get("channel_id") or gone.get("channel_id", "")
-                if gone.get("description") is not None and job.get("description") is None:
-                    job["description"] = gone["description"]
-                if gone.get("yt_category") is not None and job.get("yt_category") is None:
-                    job["yt_category"] = gone["yt_category"]
+            job = self._add_locked(video_id, title, channel, thumbnail)
             self._save()
         self._wake.set()
+        return job
+
+    def add_playlist(self, videos: list[dict], playlist: dict, keep: bool) -> list[dict]:
+        """Queue a playlist's videos in playlist order ("Download playlist").
+
+        videos: [{"id", "title", "channel", "thumbnail", "pos"}]. playlist: {"id", "title"}.
+        Videos that are already downloaded or waiting stay as they are, but still get the playlist
+        info (and are kept, if keep), so they show up in playlist order in the Library.
+        """
+        with self._lock:
+            jobs = []
+            for v in videos:
+                job = self._add_locked(v["id"], v.get("title", ""), v.get("channel", ""), v.get("thumbnail", ""))
+                job.update(playlist_id=playlist["id"], playlist_title=playlist.get("title", ""), playlist_pos=v.get("pos"))
+                if keep and not job.get("kept"):
+                    job["kept"] = True
+                    job["kept_at"] = time.time()
+                jobs.append(job)
+            self._save()
+        self._wake.set()
+        return jobs
+
+    def _add_locked(self, video_id: str, title: str, channel: str, thumbnail: str) -> dict:
+        # Downloading it again takes it off the "Recently deleted" list.
+        gone = next((d for d in self.deleted if d["video_id"] == video_id), None)
+        if gone:
+            self.deleted.remove(gone)
+            self._save_deleted()
+        for job in self.jobs.values():
+            if job["video_id"] == video_id and job["status"] != "failed":
+                return job
+        # Retry of a failed one: reuse the entry.
+        job = next((j for j in self.jobs.values() if j["video_id"] == video_id), None)
+        if job is None:
+            job = {"id": uuid.uuid4().hex[:12], "video_id": video_id}
+            self.jobs[job["id"]] = job
+        # Always a little later than the one before, so a whole playlist added at once
+        # still downloads in playlist order.
+        job["added_at"] = self._last_added = max(time.time(), self._last_added + 0.001)
+        job.update(
+            title=title or job.get("title") or video_id,
+            channel=channel or job.get("channel", ""),
+            thumbnail=thumbnail or job.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+            status="queued",
+            progress=0,
+            speed="",
+            eta="",
+            error="",
+            file="",
+            size=0,
+        )
+        if gone:
+            job["channel_id"] = job.get("channel_id") or gone.get("channel_id", "")
+            if gone.get("description") is not None and job.get("description") is None:
+                job["description"] = gone["description"]
+            if gone.get("yt_category") is not None and job.get("yt_category") is None:
+                job["yt_category"] = gone["yt_category"]
         return job
 
     def list(self) -> list[dict]:
