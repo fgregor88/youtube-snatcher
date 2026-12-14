@@ -143,6 +143,23 @@
   if (!card) return;
   const preview = card.dataset.preview === '1';
   card.addEventListener('click', async e => {
+    const a = e.target.closest('[data-review-auto]');
+    if (a) {  // "Turn it off" on the Auto-download line: only that line changes, the review stays
+      a.disabled = true;
+      let msg = 'Preview: nothing was changed.';
+      if (preview) { a.disabled = false; toast(msg); return; }
+      {
+        try {
+          const r = await fetch('/api/review', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({action: a.dataset.reviewAuto})});
+          msg = r.ok ? (await r.json()).msg : 'Couldn’t change it. Try again.';
+          if (!r.ok) a.disabled = false;
+        } catch { msg = 'Couldn’t change it. Try again.'; a.disabled = false; }
+      }
+      if (a.disabled) a.textContent = 'Turned off ✓';
+      toast(msg);
+      return;
+    }
     const b = e.target.closest('[data-review]');
     if (!b) return;
     const action = b.dataset.review;

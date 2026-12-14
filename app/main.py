@@ -580,6 +580,8 @@ async def channel_page(request: Request, cid: str, msg: str = ""):
             "subscribed": bool(subscribed),
             "favourite": favourites.has(cid),
             "auto": _auto_state(cid),
+            "auto_choices": {"min": autodl_mod.MIN_CHOICES, "max": autodl_mod.MAX_CHOICES, "per_day": autodl_mod.PER_DAY_CHOICES},
+            "cat_paths": categories.all_paths(),
             "types": video_types.all(),
             "channel_type": video_types.of_channel(cid),
             "msg": msg,
@@ -839,7 +841,7 @@ async def _follow_loop():
     """Check followed playlists every few hours, one at a time, in the background."""
     await asyncio.sleep(60)  # let the app start up first
     while True:
-        for pid in follows.due():
+        for pid in follows.due() if settings["auto_enabled"] else []:  # Automation main switch off: nothing new
             try:
                 await asyncio.wait_for(asyncio.to_thread(_check_followed, pid), PLAYLIST_TIMEOUT * 3)
             except Exception:  # noqa: BLE001
@@ -883,21 +885,35 @@ def _auto_details(vid: str) -> dict | None:
         return None
 
 
+def _cat_label(cat_id: str) -> str:
+    """Guitar › Lessons, or "" when the category is gone."""
+    if not cat_id or not categories.get(cat_id):
+        return ""
+    return " › ".join(p["name"] for p in categories.path(cat_id))
+
+
+def _needs_tick(cid: str, rules: dict) -> bool:
+    """Fun and Unproductive channels need the extra tick ("I know this is a Fun channel")."""
+    return video_types.of_channel(cid)["id"] in autodl_mod.TICK_TYPES and not rules.get("tick")
+
+
 def _auto_round() -> int:
-    """One pass over the channels with Auto-download. Returns how many videos were queued."""
-    if not autodl.ids():
+    """One pass over the channels with Auto-download. Returns how many videos were queued.
+    Videos are picked here at any time of day; downloads.py runs them in the night window."""
+    if not autodl.ids() or not settings["auto_enabled"]:
         return 0
     jobs = download_manager.list()
     have = {j["video_id"] for j in jobs if j["status"] != "failed"}
     have |= {d["video_id"] for d in download_manager.recently_deleted()}  # deleted on purpose: not again
     day = _today()
-    total_left = autodl_mod.TOTAL_DAY - autodl.queued_on(day)
+    pile_up = int(settings["auto_pile_up"])
+    total_left = int(settings["auto_total_day"]) - autodl.queued_on(day)
     # Pile-up brake first, so a paused channel shows as paused even on a quiet day.
     for cid in autodl.ids():
         c = autodl.get(cid) or {}
-        if not c.get("paused_at") and len(autodl_mod.unopened_auto(jobs, cid, c.get("brake_from") or 0)) >= autodl_mod.PILE_UP:
+        if not c.get("paused_at") and len(autodl_mod.unopened_auto(jobs, cid, c.get("brake_from") or 0)) >= pile_up:
             autodl.pause(cid)
-            log.info("Auto-download paused for %s: %d unopened", cid, autodl_mod.PILE_UP)
+            log.info("Auto-download paused for %s: %d unopened", cid, pile_up)
     # Storage limit close: nothing new comes until there's room again (nothing is deleted to make room).
     if download_manager.space_state()["near"]:
         log.info("Auto-download waiting: storage limit nearly reached")
@@ -905,6 +921,8 @@ def _auto_round() -> int:
     # Everything allowed, newest first across all channels.
     pool = []
     for cid in autodl.ids():
+        if _needs_tick(cid, autodl.rules(cid)):
+            continue  # became a Fun channel after switching on: waits for the tick
         for v in autodl.candidates(cid, _auto_latest(cid), have):
             pool.append((v.get("published") or "", cid, v))
     pool.sort(key=lambda x: x[0], reverse=True)
@@ -913,17 +931,21 @@ def _auto_round() -> int:
         if total_left <= 0:
             break
         c = autodl.get(cid)
-        if not c or c.get("paused_at") or autodl.queued_on(day, cid) >= autodl_mod.PER_CHANNEL_DAY:
+        rules = autodl.rules(cid)
+        if not c or c.get("paused_at") or autodl.queued_on(day, cid) >= rules["per_day"]:
             continue  # waits for tomorrow
         info = _auto_details(v["id"])
-        verdict = "later" if info is None else autodl_mod.length_verdict(info)
+        verdict = "later" if info is None else autodl_mod.length_verdict(info, rules)
         if verdict == "ok":
             if not c.get("title") and v.get("channel"):
                 c["title"] = v["channel"]
-            download_manager.add_auto(v, cid)
+            cat = rules["dest"] if categories.get(rules["dest"]) else ""
+            job = download_manager.add_auto(v, cid, keep=bool(cat), max_height=720 if rules["q720"] else 0)
+            if cat:
+                categories.file_many([job["video_id"]], cat)
             total_left -= 1
             queued += 1
-            if len(autodl_mod.unopened_auto(download_manager.list(), cid, c.get("brake_from") or 0)) >= autodl_mod.PILE_UP:
+            if len(autodl_mod.unopened_auto(download_manager.list(), cid, c.get("brake_from") or 0)) >= pile_up:
                 autodl.pause(cid)
         autodl.decide(cid, v["id"], verdict, day)
         time.sleep(1)  # be gentle with YouTube
@@ -943,14 +965,68 @@ async def _auto_loop():
         await asyncio.sleep(AUTO_LOOP_SECONDS)
 
 
+def _window_label() -> str:
+    """When automatic downloads run: "01:00–06:00" or "right away"."""
+    if not settings["auto_window"]:
+        return "right away"
+    return f"{settings['auto_window_start']}–{settings['auto_window_end']}"
+
+
+def _auto_came(cid: str | None, since: float) -> tuple[int, int]:
+    """Automatic downloads queued since a time, and how many of them you opened (started,
+    finished or moved to your Library)."""
+    by_vid = {j["video_id"]: j for j in download_manager.list()}
+    came = opened = 0
+    for e in autodl.log_since(since, cid):
+        came += 1
+        j = by_vid.get(e["vid"])
+        if j and (j.get("watched") or j.get("position") or (j.get("kept") and not autodl.rules(e["cid"])["dest"])):
+            opened += 1
+    return came, opened
+
+
+def _auto_hold() -> dict:
+    """Mindful use: automatic videos you haven't opened yet stay out of sight during bedtime
+    (they show up when it ends), and in Strict mode while their type isn't allowed (past its
+    budget or the overall one). Returns a test for a job and a short reason."""
+    now = reminders._now()
+    bed = reminders._bed_now(now)
+    over: set = set()
+    allowed: set = set()
+    strict = reminders.strictness(now) == "strict"
+    if strict:
+        over = {b["what"] for b in _budget_status()["budgets"] if b["over"]}
+        allowed = {t["id"] for t in _allowed_types()}
+
+    def hidden(j: dict) -> bool:
+        if not j.get("auto") or j.get("kept") or j.get("watched") or j.get("position"):
+            return False
+        if bed:
+            return True
+        if strict and over:
+            tid = _job_type(j)["id"]
+            return tid not in allowed and ("total" in over or "type:" + tid in over)
+        return False
+
+    reason = f"after bedtime ({settings['bedtime_end']})" if bed else "when your budget resets" if strict and over else ""
+    return {"hidden": hidden, "reason": reason}
+
+
 def _auto_state(cid: str) -> dict:
+    rules = autodl.rules(cid)
+    t = video_types.of_channel(cid)
+    base = {"rules": rules, "length": autodl_mod.length_label(rules), "dest_label": _cat_label(rules["dest"]),
+            "type": t, "tick_needed": t["id"] in autodl_mod.TICK_TYPES, "window": _window_label(),
+            "master_off": not settings["auto_enabled"]}
     c = autodl.get(cid)
     if not c:
-        return {"on": False}
+        return {**base, "on": False}
     jobs = download_manager.list()
     return {
+        **base,
         "on": True,
         "paused": bool(c.get("paused_at")),
+        "waits_tick": _needs_tick(cid, rules),
         "since": _local_time(c["on_at"]),
         "today": autodl.queued_on(_today(), cid),
         "unopened": len(autodl_mod.unopened_auto(jobs, cid)),
@@ -960,51 +1036,167 @@ def _auto_state(cid: str) -> dict:
 
 @app.post("/api/auto/{cid}")
 async def auto_switch(request: Request, cid: str):
-    """Auto-download for one channel. Body: {"action": "on" | "off" | "resume"}."""
+    """Auto-download for one channel. Body: {"action": "on" | "off" | "resume" | "save" | "forget",
+    "rules": {...}} ("save" stores the rules and switches on or off with "on": true/false)."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     if not CHANNEL_ID_RE.fullmatch(cid):
         return JSONResponse({"error": "bad id"}, status_code=400)
     body = await _json_body(request)
     action = body.get("action")
+    title = str(body.get("title") or "")[:200] or next((c["title"] for c in channel_store.all() if c["id"] == cid), "") \
+        or autodl.known().get(cid, "")
+    if action == "save":
+        rules = body.get("rules") if isinstance(body.get("rules"), dict) else {}
+        if rules.get("dest") and not categories.get(str(rules["dest"])):
+            return JSONResponse({"error": "That Library category doesn't exist any more."}, status_code=400)
+        if body.get("on") and video_types.of_channel(cid)["id"] in autodl_mod.TICK_TYPES \
+                and not autodl_mod.clean_rules(rules, autodl.rules(cid))["tick"]:
+            t = video_types.of_channel(cid)
+            return JSONResponse({"error": "tick", "msg": f"This is a {t['name']} channel: tick “I know” first."}, status_code=409)
+        if body.get("on") or cid in autodl.known():  # rules of a channel that never had it on aren't kept
+            await asyncio.to_thread(autodl.set_rules, cid, rules, title)
+        action = "on" if body.get("on") else "off"
     if action == "on":
-        title = str(body.get("title") or "")[:200] or next((c["title"] for c in channel_store.all() if c["id"] == cid), "")
+        if _needs_tick(cid, autodl.rules(cid)):
+            t = video_types.of_channel(cid)
+            return JSONResponse({"error": "tick", "msg": f"This is a {t['name']} channel. Open its ⚡ panel and tick “I know” to switch it on."}, status_code=409)
         await asyncio.to_thread(autodl.turn_on, cid, title)
     elif action == "off":
         await asyncio.to_thread(autodl.turn_off, cid)
     elif action == "resume":
         await asyncio.to_thread(autodl.resume, cid)
+    elif action == "forget":
+        await asyncio.to_thread(autodl.forget, cid)
     else:
         return JSONResponse({"error": "bad action"}, status_code=400)
     return _auto_state(cid)
 
 
+# Rough file sizes per hour of video, for the forecast (1080p about 1–1.5 GB, 720p about 0.5–0.8 GB).
+GB_PER_HOUR = {360: 0.25, 480: 0.4, 720: 0.65, 1080: 1.25, 1440: 2.5, 2160: 5.0}
+GB_BYTES = 1024 ** 3
+FORECAST_GUESS_PER_WEEK = 3  # uploads a week for a channel we know nothing about yet
+
+
+def _auto_forecast() -> dict:
+    """About how many GB a week the Auto-download rules add, from each channel's recent uploads
+    (capped by its per-day rule and the daily total) and the size of what it brought before
+    (or a guess from its length rule and the quality). Followed playlists are left out: they
+    rarely add more than a part or two a week."""
+    now = time.time()
+    jobs = download_manager.list()
+    height = int(settings["max_height"])
+    rows, total_videos = [], 0.0
+    for cid in autodl.ids():
+        c = autodl.get(cid) or {}
+        if c.get("paused_at"):
+            continue
+        rules = autodl.rules(cid)
+        latest = _feed["per_channel"].get(cid) or _auto_rss.get(cid, (0, []))[1]
+        recent = [v for v in latest if not v.get("is_short") and now - autodl_mod.published_ts(v.get("published", "")) < 28 * 86400]
+        per_week = len(recent) / 4 if latest else FORECAST_GUESS_PER_WEEK
+        per_week = min(per_week, rules["per_day"] * 7)
+        sizes = [j["size"] for j in jobs if j.get("auto") == cid and j.get("size")]
+        if sizes:
+            each = sum(sizes) / len(sizes)
+        else:
+            mins = min(max(20, rules["min"]), rules["max"] or 120)
+            h = min(height, 720) if rules["q720"] else height
+            each = mins / 60 * GB_PER_HOUR.get(h, 1.25) * GB_BYTES
+        rows.append({"cid": cid, "per_week": per_week, "each": each, "kept": bool(rules["dest"])})
+        total_videos += per_week
+    cap = int(settings["auto_total_day"]) * 7
+    scale = cap / total_videos if total_videos > cap else 1
+    gb = sum(r["per_week"] * r["each"] for r in rows) * scale
+    kept = sum(r["per_week"] * r["each"] for r in rows if r["kept"]) * scale
+    return {"bytes": gb, "kept": kept, "videos": round(total_videos * scale), "label": _forecast_label(gb)}
+
+
+
+def _forecast_label(n: float) -> str:
+    gb = n / GB_BYTES
+    if gb < 0.05:
+        return ""
+    return f"about {gb:.1f} GB" if gb < 10 else f"about {round(gb)} GB"
+
+
 def _automation_summary() -> dict:
-    """For Settings: which channels download by themselves, and how many favourites don't yet."""
+    """For Settings › Automation: every channel that has (or had) Auto-download, with its rules,
+    the followed playlists, the favourites shortcut and the forecast."""
     names = {c["id"]: c["title"] for c in channel_store.all()}
-    rows = sorted(({"cid": cid, "title": (autodl.get(cid) or {}).get("title") or names.get(cid) or cid,
-                    "paused": bool((autodl.get(cid) or {}).get("paused_at"))} for cid in autodl.ids()),
-                  key=lambda r: r["title"].lower())
+    month_ago = time.time() - 30 * 86400
+    rows = []
+    for cid, title in autodl.known().items():
+        c = autodl.get(cid)
+        rules = autodl.rules(cid)
+        came, opened = _auto_came(cid, month_ago)
+        bits = [autodl_mod.length_label(rules), f"{rules['per_day']}/day"]
+        if rules["q720"]:
+            bits.append("720p")
+        rows.append({"cid": cid, "title": title or names.get(cid) or cid, "on": bool(c),
+                     "paused": bool(c and c.get("paused_at")), "waits_tick": bool(c) and _needs_tick(cid, rules),
+                     "rules": " · ".join(bits), "dest": _cat_label(rules["dest"]), "came": came, "opened": opened,
+                     "unopened": len(autodl_mod.unopened_auto(download_manager.list(), cid, (c or {}).get("brake_from") or 0)) if c else 0})
+    rows.sort(key=lambda r: (not r["on"], r["title"].lower()))
     favs = [cid for cid in favourites.ids() if cid in names]
-    return {"rows": rows, "favs": len(favs), "favs_off": sum(1 for cid in favs if not autodl.get(cid)),
-            "favs_on": sum(1 for cid in favs if autodl.get(cid)), "today": autodl.queued_on(_today()),
-            "space_wait": download_manager.space_state()["near"],
-            "per_channel": autodl_mod.PER_CHANNEL_DAY, "total": autodl_mod.TOTAL_DAY, "pile_up": autodl_mod.PILE_UP}
+    fun_favs = [cid for cid in favs if not autodl.get(cid) and _needs_tick(cid, autodl.rules(cid))]
+    playlists_rows = []
+    for pid, f in sorted(follows.items.items(), key=lambda x: (x[1].get("title") or "").lower()):
+        cat = categories.for_playlist(pid) if f.get("keep") else None
+        playlists_rows.append({"pid": pid, "title": f.get("title") or pid, "channel": f.get("channel") or "",
+                               "checked": f.get("checked_at") or 0, "error": bool(f.get("error")),
+                               "dest": (_cat_label(cat["id"]) or "Library") if f.get("keep") else "",
+                               "new": len(f.get("new") or [])})
+    return {"rows": rows, "on_count": sum(1 for r in rows if r["on"]), "playlists": playlists_rows,
+            "favs": len(favs), "favs_off": sum(1 for cid in favs if not autodl.get(cid)),
+            "favs_on": sum(1 for cid in favs if autodl.get(cid)), "fun_favs": len(fun_favs),
+            "today": autodl.queued_on(_today()), "space_wait": download_manager.space_state()["near"],
+            "window": _window_label(), "window_open": download_manager.auto_window_open(),
+            "forecast": _auto_forecast(),
+            "waiting": sum(1 for j in download_manager.list() if j.get("auto") and j["status"] == "queued")}
+
+
+@app.post("/automation/settings")
+async def automation_settings(
+    request: Request, auto_enabled: str = Form(""), auto_window: str = Form(""),
+    auto_window_start: str = Form("01:00"), auto_window_end: str = Form("06:00"),
+    auto_total_day: str = Form("6"), auto_pile_up: str = Form("5"),
+):
+    """The top of Settings › Automation: the main switch, the night window and the overall limits."""
+    if not _logged_in(request):
+        return _login_redirect()
+    cur = settings.all()
+    start = auto_window_start if reminders_mod.parse_hhmm(auto_window_start) is not None else cur["auto_window_start"]
+    end = auto_window_end if reminders_mod.parse_hhmm(auto_window_end) is not None else cur["auto_window_end"]
+    settings.update({
+        "auto_enabled": auto_enabled == "on",
+        "auto_window": auto_window == "on",
+        "auto_window_start": start,
+        "auto_window_end": end,
+        "auto_total_day": _pick(auto_total_day, settings_mod.AUTO_TOTAL_CHOICES, cur["auto_total_day"]),
+        "auto_pile_up": _pick(auto_pile_up, settings_mod.AUTO_PILE_UP_CHOICES, cur["auto_pile_up"]),
+    })
+    return RedirectResponse("/settings?" + urlencode({"msg": "Automation saved."}) + "#automation", status_code=303)
 
 
 @app.post("/automation/favourites")
 async def auto_favourites(request: Request, on: str = Form("1")):
-    """Turn Auto-download on (or off) for every favourite channel at once."""
+    """Turn Auto-download on (or off) for every favourite channel at once. Fun and Unproductive
+    channels are left out: they need their own tick on the channel page."""
     if not _logged_in(request):
         return _login_redirect()
     names = {c["id"]: c["title"] for c in channel_store.all()}
     favs = [cid for cid in favourites.ids() if cid in names]
     if on == "1":
-        fresh = [cid for cid in favs if not autodl.get(cid)]
+        fresh = [cid for cid in favs if not autodl.get(cid) and not _needs_tick(cid, autodl.rules(cid))]
+        skipped = sum(1 for cid in favs if not autodl.get(cid) and _needs_tick(cid, autodl.rules(cid)))
         for cid in fresh:
             await asyncio.to_thread(autodl.turn_on, cid, names[cid])
         msg = f"Auto-download is on for {len(fresh)} more favourite channel{'s' if len(fresh) != 1 else ''}." if fresh \
-            else "All your favourites already have Auto-download on."
+            else "All your favourites already have Auto-download on." if not skipped else ""
+        if skipped:
+            msg += (" " if msg else "") + f"{skipped} Fun or Unproductive channel{'s were' if skipped != 1 else ' was'} left out: switch {'those' if skipped != 1 else 'it'} on from the channel page, with the extra tick."
     else:
         gone = [cid for cid in autodl.ids() if cid in favs]
         for cid in gone:
@@ -1312,6 +1504,21 @@ def _ago(ts: float) -> str:
 
 
 templates.env.filters["ago"] = _ago
+
+
+def _ago_short(ts: float) -> str:
+    """just now, 12 min ago, 2 h ago, 3 days ago."""
+    secs = time.time() - (ts or 0)
+    if secs < 120:
+        return "just now"
+    if secs < 3600:
+        return f"{int(secs // 60)} min ago"
+    if secs < 86400:
+        return f"{int(secs // 3600)} h ago"
+    return _ago(ts)
+
+
+templates.env.filters["ago_short"] = _ago_short
 templates.env.globals["day_labels"] = lambda options: {o: f"{o} day{'s' if o != 1 else ''}" for o in options}
 templates.env.globals["gb_labels"] = lambda options: {o: f"{o // 1000} TB" if o >= 1000 and o % 1000 == 0 else f"{o / 1000:g} TB" if o >= 1000 else f"{o} GB" for o in options}
 
@@ -1435,6 +1642,9 @@ async def downloading_page(request: Request, msg: str = "", err: str = ""):
             "finished": [j for j in jobs if j["status"] == "done" and (j.get("finished_at") or 0) >= midnight],
             "disk": download_manager.disk_usage(),
             "space_wait": download_manager.space_state()["near"] and any(j.get("auto") and j["status"] == "queued" for j in active),
+            "night_wait": not download_manager.auto_window_open() and any(j.get("auto") and j["status"] == "queued" for j in active),
+            "auto_off": not settings["auto_enabled"],
+            "window": _window_label(),
             "msg": msg,
             "err": err,
         },
@@ -1473,6 +1683,13 @@ async def downloads_page(
     deleted = download_manager.recently_deleted()
     cleaned_since = [d for d in deleted if d.get("reason") in ("auto", "space") and d.get("deleted_at", 0) > seen_before]
     disk = download_manager.disk_usage()
+    # Bedtime and Strict: unopened automatic videos wait out of sight (see _auto_hold).
+    hold = _auto_hold() if autodl.known() else {"hidden": lambda j: False, "reason": ""}
+    held = [j for j in watch_once if hold["hidden"](j)]
+    if held:
+        held_ids = {j["id"] for j in held}
+        watch_once = [j for j in watch_once if j["id"] not in held_ids]
+        leaving = [j for j in leaving if j["id"] not in held_ids]
     # "Arrived for you": a small, finite row of automatic downloads from the last day, not yet opened.
     arrived = sorted((j for j in watch_once if j.get("auto") and not j.get("watched") and not j.get("position")
                       and now - (j.get("finished_at") or 0) < autodl_mod.ARRIVED_HOURS * 3600),
@@ -1507,9 +1724,12 @@ async def downloads_page(
             "deleted": deleted,
             "arrived": arrived,
             "auto_paused": auto_paused,
+            "auto_held": len(held),
+            "auto_held_reason": hold["reason"],
+            "auto_forecast": _auto_forecast()["label"] if autodl.ids() else "",
             "cleaned_since": cleaned_since,
             "used_keep": sum(j.get("size") or 0 for j in kept),
-            "used_watch": sum(j.get("size") or 0 for j in watch_once),
+            "used_watch": sum(j.get("size") or 0 for j in done if not j.get("kept")),
             "used": sum(j.get("size") or 0 for j in done),
             "disk": disk,
             "new_ids": new_ids,
@@ -1934,6 +2154,9 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "budget_week": settings_mod.BUDGET_WEEK_CHOICES,
             "goal_day": settings_mod.GOAL_DAY_CHOICES,
             "goal_week": settings_mod.GOAL_WEEK_CHOICES,
+            "auto_total_day": settings_mod.AUTO_TOTAL_CHOICES,
+            "auto_pile_up": settings_mod.AUTO_PILE_UP_CHOICES,
+            "hours": [f"{h:02d}:00" for h in range(24)],
         },
         "status": _budget_status(),
         "auto": _automation_summary(),
@@ -2522,7 +2745,30 @@ def _weekly_review(preview: bool = False) -> dict | None:
         "bed_off": off, "bed_nights": nights, "bed_enabled": settings["bedtime_enabled"],
         "top": top, "back": 0 if so_far else 1,
         "suggestion": _suggestion(s, nights - off),
+        "auto": _review_auto(dates),
     }
+
+
+def _review_auto(dates: list) -> dict | None:
+    """Weekly review line: "Auto-downloaded 14, watched 5", and the channel whose automatic
+    videos you watched least (at least 3 came, under a quarter opened), with a one-tap Turn off."""
+    days = {d.isoformat() for d in dates}
+    entries = [e for e in autodl.log if e["day"] in days]
+    if not entries:
+        return None
+    by_vid = {j["video_id"]: j for j in download_manager.list()}
+    per: dict[str, list[int]] = {}
+    for e in entries:
+        j = by_vid.get(e["vid"])
+        opened = bool(j and (j.get("watched") or j.get("position") or (j.get("kept") and not autodl.rules(e["cid"])["dest"])))
+        per.setdefault(e["cid"], [0, 0])
+        per[e["cid"]][0] += 1
+        per[e["cid"]][1] += opened
+    worst = None
+    for cid, (came, opened) in per.items():
+        if autodl.get(cid) and came >= 3 and opened / came < 0.25 and (worst is None or opened / came < worst["opened"] / worst["came"]):
+            worst = {"cid": cid, "title": autodl.known().get(cid) or "A channel", "came": came, "opened": opened}
+    return {"came": len(entries), "opened": sum(o for _, o in per.values()), "worst": worst}
 
 
 def _review_goal_rows(dates: list, per_day: list) -> list[dict]:
@@ -2569,6 +2815,10 @@ async def review_action(request: Request):
         elif action == "fav_view":
             favourites.set_view(True)
         msg += " You can change it any time in Settings."
+    elif action.startswith("auto_off:") and CHANNEL_ID_RE.fullmatch(action[9:]):
+        await asyncio.to_thread(autodl.turn_off, action[9:])
+        msg = "Auto-download is off for that channel. What's downloaded stays."
+        return {"ok": True, "msg": msg}  # the rest of the review stays open
     elif action == "keep":
         msg = "Keeping things as they are."
     if re.fullmatch(r"\d{4}-\d\d-\d\d", week):

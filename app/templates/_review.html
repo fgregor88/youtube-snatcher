@@ -27,6 +27,11 @@
     {% if r.worth.up or r.worth.down %}
     <li><span class="review-ico">👍</span><span>Worth it?</span><b>{{ r.worth.up }} yes · {{ r.worth.down }} meh{% if r.worth.meh %} · most meh: {{ r.worth.meh[0].name }}{% endif %}</b></li>
     {% endif %}
+    {% if r.auto %}
+    <li class="review-auto"><span class="review-ico">⚡</span><span>Auto-downloaded</span><b>{{ r.auto.came }} came · {{ r.auto.opened }} watched</b>
+      {% if r.auto.worst %}<span class="review-auto-worst">{{ r.auto.worst.title }}: {{ r.auto.worst.opened }} of {{ r.auto.worst.came }} watched. <button type="button" class="chip-btn" data-review-auto="auto_off:{{ r.auto.worst.cid }}">Turn it off</button></span>{% endif %}
+    </li>
+    {% endif %}
     {% if r.top %}
     <li><span class="review-ico">📺</span><span>Most watched</span><b>{% if r.top.real %}<a href="/channel/{{ r.top.cid }}">{{ r.top.name }}</a>{% else %}{{ r.top.name }}{% endif %} · {{ r.top.secs|dur }}</b></li>
     {% endif %}

@@ -27,7 +27,7 @@
       <div class="bar"><div style="width: {{ j.progress or 0 }}%"></div></div>
       <div class="job-sub status">{{ j.progress or 0 }}%{% if j.speed %} · {{ j.speed }}{% endif %}{% if j.eta %} · {{ j.eta }} left{% endif %}</div>
       {% else %}
-      <div class="job-sub">{{ j.channel }}{% if j.channel and j.duration %} · {% endif %}{{ j.duration or "" }}</div>
+      <div class="job-sub">{{ j.channel }}{% if j.channel and j.duration %} · {% endif %}{{ j.duration or "" }}{% if j.auto and j.status == "queued" %} · ⚡ automatic{% endif %}</div>
       {% endif %}
     </div>
     <form method="post" action="/downloads/{{ j.id }}/delete"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Cancel" aria-label="Cancel"><svg><use href="#i-x"/></svg></button></form>
@@ -44,6 +44,7 @@
 {% if waiting %}
 <section>
   <h2 class="section-title">Waiting list <span class="title-note">· next one starts by itself</span></h2>
+  {% if night_wait %}<p class="muted small">⚡ {% if auto_off %}Automatic downloads are switched off in <a class="link" href="/settings#automation">Settings</a>, so they wait here.{% else %}Automatic downloads wait for tonight ({{ window }}). <a class="link" href="/settings#automation">Change</a>{% endif %}</p>{% endif %}
   {% if space_wait %}<p class="muted small">⚡ Automatic downloads wait until there's room under your <a class="link" href="/settings#storage">storage limit</a>.</p>{% endif %}
   <div class="jobs">{% for j in waiting %}{{ job_row(j, loop.index) }}{% endfor %}</div>
 </section>

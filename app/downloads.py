@@ -7,7 +7,9 @@ import shutil
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yt_dlp
 
@@ -28,6 +30,15 @@ SPACE_NEAR = 5 * GB
 SPACE_WARN_MIN = 10 * GB
 SPACE_WARN_SHARE = 0.05
 SPACE_IN_USE = 3600  # a video played this recently is left alone (it may be playing right now)
+
+
+def _hhmm(value) -> int | None:
+    """'01:00' -> minutes after midnight, or None."""
+    try:
+        h, m = (int(x) for x in str(value).strip().split(":")[:2])
+    except (TypeError, ValueError):
+        return None
+    return h * 60 + m if 0 <= h < 24 and 0 <= m < 60 else None
 
 
 def format_for(max_height: int) -> str:
@@ -169,11 +180,17 @@ class DownloadManager:
         self._wake.set()
         return jobs
 
-    def add_auto(self, video: dict, channel_id: str) -> dict:
-        """Queue a video that a channel's Auto-download picked. It lands in Watch once."""
+    def add_auto(self, video: dict, channel_id: str, keep: bool = False, max_height: int = 0) -> dict:
+        """Queue a video that a channel's Auto-download picked. It lands in Watch once, or is kept
+        (main.py files it in the channel's Library category). max_height: smaller files (720p)."""
         with self._lock:
             job = self._add_locked(video["id"], video.get("title", ""), video.get("channel", ""), video.get("thumbnail", ""))
             job.update(auto=channel_id, auto_at=time.time(), channel_id=job.get("channel_id") or channel_id)
+            if max_height:
+                job["max_height"] = max_height
+            if keep and not job.get("kept"):
+                job["kept"] = True
+                job["kept_at"] = time.time()
             self._save()
         self._wake.set()
         return job
@@ -607,14 +624,35 @@ class DownloadManager:
     def _next_job(self) -> dict | None:
         with self._lock:
             queued = [j for j in self.jobs.values() if j["status"] == "queued"]
-            if queued and any(j.get("auto") for j in queued) and self._space_locked()["near"]:
-                queued = [j for j in queued if not j.get("auto")]  # automatic ones wait for space
+            if queued and any(j.get("auto") for j in queued) and (self._space_locked()["near"] or not self.auto_window_open()):
+                queued = [j for j in queued if not j.get("auto")]  # automatic ones wait for space and for the night
             if not queued:
                 return None
             job = min(queued, key=lambda j: j["added_at"])
             job["status"] = "downloading"
             self._save()
             return job
+
+    def auto_window_open(self, now: float | None = None) -> bool:
+        """May automatic downloads run right now? Only inside the night window (when it's on),
+        and never while Automatic downloads are switched off in Settings."""
+        if self.settings is None:
+            return True
+        if not self._setting("auto_enabled", True):
+            return False
+        if not self._setting("auto_window", True):
+            return True
+        start = _hhmm(self._setting("auto_window_start", "01:00"))
+        end = _hhmm(self._setting("auto_window_end", "06:00"))
+        if start is None or end is None or start == end:
+            return True
+        try:
+            tz = ZoneInfo(self._setting("timezone", "UTC"))
+        except Exception:  # noqa: BLE001 - unknown zone name
+            tz = timezone.utc
+        t = datetime.fromtimestamp(now or time.time(), tz)
+        m = t.hour * 60 + t.minute
+        return start <= m < end if start < end else (m >= start or m < end)
 
     def _setting(self, key, default):
         if self.settings is None:
@@ -654,7 +692,7 @@ class DownloadManager:
                 job["eta"] = (d.get("_eta_str") or "").strip()
 
         opts = {
-            "format": format_for(int(self._setting("max_height", 1080))),
+            "format": format_for(min(int(self._setting("max_height", 1080)), int(job.get("max_height") or 99999))),
             "merge_output_format": "mp4",
             "outtmpl": str(self.download_dir / folder / "%(title).150B [%(id)s].%(ext)s"),
             "windowsfilenames": True,
