@@ -77,6 +77,38 @@
   </div>
   <div class="chips filed-in" id="filed-in" {% if not (job.kept and filed) %}hidden{% endif %}>{% for f in filed %}<a class="chip filed-tag" href="/library?cat={{ f.id }}"><svg><use href="#i-folder"/></svg>{{ trail(f.crumbs) }}</a>{% endfor %}</div>
   <p class="keep-note muted" id="keep-note">{% if job.kept %}In your Library: this video is never cleaned up.{% elif cleanup and cleanup.on %}Watch once: {% if cleanup.days <= 0 %}cleaned up today{% elif cleanup.days == 1 %}cleaned up tomorrow{% else %}cleaned up in {{ cleanup.days }} days{% endif %}, unless you add it to your Library.{% else %}Watch once (auto-cleanup is off).{% endif %}</p>
+  {% if pl_next %}{% set n = pl_next.next %}
+  <section class="pl-next card" id="pl-next">
+    {% if n %}
+    <a class="thumb" href="{{ '/watch/' ~ n.id if n.status == 'done' else '/downloading' }}">
+      <img src="{{ n.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      {% if n.duration %}<span class="badge">{{ n.duration }}</span>{% endif %}
+    </a>
+    {% endif %}
+    <div class="pl-next-text">
+      <div class="pl-next-label">{% if n %}Next in playlist · {{ n.playlist_pos }}{% if pl_next.count %} of {{ pl_next.count }}{% endif %}{% else %}{{ pl_next.title }} · part {{ pl_next.pos }}{% if pl_next.count %} of {{ pl_next.count }}{% endif %}{% endif %}</div>
+      {% if n %}
+      <h3 class="card-title">{{ n.title }}</h3>
+      <div class="pl-next-actions">
+        {% if n.status == "done" %}
+        <a class="btn btn-primary" href="/watch/{{ n.id }}"><svg><use href="#i-play"/></svg>Play</a>
+        {% elif n.status == "failed" %}
+        <a class="btn" href="/downloading"><svg><use href="#i-refresh"/></svg>Couldn’t download · See why</a>
+        {% else %}
+        <a class="btn" href="/downloading"><span class="spinner"></span>Still downloading</a>
+        {% endif %}
+        <a class="btn" href="{{ pl_next.done_url }}">Done for today</a>
+      </div>
+      {% else %}
+      <h3 class="card-title">{% if pl_next.count and pl_next.pos >= pl_next.count %}That was the last part. Well done!{% else %}That’s the last part you have.{% endif %}</h3>
+      <div class="pl-next-actions">
+        <a class="btn" href="/playlist/{{ pl_next.pid }}"><svg><use href="#i-list"/></svg>Open the playlist</a>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+  <p class="muted small pl-next-note">Nothing plays by itself. You choose when to start the next part.</p>
+  {% endif %}
   {% if description.strip() %}
   <div class="description" id="description">
     <div class="description-text" id="description-text">{{ description.strip()|description_html }}</div>
@@ -146,6 +178,13 @@
   v.addEventListener('pause', () => save(true));
   v.addEventListener('seeked', () => save(true));
   v.addEventListener('ended', () => save(true));
+  // A playlist part has ended: point at the next part (it never starts by itself).
+  v.addEventListener('ended', () => {
+    const n = document.getElementById('pl-next');
+    if (!n) return;
+    n.classList.add('finished');
+    if (!document.fullscreenElement && !v.webkitDisplayingFullscreen) n.scrollIntoView({behavior: 'smooth', block: 'center'});
+  });
   window.addEventListener('pagehide', saveOnLeave);
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'hidden') { saveOnLeave(); return; }
