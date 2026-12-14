@@ -44,8 +44,20 @@ ALBUM_PLAYLIST_RE = re.compile(r"OLAK5uy_[0-9A-Za-z_-]{6,60}")
 KINDS = {"album", "ep", "single", "audiobook"}
 AUDIO_FORMAT = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio"
 COVER_SIZE = 1200
+AUDIO_SUFFIXES = {".m4a", ".mp3"}
 # YouTube's AAC audio is about 128 kbit/s: 16 kB per second of music.
 BYTES_PER_SECOND = 16_000
+
+
+CHANNEL_RE = re.compile(r"UC[0-9A-Za-z_-]{22}")
+_MUSIC_ALBUM_LINK = re.compile(r"(?:music\.)?youtube\.com/(?:browse/(MPREb_[0-9A-Za-z_-]{6,40})|playlist\?(?:[^\s]*&)?list=(OLAK5uy_[0-9A-Za-z_-]{6,60}))")
+
+
+def album_from_link(text: str) -> str:
+    """The album ID in a pasted YouTube Music album link (music.youtube.com/playlist?list=OLAK5uy_…
+    or …/browse/MPREb_…), or ""."""
+    m = _MUSIC_ALBUM_LINK.search(text or "")
+    return (m.group(1) or m.group(2)) if m else ""
 
 
 def album_id_ok(aid: str) -> bool:
@@ -323,6 +335,63 @@ class Music:
             if changed:
                 self._save()
 
+    # ------------------------------------------------------------------ artist pages
+
+    def artist(self, cid: str) -> dict:
+        """An artist's releases (albums, EPs and singles), newest first as YouTube lists them."""
+        def fetch():
+            with yt_dlp.YoutubeDL(_flat("1-200")) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/channel/{cid}/releases", download=False) or {}
+            name = _artist_from_channel(info.get("channel") or info.get("uploader") or info.get("title") or "")
+            name = re.sub(r"\s+-\s+Releases$", "", name)
+            avatar = ""
+            for t in info.get("thumbnails") or []:
+                if t.get("id") in ("avatar_uncropped", "avatar") or "avatar" in str(t.get("id")):
+                    avatar = t.get("url") or ""
+            releases, seen = [], set()
+            for e in info.get("entries") or []:
+                pid = (e or {}).get("id") or ""
+                if not ALBUM_PLAYLIST_RE.fullmatch(pid) or pid in seen:
+                    continue
+                seen.add(pid)
+                count = e.get("playlist_count")
+                count = count if isinstance(count, int) else None
+                releases.append({
+                    "id": pid,
+                    "playlist_id": pid,
+                    "title": _strip_album_prefix(e.get("title") or "Album"),
+                    "artist": name,
+                    "artist_id": cid,
+                    "year": "",
+                    "kind": "Single" if count == 1 else "Album",
+                    "cover": big_cover(_best_thumb(e.get("thumbnails"))),
+                    "count": count,
+                })
+            return {"id": cid, "name": name or "Artist", "avatar": avatar, "releases": releases}
+
+        result = self._cached(("artist", cid), fetch)
+        # Keep what we learned, without overwriting richer details from search (year, square cover).
+        with self._lock:
+            fresh = [a for a in result["releases"] if a["id"] not in self.known]
+        self._remember(fresh)
+        return result
+
+    # ------------------------------------------------------------------ playing albums in the app
+
+    def files(self, pid: str) -> dict[int, Path]:
+        """The album's songs in the music folder, by track number."""
+        with self._lock:
+            a = self.albums.get(pid) or {}
+            folder = a.get("folder") or (a.get("prev") or {}).get("folder") or ""
+        path = self._inside(folder)
+        out: dict[int, Path] = {}
+        if path and path.is_dir():
+            for f in path.iterdir():
+                m = re.match(r"(\d{1,3}) ", f.name)
+                if m and f.suffix.lower() in AUDIO_SUFFIXES and not f.name.endswith(".part" + f.suffix):
+                    out.setdefault(int(m.group(1)), f)
+        return out
+
     # ------------------------------------------------------------------ one album
 
     def _playlist_id(self, aid: str) -> str:
@@ -370,7 +439,7 @@ class Music:
             "playlist_id": pid,
             "title": title,
             "artist": artist,
-            "artist_id": k.get("artist_id", ""),
+            "artist_id": k.get("artist_id") or (pl.get("channel_id") if artist != "Various Artists" else "") or "",
             "year": year,
             "kind": k.get("kind") or "Album",
             "cover": k.get("cover") or job.get("cover") or big_cover(pl.get("thumbnail", "")) or
@@ -381,6 +450,7 @@ class Music:
             "size_mb": round(seconds * BYTES_PER_SECOND / 1e6) if seconds else 0,
             "folder": album_folder(artist, title, year),
             "job": self.status(pid),
+            "playable": sorted(self.files(pid)),
         }
 
     # ------------------------------------------------------------------ downloads
@@ -430,6 +500,7 @@ class Music:
                 "browse_id": album.get("browse_id", ""),
                 "title": album["title"],
                 "artist": album["artist"],
+                "artist_id": album.get("artist_id", ""),
                 "year": album.get("year", ""),
                 "cover": album.get("cover", ""),
                 "tracks": [{"id": t["id"], "title": t["title"], "pos": t["pos"]} for t in album["tracks"]],
@@ -668,10 +739,10 @@ class Music:
                   for t in a.get("tracks") or []]
         return {
             "id": aid, "browse_id": a.get("browse_id", ""), "playlist_id": pid, "title": a.get("title") or "Album",
-            "artist": a.get("artist", ""), "artist_id": "", "year": a.get("year", ""), "kind": "Album",
-            "cover": a.get("cover", ""), "tracks": tracks, "missing": 0, "minutes": 0, "size_mb": a.get("size_mb") or 0,
+            "artist": a.get("artist", ""), "artist_id": a.get("artist_id", ""), "year": a.get("year", ""),
+            "kind": "Album", "cover": f"/music/cover/{pid}", "tracks": tracks, "missing": 0, "minutes": 0, "size_mb": a.get("size_mb") or 0,
             "folder": a.get("folder") or album_folder(a.get("artist", ""), a.get("title", ""), a.get("year", "")),
-            "job": self.status(pid), "offline": True,
+            "job": self.status(pid), "offline": True, "playable": sorted(self.files(pid)),
         }
 
     @staticmethod

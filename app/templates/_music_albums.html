@@ -1,5 +1,12 @@
 {#- Albums from YouTube Music as square covers (the Music side of the Search tab). -#}
 {% if albums %}
+{% set ns = namespace(seen=[], artists=[]) %}
+{% for a in albums %}{% if a.artist_id and a.artist_id not in ns.seen and ns.artists|length < 4 %}{% set ns.seen = ns.seen + [a.artist_id] %}{% set ns.artists = ns.artists + [a] %}{% endif %}{% endfor %}
+{% if ns.artists %}
+<div class="artist-chips">
+  {% for a in ns.artists %}<a class="chip artist-chip" href="/music/artist/{{ a.artist_id }}"><svg><use href="#i-music"/></svg>{{ a.artist }}<svg class="chev"><use href="#i-chevron"/></svg></a>{% endfor %}
+</div>
+{% endif %}
 <div class="results-head muted small music-head"><b>Albums</b> · {% if source == "music" %}from YouTube Music{% else %}from YouTube search (YouTube Music didn't answer){% endif %}</div>
 <div class="grid album-grid">
   {% for a in albums %}

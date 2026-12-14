@@ -1351,6 +1351,34 @@ async def music_album_status(request: Request, pid: str):
     return music.status(pid) or {"status": ""}
 
 
+@app.get("/music/artist/{cid}", response_class=HTMLResponse)
+async def music_artist_page(request: Request, cid: str):
+    """A band's releases on YouTube: albums, EPs and singles, newest first."""
+    if not _logged_in(request):
+        return _login_redirect()
+    if not music_mod.CHANNEL_RE.fullmatch(cid):
+        return RedirectResponse("/search", status_code=303)
+    error, artist = "", None
+    try:
+        artist = await asyncio.wait_for(asyncio.to_thread(music.artist, cid), PLAYLIST_TIMEOUT * 2)
+    except Exception:  # noqa: BLE001 - show the page with "Try again"
+        error = "Couldn't reach YouTube for this artist right now."
+    return templates.TemplateResponse(request, "artist.html", {
+        "cid": cid, "artist": artist, "error": error, "have": music.have(), "busy": music.busy()})
+
+
+@app.get("/music/file/{pid}/{pos}")
+async def music_file(request: Request, pid: str, pos: int):
+    """One song of an album in your music, for the album player (streams, so seeking works)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    path = (await asyncio.to_thread(music.files, pid)).get(pos) if music_mod.album_id_ok(pid) else None
+    if not path:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(path, media_type="audio/mpeg" if path.suffix.lower() == ".mp3" else "audio/mp4",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
 @app.get("/api/music/jobs")
 async def music_jobs(request: Request):
     """Albums waiting or downloading, for the live rows on the Downloading page."""
@@ -1698,6 +1726,9 @@ async def add_from_links(request: Request, links: str = Form(...)):
     for part in re.split(r"[\s,]+", links.strip())[:50]:
         if not part:
             continue
+        if aid := music_mod.album_from_link(part):
+            # A YouTube Music album: open its album page (Download album is there).
+            return RedirectResponse(f"/music/album/{aid}", status_code=303)
         if pid := downloads.playlist_id_from(part):
             lists.append(pid) if pid not in lists else None
             continue

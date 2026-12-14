@@ -15,11 +15,11 @@
   <div class="playlist-layout">
     <aside class="playlist-info album-info">
       <div class="album-cover album-hero">
-        {% if album.cover %}<img src="{{ album.cover }}" alt="" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
+        {% if album.cover %}<img src="{{ album.cover }}" alt="" referrerpolicy="no-referrer" onerror="this.hidden=true">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
       </div>
       <div class="album-text">
         <h1>{{ album.title }}</h1>
-        {% if album.artist %}<div class="album-artist">{{ album.artist }}</div>{% endif %}
+        {% if album.artist %}<div class="album-artist">{% if album.artist_id %}<a class="link-plain artist-link" href="/music/artist/{{ album.artist_id }}">{{ album.artist }}<svg><use href="#i-chevron"/></svg></a>{% else %}{{ album.artist }}{% endif %}</div>{% endif %}
         <div class="muted small">
           {%- if album.year %}{{ album.year }} · {% endif %}{{ album.kind }} · {{ album.tracks|length }} song{{ "s" if album.tracks|length != 1 }}
           {%- if album.minutes %} · {{ album.minutes }} min{% endif %}
@@ -27,8 +27,11 @@
       </div>
 
       <div class="playlist-actions album-actions">
+        {% if album.playable %}
+        <button type="button" class="btn-primary" id="album-play"><svg><use href="#i-play"/></svg>Play{% if album.playable|length < album.tracks|length %} · {{ album.playable|length }} of {{ album.tracks|length }} songs{% endif %}</button>
+        {% endif %}
         {% if album.tracks %}
-        <button type="button" class="btn-primary" id="album-download" {% if not folder_ok %}disabled{% endif %}
+        <button type="button" class="{{ 'btn' if album.playable else 'btn-primary' }}" id="album-download" {% if not folder_ok %}disabled{% endif %}
           {% if job and job.status in ("queued", "downloading") %}hidden{% endif %}>
           <svg><use href="#i-download"/></svg><span id="album-download-text">{% if job and job.status == "done" %}Download again{% else %}Download album{% endif %}{% if album.size_mb %} · about {{ album.size_mb }} MB{% endif %}</span>
         </button>
@@ -54,7 +57,7 @@
       {% if album.tracks %}
       <ol class="track-list">
         {% for t in album.tracks %}
-        <li class="track" data-pos="{{ t.pos }}">
+        <li class="track{% if t.pos in album.playable %} playable{% endif %}" data-pos="{{ t.pos }}"{% if t.pos in album.playable %} tabindex="0" role="button" aria-label="Play {{ t.title }}"{% endif %}>
           <span class="track-no">{{ t.pos }}</span>
           <span class="track-title">{{ t.title }}{% if t.artist and t.artist != album.artist %}<span class="muted small">{{ t.artist }}</span>{% endif %}</span>
           <span class="track-time muted">{{ t.duration }}</span>
@@ -66,6 +69,20 @@
       {% endif %}
     </section>
   </div>
+  {% if album.playable %}
+  <div class="mini-player" id="player" hidden>
+    <img src="/music/cover/{{ album.playlist_id }}" alt="" onerror="this.hidden=true">
+    <div class="mp-text">
+      <div class="mp-title" id="mp-title"></div>
+      <div class="mp-sub muted small" id="mp-sub"></div>
+      <input type="range" id="mp-seek" min="0" max="1000" value="0" aria-label="Position in the song">
+    </div>
+    <button type="button" class="icon-btn" id="mp-prev" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5 9 12l10 7z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
+    <button type="button" class="icon-btn mp-play" id="mp-toggle" aria-label="Pause"><svg id="mp-icon" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg></button>
+    <button type="button" class="icon-btn" id="mp-next" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
+    <audio id="mp-audio" preload="metadata"></audio>
+  </div>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}
@@ -82,8 +99,11 @@
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
   const mb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
 
+  let wasActive = false;
   function render(st) {
     clearTimeout(timer);
+    if (wasActive && st && st.status === 'done') { location.reload(); return; }  // now it can be played here
+    wasActive = !!st && (st.status === 'queued' || st.status === 'downloading');
     document.querySelectorAll('.track').forEach(t => t.classList.remove('now', 'got', 'bad'));
     if (!st || !st.status) { box.hidden = true; return; }
     box.hidden = false;
@@ -138,6 +158,60 @@
     btn.disabled = false;
   };
   render({{ album.job|tojson }});
+})();
+
+// The album player: plays your copy of the album in order, from the music folder (no YouTube needed).
+// Keeps going with the iPhone locked, and shows the song on the lock screen.
+(function () {
+  const bar = document.getElementById('player');
+  if (!bar) return;
+  const audio = document.getElementById('mp-audio'), seek = document.getElementById('mp-seek');
+  const pid = {{ album.playlist_id|tojson }}, playable = {{ album.playable|tojson }};
+  const titles = Object.fromEntries({{ album.tracks|map(attribute="pos")|list|tojson }}.map((p, i) => [p, {{ album.tracks|map(attribute="title")|list|tojson }}[i]]));
+  const info = {album: {{ album.title|tojson }}, artist: {{ album.artist|tojson }}};
+  const PLAY = '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', PAUSE = '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>';
+  let pos = null, seeking = false;
+
+  function load(p, start = true) {
+    pos = p;
+    audio.src = `/music/file/${pid}/${p}`;
+    bar.hidden = false;
+    document.body.classList.add('has-player');
+    document.getElementById('mp-title').textContent = titles[p] || `Song ${p}`;
+    document.getElementById('mp-sub').textContent = `${info.album} · ${playable.indexOf(p) + 1} of ${playable.length}`;
+    document.querySelectorAll('.track').forEach(t => t.classList.toggle('playing', +t.dataset.pos === p));
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({title: titles[p] || '', artist: info.artist, album: info.album,
+        artwork: [{src: `/music/cover/${pid}`, sizes: '600x600', type: 'image/jpeg'}]});
+    }
+    if (start) audio.play().catch(() => {});
+  }
+  const step = d => { const i = playable.indexOf(pos) + d; if (i >= 0 && i < playable.length) load(playable[i]); };
+  audio.addEventListener('ended', () => {
+    const i = playable.indexOf(pos);
+    if (i < playable.length - 1) load(playable[i + 1]);
+    else document.querySelectorAll('.track').forEach(t => t.classList.remove('playing'));  // end of the album: stop
+  });
+  audio.addEventListener('play', () => { document.getElementById('mp-icon').innerHTML = PAUSE; document.getElementById('mp-toggle').ariaLabel = 'Pause'; });
+  audio.addEventListener('pause', () => { document.getElementById('mp-icon').innerHTML = PLAY; document.getElementById('mp-toggle').ariaLabel = 'Play'; });
+  audio.addEventListener('timeupdate', () => { if (!seeking && audio.duration) seek.value = Math.round(1000 * audio.currentTime / audio.duration); });
+  seek.addEventListener('input', () => { seeking = true; });
+  seek.addEventListener('change', () => { if (audio.duration) audio.currentTime = audio.duration * seek.value / 1000; seeking = false; });
+  document.getElementById('mp-toggle').onclick = () => audio.paused ? audio.play() : audio.pause();
+  document.getElementById('mp-prev').onclick = () => audio.currentTime > 3 ? (audio.currentTime = 0) : step(-1);
+  document.getElementById('mp-next').onclick = () => step(1);
+  document.getElementById('album-play').onclick = () => load(playable[0]);
+  document.querySelectorAll('.track.playable').forEach(t => {
+    const go = () => +t.dataset.pos === pos ? (audio.paused ? audio.play() : audio.pause()) : load(+t.dataset.pos);
+    t.addEventListener('click', go);
+    t.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
+    navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
+    navigator.mediaSession.setActionHandler('play', () => audio.play());
+    navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+  }
 })();
 </script>
 {% endif %}
