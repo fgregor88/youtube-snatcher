@@ -11,6 +11,7 @@
   <div class="empty"><svg><use href="#i-music"/></svg><h3>Couldn't load this album</h3><p>YouTube didn't answer. It may be busy, or the album isn't available in your country.</p><a class="btn" href="">Try again</a></div>
   {% else %}
   {% set job = album.job %}
+  {% if album.offline %}<div class="notice">YouTube didn't answer, so this shows the album as it was saved here.</div>{% endif %}
   <div class="playlist-layout">
     <aside class="playlist-info album-info">
       <div class="album-cover album-hero">

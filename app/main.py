@@ -1320,7 +1320,9 @@ async def music_album_page(request: Request, aid: str):
     try:
         album = await asyncio.wait_for(asyncio.to_thread(music.album, aid), PLAYLIST_TIMEOUT * 2)
     except Exception:  # noqa: BLE001 - show the page with "Try again"
-        error = "Couldn't reach YouTube for this album right now."
+        album = music.album_offline(aid)  # an album you have: show what's saved here instead
+        if not album:
+            error = "Couldn't reach YouTube for this album right now."
     return templates.TemplateResponse(request, "album.html", {
         "aid": aid, "album": album, "error": error, "place": _music_place(), "folder_ok": music.folder_ready()})
 
@@ -1347,6 +1349,71 @@ async def music_album_status(request: Request, pid: str):
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     return music.status(pid) or {"status": ""}
+
+
+@app.get("/api/music/jobs")
+async def music_jobs(request: Request):
+    """Albums waiting or downloading, for the live rows on the Downloading page."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    return [{k: a.get(k) for k in ("playlist_id", "status", "current", "total", "step", "failed_count")}
+            for a in music.jobs() if a.get("status") in ("queued", "downloading")]
+
+
+@app.post("/music/album/{pid}/{action}")
+async def music_album_action(request: Request, pid: str, action: str, back: str = Form("/downloading")):
+    """Cancel a waiting or downloading album, retry a failed one, or take one off the list (files stay)."""
+    if not _logged_in(request):
+        return _login_redirect()
+    done = {"cancel": music.cancel, "retry": music.retry, "forget": music.forget}.get(action)
+    ok = bool(done and music_mod.album_id_ok(pid) and await asyncio.to_thread(done, pid))
+    msg = {"cancel": "Album cancelled. Songs already in the Music folder stay there.",
+           "retry": "Trying the album again.", "forget": "Taken off the list. No files were deleted."}.get(action, "")
+    return RedirectResponse(_back_to(back, msg=msg) if ok else _back_to(back), status_code=303)
+
+
+@app.get("/music/cover/{pid}")
+async def music_cover(request: Request, pid: str):
+    """An album's cover: its cover.jpg in the Music folder (works without YouTube), else YouTube's picture."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    path, url = music.cover_file(pid) if music_mod.album_id_ok(pid) else (None, "")
+    if path:
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+    if url.startswith("https://"):
+        return RedirectResponse(url, status_code=302)
+    return JSONResponse({"error": "no cover"}, status_code=404)
+
+
+def _music_tab() -> dict:
+    """My videos › Music: your albums grouped by artist (A to Z), newest album first in each."""
+    albums = music.library()
+    groups: dict[str, list] = {}
+    for a in sorted(albums, key=lambda a: (a["year"] or "0", a["finished_at"]), reverse=True):
+        groups.setdefault(a["artist"], []).append(a)
+    return {
+        "music_count": len(albums),
+        "music_groups": sorted(groups.items(), key=lambda g: g[0].casefold()),
+        "music_artists": len(groups),
+        "music_ok": music.folder_ready(),
+        "music_where": _music_place(),
+    }
+
+
+def _music_summary() -> dict:
+    """Where the music folder is and what's in it, for Settings › Music."""
+    albums = music.library()
+    sample = next((a for a in albums if a["found"]), None)
+    return {
+        "place": music.place,
+        "where": _music_place(),
+        "root": str(music.root),
+        "ok": music.folder_ready(),
+        "albums": len(albums),
+        "artists": len({a["artist"] for a in albums}),
+        "used": music.used(),
+        "sample": sample,
+    }
 
 
 @app.post("/api/search/forget")
@@ -1672,10 +1739,11 @@ async def api_downloads_status(request: Request):
         return JSONResponse({"error": "login"}, status_code=401)
     status = download_manager.status_by_video()
     now = [j for j in download_manager.list() if j["status"] == "downloading"]
+    albums = [a["status"] for a in music.jobs() if a.get("status") in ("queued", "downloading")]
     return {
-        "active": sum(1 for s in status.values() if s in ("queued", "downloading")),
-        "downloading": len(now),
-        "waiting": sum(1 for s in status.values() if s == "queued"),
+        "active": sum(1 for s in status.values() if s in ("queued", "downloading")) + len(albums),
+        "downloading": len(now) + albums.count("downloading"),
+        "waiting": sum(1 for s in status.values() if s == "queued") + albums.count("queued"),
         "progress": (now[0].get("progress") or 0) if now else 0,
         "new": len(_new_downloads()),
         "status": status,
@@ -1703,10 +1771,17 @@ async def downloading_page(request: Request, msg: str = "", err: str = ""):
     jobs = download_manager.list()
     active = _active_jobs(jobs)
     midnight = datetime.now(youtube.LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    albums = music.jobs()
     return templates.TemplateResponse(
         request,
         "downloading.html",
         {
+            # Albums: one row each, on their own line of work next to the videos.
+            "albums_now": [a for a in albums if a["status"] == "downloading"],
+            "albums_waiting": [a for a in albums if a["status"] == "queued"],
+            "albums_failed": [a for a in albums if a["status"] == "failed"],
+            "albums_finished": sorted((a for a in albums if a["status"] == "done" and (a.get("finished_at") or 0) >= midnight),
+                                      key=lambda a: a.get("finished_at") or 0, reverse=True),
             "now": [j for j in active if j["status"] == "downloading"],
             "waiting": [j for j in active if j["status"] == "queued"],
             "failed": [j for j in jobs if j["status"] == "failed"],
@@ -1768,7 +1843,7 @@ async def downloads_page(
     auto_paused = [{"cid": cid, "title": c.get("title") or "A channel",
                     "unopened": len(autodl_mod.unopened_auto(jobs, cid, c.get("brake_from") or 0))}
                    for cid, c in autodl.paused()]
-    tab = "keep" if tab == "keep" or cat or q else "watch"
+    tab = "keep" if tab == "keep" or cat or q else "music" if tab == "music" else "watch"
     if find:
         tab = "find"
     if cat and not categories.get(cat):
@@ -1802,6 +1877,8 @@ async def downloads_page(
             "used_keep": sum(j.get("size") or 0 for j in kept),
             "used_watch": sum(j.get("size") or 0 for j in done if not j.get("kept")),
             "used": sum(j.get("size") or 0 for j in done),
+            "used_music": music.used(),
+            **(_music_tab() if tab == "music" else {"music_count": len(music.library())}),
             "disk": disk,
             "new_ids": new_ids,
             "seen_before": seen_before,
@@ -1922,6 +1999,8 @@ def _find_downloads(done: list[dict], text: str) -> list[dict]:
 def _downloads_url(tab: str = "", anchor: str = "", **params) -> str:
     if tab == "keep" and not params.get("cat") and not params.get("q"):
         params = {"tab": "keep", **params}
+    if tab == "music":
+        params = {"tab": "music", **params}
     if params.get("sort") == "practised":
         params.pop("sort")
     q = urlencode({k: v for k, v in params.items() if v})
@@ -2232,6 +2311,7 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
         "status": _budget_status(),
         "auto": _automation_summary(),
         "space": _space_summary(),
+        "music": _music_summary(),
         "cat_paths": categories.all_paths(),
         "about": {
             "app_version": APP_VERSION,

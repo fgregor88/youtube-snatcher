@@ -7,7 +7,11 @@
 <div class="page-head">
   <div>
     <h1>My videos</h1>
+    {% if tab == "music" %}
+    <div class="sub muted">{{ music_count }} album{{ "s" if music_count != 1 }} · {{ music_artists }} artist{{ "s" if music_artists != 1 }} · {{ used_music|size }} of music</div>
+    {% else %}
     <div class="sub muted">{{ done|length }} video{{ "s" if done|length != 1 }} · {{ used|size }}</div>
+    {% endif %}
   </div>
   {% if disk.total %}
   {% set pct = 100 / disk.total %}
@@ -17,13 +21,16 @@
     <div class="split-bar">
       <span class="seg keep" style="width: {{ (used_keep * pct)|round(2) }}%"></span>
       <span class="seg watch" style="width: {{ (used_watch * pct)|round(2) }}%"></span>
-      <span class="seg other" style="width: {{ ((disk.total - disk.free - used_keep - used_watch) * pct)|round(2) if disk.total - disk.free > used_keep + used_watch else 0 }}%"></span>
+      {% if used_music %}<span class="seg music" style="width: {{ (used_music * pct)|round(2) }}%"></span>{% endif %}
+      {% set mine = used_keep + used_watch + used_music %}
+      <span class="seg other" style="width: {{ ((disk.total - disk.free - mine) * pct)|round(2) if disk.total - disk.free > mine else 0 }}%"></span>
     </div>
     {% if space.on and 0 < mark <= 100 %}<span class="limit-mark" style="left: {{ mark|round(2) }}%" title="Storage limit"></span>{% endif %}
     </div>
     <div class="split-legend">
       <span><i class="dot keep"></i>Library {{ used_keep|size }}</span>
       <span><i class="dot watch"></i>Watch once {{ used_watch|size }}</span>
+      {% if used_music %}<a class="link-plain" href="/library?tab=music"><span><i class="dot music"></i>Music {{ used_music|size }}</span></a>{% endif %}
       {% if space.on %}<a class="link-plain" href="/settings#storage"><span><i class="dot limit"></i>{% if space.mode == "app" %}limit {{ space.limit|size }}{% else %}keep {{ space.limit|size }} free{% endif %}</span></a>{% endif %}
       <span><i class="dot free"></i>Free {{ disk.free|size }}</span>
       {% if auto_forecast %}<a class="link-plain" href="/settings#automation"><span>⚡ +{{ auto_forecast|replace("about ", "") }} a week</span></a>{% endif %}
@@ -98,7 +105,7 @@
   </article>
 {% endmacro %}
 
-{% if done and not cat %}
+{% if done and not cat and tab != "music" %}
 <form class="search dl-search" action="/library" method="get" role="search" id="dl-search" data-home="{{ '/library?tab=keep' if tab == 'keep' else '/library' }}">
   <svg><use href="#i-search"/></svg>
   <input type="search" name="find" id="dl-find" value="{{ find }}" placeholder="Search my videos & categories" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search my videos and categories">
@@ -118,14 +125,17 @@
   {% elif not found_cats %}
   <div class="empty small-empty"><svg><use href="#i-search"/></svg><h3>Nothing found</h3><p>Nothing in Watch once or your Library matches “{{ find }}”. Titles, channel names and categories are searched.</p></div>
   {% endif %}
-{% elif done or deleted %}
-<nav class="segmented keep-tabs" aria-label="Watch once or Library">
+{% elif done or deleted or music_count %}
+<nav class="segmented keep-tabs" aria-label="Watch once, Library or Music">
   <a href="/library" {% if tab == "watch" %}class="on" aria-current="page"{% endif %}>Watch once <span class="count">{{ watch_once|length }}</span></a>
   <a href="/library?tab=keep" {% if tab == "keep" %}class="on" aria-current="page"{% endif %}><svg><use href="#i-star-fill"/></svg>Library <span class="count">{{ kept|length }}</span></a>
+  <a href="/library?tab=music" class="seg-music{% if tab == 'music' %} on{% endif %}" {% if tab == "music" %}aria-current="page"{% endif %}>♪ Music <span class="count">{{ music_count }}</span></a>
 </nav>
 
 {% if tab == "keep" %}
   {% include "_keep_tab.html" %}
+{% elif tab == "music" %}
+  {% include "_music_tab.html" %}
 {% else %}
   {% if arrived %}
   <h2 class="section-title arrived-title">⚡ Arrived for you <span>· {{ arrived|length }} in the last day, that's all</span></h2>
