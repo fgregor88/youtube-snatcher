@@ -543,7 +543,7 @@ async function autoPost(cid, body) {
   if (r.status === 401) { location.href = '/login'; return null; }
   return r;
 }
-function autoBack(msg) { location.href = '/settings?msg=' + encodeURIComponent(msg) + '#automation'; }
+function autoBack(msg) { go('/settings?msg=' + encodeURIComponent(msg) + '#automation'); }
 document.querySelectorAll('[data-auto-toggle]').forEach(t => t.addEventListener('change', async () => {
   const on = t.checked;
   if (!on && !confirm('Turn Auto-download off for this channel? Videos already downloaded stay.')) { t.checked = true; return; }
@@ -600,7 +600,7 @@ document.querySelectorAll('.budget-add').forEach(f => {
     mins.innerHTML = list.map(m => `<option value="${m}"${m === pick ? ' selected' : ''}>${label(m)}</option>`).join('');
   });
 });
-const firstBudget = {{ (status.budgets[0] if status.budgets else {"name": "Fun", "emoji": "🍿", "minutes": 45, "per": "day", "kind": "type", "period": "today"})|tojson }};
+var firstBudget = {{ (status.budgets[0] if status.budgets else {"name": "Fun", "emoji": "🍿", "minutes": 45, "per": "day", "kind": "type", "period": "today"})|tojson }};
 document.querySelectorAll('[data-preview]').forEach(b => b.addEventListener('click', () => {
   const f = document.getElementById('settings-form');
   const allowed = [...f.querySelectorAll('[name=strict_allowed]:checked')].map(c => c.nextElementSibling.textContent.trim());

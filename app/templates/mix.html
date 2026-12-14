@@ -33,7 +33,6 @@
   {% else %}
   <div class="empty"><svg><use href="#i-music"/></svg><h3>No songs yet</h3><p>Open an album in your music and tap + next to a song, or Add to playlist.</p><a class="btn btn-primary" href="/library?tab=music">My music</a></div>
   {% endif %}
-  {% include "_music_player.html" %}
 </div>
 {% endblock %}
 
@@ -50,7 +49,7 @@
       const r = await fetch(`/api/music/mix/${mid}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
       if (r.status === 401) { location.href = '/login'; return; }
       if (!r.ok) throw 0;
-      after ? after() : location.reload();
+      after ? after() : reloadPage();
     } catch { toast('Couldn’t change the playlist. Try again.'); }
   };
   document.getElementById('mix-play')?.addEventListener('click', () => player.play(0));
@@ -68,7 +67,7 @@
     if (name && name.trim()) edit({action: 'rename', name: name.trim()});
   };
   document.getElementById('mix-delete').onclick = () => {
-    if (confirm('Delete this playlist? The songs stay in your music.')) edit({action: 'delete'}, () => location.assign('/library?tab=music'));
+    if (confirm('Delete this playlist? The songs stay in your music.')) edit({action: 'delete'}, () => go('/library?tab=music'));
   };
 })();
 </script>

@@ -237,8 +237,8 @@ document.querySelectorAll('.auto-paused [data-auto]').forEach(b => b.onclick = a
 });
 // NEW marks stay while the page refreshes itself after a download finishes, and clear on a
 // normal reload or the next visit. Drop the helper part of the address so a manual reload clears them.
-const SEEN_BEFORE = {{ seen_before | tojson }};
-let HERE = {{ here | tojson }};
+var SEEN_BEFORE = {{ seen_before | tojson }};
+var HERE = {{ here | tojson }};
 
 // One search for Watch once, the Library and its categories: results appear as you type; clear the box to go back.
 (function () {
@@ -282,7 +282,7 @@ if (/[?&](since|msg|err)=/.test(location.search)) history.replaceState(null, '',
       bar.hidden = !s.downloading;
       bar.firstElementChild.style.width = (s.progress || 0) + '%';
     }
-    if (s.active < before) { location.replace(HERE + (HERE.includes('?') ? '&' : '?') + `since=${SEEN_BEFORE}`); return; }
+    if (s.active < before) { go(HERE + (HERE.includes('?') ? '&' : '?') + `since=${SEEN_BEFORE}`, true); return; }
     before = s.active;
   });
 })();
@@ -295,7 +295,7 @@ document.addEventListener('click', e => {
   e.preventDefault();
   openKeepSheet(b.dataset.keepOpen, {keep: b.hasAttribute('data-keep-new')});
 });
-document.addEventListener('keep:changed', () => location.replace(HERE + location.hash));
+document.addEventListener('keep:changed', () => go(HERE + location.hash, true));
 
 // Category page: the Edit panel (rename, move, merge, delete).
 (function () {
@@ -360,7 +360,7 @@ document.querySelectorAll('details.folder-new').forEach(det => det.addEventListe
     const r = await fetch(`/categories/${dragged}/move`, {method: 'POST', headers: {'Accept': 'application/json'},
       body: new URLSearchParams({parent: t.dataset.dropCat})}).catch(() => null);
     const ok = r && r.ok && (await r.json()).ok;
-    if (ok) location.replace(HERE); else toast('Can’t move a category inside itself.');
+    if (ok) go(HERE, true); else toast('Can’t move a category inside itself.');
   });
 })();
 

@@ -207,7 +207,7 @@
     sessionStorage.setItem('feed-to-top', '1');
     history.scrollRestoration = 'manual';
     window.scrollTo({top: 0});
-    location.reload();
+    reloadPage();
   }
   btn.addEventListener('click', goTop);
 
@@ -234,7 +234,7 @@
       if (favNew && !showFav) { favNew.textContent = s.fav_new; favNew.hidden = !s.fav_new; }
       if (s.new > 0) {
         const searching = document.getElementById('feed-main').hidden;  // never reload away a search
-        if (!searching && (window.scrollY < 150 || !shown.length) && document.visibilityState === 'visible') { location.reload(); return; }
+        if (!searching && (window.scrollY < 150 || !shown.length) && document.visibilityState === 'visible') { reloadPage(); return; }
         btn.querySelector('span').textContent = label(s.new, s.new === s.new_shorts);
         btn.classList.add('show');
       } else {

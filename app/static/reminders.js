@@ -373,7 +373,7 @@
       close(false);
       if (r.minutes) toast(`Enjoy! A ${r.minutes}-minute timer is running`);
       const here = location.pathname + location.search;
-      if (r.href && r.href !== here) location.href = r.href;
+      if (r.href && r.href !== here) window.go ? go(r.href) : (location.href = r.href);
       else if (o.kind === 'check') toast('Have a look. A nudge comes after 10 minutes of scrolling');
     }));
   }

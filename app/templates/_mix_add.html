@@ -27,7 +27,7 @@
       if (!r.ok) throw 0;
       d.close();
       toast(done);
-      setTimeout(() => location.reload(), 600);  // so the new playlist shows in this list next time
+      setTimeout(() => reloadPage(), 600);  // so the new playlist shows in this list next time
     } catch { toast('Couldn’t save the playlist. Try again.'); }
   }
   d.querySelectorAll('.mix-pick').forEach(b => b.onclick = () =>
