@@ -61,6 +61,7 @@
         {% endif %}
         {% if c and c.on %}
         <div class="chips">
+          {% if j.auto %}<span class="chip auto-chip" title="Downloaded by Auto-download">⚡ Auto</span>{% endif %}
           {% if c.soon %}
           <span class="chip danger"><svg><use href="#i-clock"/></svg>{% if c.days <= 0 %}Deletes today{% elif c.days == 1 %}Deletes tomorrow{% else %}Deletes in {{ c.days }} days{% endif %}</span>
           <span class="chip">{{ c.label }}</span>
@@ -117,6 +118,22 @@
 {% if tab == "keep" %}
   {% include "_keep_tab.html" %}
 {% else %}
+  {% if arrived %}
+  <h2 class="section-title arrived-title">⚡ Arrived for you <span>· {{ arrived|length }} in the last day, that's all</span></h2>
+  <div class="grid arrived-row">{% for j in arrived %}{{ dl_card(j, "watch") }}{% endfor %}</div>
+  {% endif %}
+  {% for p in auto_paused %}
+  <div class="panel auto-paused">
+    {{ avatar(p.title, p.cid) }}
+    <div>
+      <p><b>{{ p.title }} is paused.</b> {{ p.unopened }} automatic video{{ "s" if p.unopened != 1 }} {{ "are" if p.unopened != 1 else "is" }} still unopened, so nothing more comes until you watch some.</p>
+      <div class="auto-paused-actions">
+        <button type="button" class="btn" data-auto="resume" data-cid="{{ p.cid }}">Resume</button>
+        <button type="button" class="btn" data-auto="off" data-cid="{{ p.cid }}">Turn off for good</button>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
   {% if cleanup_on %}
   <p class="tab-hint muted">Cleans itself up: {{ settings_days.finished }} day{{ "s" if settings_days.finished != 1 }} after you finish a video, {{ settings_days.partway }} days after you stop partway, {{ settings_days.new }} days if you never start it. <a class="link" href="/settings#cleanup">Change</a></p>
   {% else %}
@@ -177,6 +194,17 @@
 {% block scripts %}
 {% include "_keep_sheet.html" %}
 <script>
+// A paused Auto-download channel: Resume, or Turn off for good.
+document.querySelectorAll('.auto-paused [data-auto]').forEach(b => b.onclick = async () => {
+  if (b.dataset.auto === 'off' && !confirm('Turn Auto-download off for this channel? Videos already downloaded stay.')) return;
+  b.disabled = true;
+  try {
+    const r = await fetch('/api/auto/' + b.dataset.cid, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: b.dataset.auto})});
+    if (!r.ok) throw 0;
+    b.closest('.auto-paused').remove();
+    toast(b.dataset.auto === 'resume' ? 'Resumed. New videos can come again.' : 'Auto-download is off for that channel.');
+  } catch { b.disabled = false; toast('Couldn’t change Auto-download. Try again.'); }
+});
 // NEW marks stay while the page refreshes itself after a download finishes, and clear on a
 // normal reload or the next visit. Drop the helper part of the address so a manual reload clears them.
 const SEEN_BEFORE = {{ seen_before | tojson }};

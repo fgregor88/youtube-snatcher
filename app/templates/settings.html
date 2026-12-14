@@ -166,6 +166,29 @@
     <div class="save-bar" style="margin-top:16px"><button class="btn-primary">Save settings</button></div>
   </form>
 
+  <div class="panel" id="automation">
+    <h3>⚡ Automatic downloads</h3>
+    <p class="muted small" style="margin:2px 0 6px">Channels with Auto-download bring their new videos by themselves, into Watch once. Only videos published after you switch it on, no Shorts or live streams, 5 to 60 minutes long. At most {{ auto.per_channel }} a day from one channel and {{ auto.total }} a day in total; extra ones wait for the next day. A channel pauses itself when {{ auto.pile_up }} of its automatic videos are still unopened. Switch it on or off on a channel's page with ⚡ Auto-download.</p>
+    {% for r in auto.rows %}
+    <div class="setting auto-row">
+      <a class="label" href="/channel/{{ r.cid }}"><strong>{{ r.title }}</strong><span>{% if r.paused %}Paused: too many unopened videos{% else %}On{% endif %}</span></a>
+      <span class="chip{% if not r.paused %} auto-chip{% endif %}">{% if r.paused %}Paused{% else %}⚡ On{% endif %}</span>
+    </div>
+    {% else %}
+    <div class="setting"><span class="label"><strong>No channels yet</strong><span>Nothing downloads by itself.</span></span></div>
+    {% endfor %}
+    {% if auto.rows %}<p class="muted small" style="margin:8px 0 0">{{ auto.today }} of {{ auto.total }} automatic downloads used today.</p>{% endif %}
+    {% if auto.favs %}
+    <div class="setting">
+      <span class="label"><strong>All favourites</strong><span>{% if auto.favs_off %}{{ auto.favs_on }} of {{ auto.favs }} favourite channels have it on.{% else %}All {{ auto.favs }} favourite channels have it on.{% endif %}</span></span>
+      <span class="preview-btns">
+        {% if auto.favs_off %}<form method="post" action="/automation/favourites" style="margin:0"><input type="hidden" name="on" value="1"><button class="btn">Turn on for all favourites</button></form>{% endif %}
+        {% if auto.favs_on %}<form method="post" action="/automation/favourites" style="margin:0" onsubmit="return confirm('Turn Auto-download off for all favourite channels? Videos already downloaded stay.')"><input type="hidden" name="on" value="0"><button class="btn">Turn off for all</button></form>{% endif %}
+      </span>
+    </div>
+    {% endif %}
+  </div>
+
   <div class="panel" id="budgets">
     <h3>Budgets and goals</h3>
     <p class="muted small" style="margin:2px 0 6px">A <b>budget</b> is a limit (Fun under 45 min a day). Past it, you get a card, as strict as the time of day (see “How strict” above): Gentle you can dismiss, Firm needs a 3-second hold for 15 more minutes, Strict won't play those videos until tomorrow. The ⏱ counter turns amber at 80% and red past a budget. A <b>goal</b> is a target (3 h a week of Guitar): it's only shown as progress on <a href="/time">Your time</a> and in the weekly review, never as a nag.</p>

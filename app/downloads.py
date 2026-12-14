@@ -159,6 +159,15 @@ class DownloadManager:
         self._wake.set()
         return jobs
 
+    def add_auto(self, video: dict, channel_id: str) -> dict:
+        """Queue a video that a channel's Auto-download picked. It lands in Watch once."""
+        with self._lock:
+            job = self._add_locked(video["id"], video.get("title", ""), video.get("channel", ""), video.get("thumbnail", ""))
+            job.update(auto=channel_id, auto_at=time.time(), channel_id=job.get("channel_id") or channel_id)
+            self._save()
+        self._wake.set()
+        return job
+
     def _add_locked(self, video_id: str, title: str, channel: str, thumbnail: str) -> dict:
         # Downloading it again takes it off the "Recently deleted" list.
         gone = next((d for d in self.deleted if d["video_id"] == video_id), None)

@@ -27,6 +27,7 @@
         {% if subscribed %}
         <button type="button" class="icon-btn btn fav-btn{% if favourite %} on{% endif %}" id="fav-btn" data-cid="{{ cid }}" aria-pressed="{{ 'true' if favourite else 'false' }}" title="{% if favourite %}Remove from favourites{% else %}Add to favourites{% endif %}" aria-label="Favourite"><svg><use href="#i-heart{% if favourite %}-fill{% endif %}"/></svg></button>
         {% endif %}
+        <button type="button" class="btn auto-btn{% if auto.on %} on{% endif %}{% if auto.paused %} paused{% endif %}" id="auto-open" aria-haspopup="dialog" aria-pressed="{{ 'true' if auto.on else 'false' }}" title="{% if auto.on %}Auto-download is on{% else %}Auto-download is off{% endif %}">⚡ <span id="auto-label">{% if auto.paused %}Paused{% else %}Auto-download{% endif %}</span></button>
         <a class="icon-btn btn" href="https://www.youtube.com/channel/{{ cid }}" target="_blank" rel="noopener" title="Open on YouTube" aria-label="Open on YouTube"><svg><use href="#i-external"/></svg></a>
       </div>
     </div>
@@ -67,6 +68,24 @@
     </form>
   </dialog>
   {% endif %}
+
+  <dialog class="sheet auto-sheet" id="auto-dialog" data-cid="{{ cid }}" data-title="{{ title }}">
+    <h3>⚡ Auto-download</h3>
+    <p class="muted">New videos from {{ title }} download by themselves and wait for you in My videos › Watch once, where they clean themselves up.</p>
+    <ul class="auto-rules">
+      <li>Only videos published from the moment you switch it on{% if auto.on %} ({{ auto.since }}){% endif %}.</li>
+      <li>No Shorts or live streams, only videos 5 to 60 minutes long.</li>
+      <li>At most 2 a day from this channel, 6 a day from all channels. Extra ones wait for the next day.</li>
+      <li>If 5 of its videos sit unopened, it pauses until you resume it.</li>
+    </ul>
+    <p class="auto-status" id="auto-status">{% if auto.paused %}<b>Paused:</b> {{ auto.unopened }} automatic videos from this channel are still unopened, so nothing more comes until you resume.{% elif auto.on %}<b>On.</b> {{ auto.today }} downloaded today, {{ auto.total }} so far.{% endif %}</p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" id="auto-cancel">Close</button>
+      {% if auto.paused %}<button type="button" class="btn" data-auto="off">Turn off</button><button type="button" class="btn-primary" data-auto="resume">Resume</button>
+      {% elif auto.on %}<button type="button" class="btn-primary btn-danger-fill" data-auto="off">Turn off</button>
+      {% else %}<button type="button" class="btn-primary" data-auto="on">Turn on</button>{% endif %}
+    </div>
+  </dialog>
 
   <div class="channel-switch segmented" id="channel-switch" role="tablist" aria-label="Show">
     <button type="button" role="tab" class="on" aria-selected="true" data-view="videos">Videos</button>
@@ -137,6 +156,25 @@ document.getElementById('fav-btn')?.addEventListener('click', async e => {
     b.disabled = false;
   }
 });
+// ⚡ Auto-download: a small sheet that explains the rules, with one button to switch it.
+(function () {
+  const d = document.getElementById('auto-dialog');
+  document.getElementById('auto-open').onclick = () => d.showModal();
+  document.getElementById('auto-cancel').onclick = () => d.close();
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  d.querySelectorAll('[data-auto]').forEach(b => b.onclick = async () => {
+    const action = b.dataset.auto;
+    b.disabled = true;
+    try {
+      const r = await fetch('/api/auto/' + d.dataset.cid, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action, title: d.dataset.title})});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw 0;
+      const msg = {on: 'Auto-download is on. New videos come by themselves.', off: 'Auto-download is off. What’s downloaded stays.', resume: 'Resumed. New videos can come again.'}[action];
+      location.href = location.pathname + '?msg=' + encodeURIComponent(msg);
+    } catch { b.disabled = false; toast('Couldn’t change Auto-download. Try again.'); }
+  });
+})();
 (function () {
   const d = document.getElementById('unsub-dialog');
   if (!d) return;
