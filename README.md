@@ -89,6 +89,9 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Downloading page**: an album is one row ("Song 4 of 11 · Tags and cover"), with cancel (stops after the current song; songs already saved stay), and retry or remove for failed albums.
 - **My videos › Music**: a third half next to Watch once and Library. Albums grouped by artist, a search box (band, album or song title), and a purple Music part in the storage bar. Covers come from each album's `cover.jpg`, so they show without YouTube; album pages of albums you have also open from what's saved when YouTube doesn't answer.
 - **Settings › Music**: where the music folder is and whether the app can write to it, the format, the folder naming, and the one-time guide to put music in the NAS's `music` shared folder.
+- **Artist pages**: tap a band under Search › Music, or the band's name on an album page, for all its releases on YouTube (albums, EPs and singles, newest first), with "In your music" marks.
+- **Album player**: an album you have plays right on its album page, from the music folder (no YouTube needed): Play, or tap a song. It plays the album in order and stops at the end, keeps going with the iPhone locked, and shows the song on the lock screen.
+- **Paste a link**: a `music.youtube.com` album link (or any `OLAK5uy_…` album playlist link) pasted on the Downloading page opens the album page.
 - Music is separate from videos and is never deleted automatically (not by Watch once tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
 
 ## Keep vs. Watch once

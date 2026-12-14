@@ -12,7 +12,7 @@
 
 <form method="post" action="/downloads/add" class="paste-box" id="paste-form">
   <svg><use href="#i-link"/></svg>
-  <input type="url" name="links" id="links" placeholder="Paste YouTube links (videos or a playlist)" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+  <input type="url" name="links" id="links" placeholder="Paste YouTube links (videos, a playlist or an album)" autocomplete="off" autocapitalize="off" spellcheck="false" required>
   <button class="btn-primary"><svg><use href="#i-download"/></svg><span>Download</span></button>
 </form>
 {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% set section = "search" %}
+{% block title %}{{ artist.name if artist else "Artist" }} · YT Snatcher{% endblock %}
+{% block usage %}data-usage="scroll"{% endblock %}
+{% block content %}
+<div class="artist-page">
+  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/search')"><svg><use href="#i-back"/></svg>Back</a>
+  {% if error %}
+  <div class="notice error">{{ error }}</div>
+  <div class="empty"><svg><use href="#i-music"/></svg><h3>Couldn't load this artist</h3><p>YouTube didn't answer. It may be busy.</p><a class="btn" href="">Try again</a></div>
+  {% else %}
+  <div class="artist-head">
+    <div class="artist-avatar">{% if artist.avatar %}<img src="{{ artist.avatar }}" alt="" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}</div>
+    <div class="artist-text">
+      <h1>{{ artist.name }}</h1>
+      <div class="muted small">{{ artist.releases|length }} release{{ "s" if artist.releases|length != 1 }} on YouTube{% set mine = artist.releases|selectattr("id", "in", have)|list %}{% if mine %} · {{ mine|length }} in your music{% endif %}</div>
+    </div>
+  </div>
+  {% if artist.releases %}
+  <h2 class="section-title">Releases <span class="title-note">· albums, EPs and singles, newest first</span></h2>
+  {% set albums = artist.releases %}{% set source = "artist" %}
+  <div class="grid album-grid">
+    {% for a in albums %}
+    <a class="album-tile" href="/music/album/{{ a.id }}">
+      <div class="album-cover">
+        {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
+        {% if a.id in have %}<span class="music-badge"><svg><use href="#i-check"/></svg>In your music</span>
+        {% elif a.id in busy %}<span class="music-badge busy"><span class="spinner"></span>Downloading</span>{% endif %}
+      </div>
+      <h3 class="card-title">{{ a.title }}</h3>
+      <div class="card-meta">{{ a.kind }}{% if a.count %} · {{ a.count }} song{{ "s" if a.count != 1 }}{% endif %}</div>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty"><svg><use href="#i-music"/></svg><h3>No releases found</h3><p>YouTube lists no albums or singles for this artist.</p></div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}
