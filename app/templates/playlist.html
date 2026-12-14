@@ -27,8 +27,10 @@
       <div class="channel-desc" id="desc"><p>{{ pl.description }}</p><button type="button" class="btn-ghost more-toggle" id="desc-toggle" hidden>More</button></div>
       {% endif %}
       <div class="playlist-actions">
+        {% if pl.videos %}<button type="button" class="btn-primary" id="pl-download"><svg><use href="#i-download"/></svg>Download playlist</button>{% endif %}
         <a class="btn" href="https://www.youtube.com/playlist?list={{ pid }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube</a>
       </div>
+      <a class="btn btn-ghost pl-in-library" id="pl-in-library" href="{{ linked_url or '' }}" {% if not linked_url %}hidden{% endif %}><svg><use href="#i-folder"/></svg>Open in your Library</a>
     </aside>
 
     <section class="playlist-videos">
@@ -50,6 +52,35 @@
   </div>
   {% endif %}
 </div>
+
+<dialog class="sheet pl-sheet" id="pl-sheet" aria-labelledby="pls-title">
+  <h3 id="pls-title">Download this playlist</h3>
+  <div class="pls-name">{{ pl.title }}</div>
+  <p class="muted small pls-summary" id="pls-summary"><span class="spinner"></span> Asking YouTube for the whole playlist…</p>
+  <form id="pls-form" hidden>
+    <div class="pls-label">Where should they go?</div>
+    <label class="check-row pls-choice">
+      <input type="radio" name="where" value="keep" checked>
+      <span><b><svg class="ic"><use href="#i-star-fill"/></svg> Library, as its own category</b>
+        <span class="muted small">Stays until you delete it. Shown in playlist order.</span>
+        <span class="pls-cat" id="pls-cat">
+          <span class="pls-field"><span class="muted small">Category name</span><input type="text" id="pls-catname" maxlength="60" autocomplete="off"></span>
+          <span class="pls-field"><span class="muted small">Inside</span><select id="pls-parent"><option value="">Nothing (top level)</option></select></span>
+          <span class="muted small" id="pls-linked" hidden></span>
+        </span>
+      </span>
+    </label>
+    <label class="check-row pls-choice">
+      <input type="radio" name="where" value="once">
+      <span><b>Watch once</b><span class="muted small" id="pls-once-text">Each one cleans itself up after you watch it, like any other download.</span></span>
+    </label>
+    <p class="muted small pls-order"><svg class="ic"><use href="#i-list"/></svg> Downloads in playlist order, part 1 first, so you can start watching while the rest come in.</p>
+  </form>
+  <div class="sheet-actions">
+    <button type="button" class="btn" id="pls-cancel">Cancel</button>
+    <button type="button" class="btn-primary" id="pls-go" disabled><svg><use href="#i-download"/></svg><span>Download</span></button>
+  </div>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
@@ -78,6 +109,100 @@ document.addEventListener('submit', async e => {
     f.replaceWith(a); toast('Added to downloads'); window.watchDownloads?.();
   } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>'; toast('Couldn’t add the download'); }
 });
+
+// "Download playlist": every video you don't have yet, in playlist order, into its own Library
+// category or Watch once.
+(function () {
+  const open = document.getElementById('pl-download'), d = document.getElementById('pl-sheet');
+  if (!open || !d) return;
+  const summary = document.getElementById('pls-summary'), form = document.getElementById('pls-form');
+  const go = document.getElementById('pls-go'), goText = go.querySelector('span');
+  const nameIn = document.getElementById('pls-catname'), parentSel = document.getElementById('pls-parent');
+  const linkedEl = document.getElementById('pls-linked'), catBox = document.getElementById('pls-cat');
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const pathText = crumbs => crumbs.map(c => (c.emoji ? c.emoji + ' ' : '') + c.name).join(' › ');
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  let plan = null, busy = false;
+
+  const where = () => form.querySelector('input[name=where]:checked').value;
+  function refresh() {
+    if (!plan) return;
+    const keep = where() === 'keep';
+    catBox.classList.toggle('off', !keep);
+    nameIn.disabled = parentSel.disabled = !keep;
+    if (plan.new) { goText.textContent = `Download ${plural(plan.new, 'video')}`; go.disabled = busy; }
+    else if (keep && plan.have) { goText.textContent = 'Add to Library'; go.disabled = busy; }
+    else { goText.textContent = 'Nothing new to download'; go.disabled = true; }
+    const parts = [plan.new ? plural(plan.new, 'new video') : `Nothing new, you already have ${plan.have === 1 ? 'it' : 'all ' + plan.have}`];
+    if (plan.time) parts.push(plan.time + ' in total');
+    if (plan.have && plan.new) parts.push(keep ? `${plan.have} you already have go in the category too` : `${plan.have} you already have ${plan.have === 1 ? 'is' : 'are'} skipped`);
+    if (plan.waiting) parts.push(`${plan.waiting} already waiting to download`);
+    let text = parts.join(' · ') + '.';
+    if (plan.cut_off) text += ` Only the first ${plan.max} videos are downloaded.`;
+    summary.textContent = text;
+  }
+
+  async function load() {
+    plan = null; form.hidden = true; go.disabled = true; goText.textContent = 'Download';
+    summary.innerHTML = '<span class="spinner"></span> Asking YouTube for the whole playlist…';
+    try {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 100000);
+      const r = await fetch('/api/playlist/{{ pid }}/plan', {signal: ctl.signal, cache: 'no-store'}).finally(() => clearTimeout(timer));
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      plan = await r.json();
+    } catch {
+      summary.innerHTML = 'Couldn’t reach YouTube. <button type="button" class="btn-ghost" id="pls-retry">Try again</button>';
+      document.getElementById('pls-retry').onclick = load;
+      return;
+    }
+    parentSel.innerHTML = '<option value="">Nothing (top level)</option>' +
+      plan.categories.filter(c => !plan.linked || c.id !== plan.linked.id)
+        .map(c => `<option value="${c.id}">${esc(pathText(c.crumbs))}</option>`).join('');
+    parentSel.value = plan.parent || '';
+    nameIn.value = plan.name;
+    linkedEl.hidden = !plan.linked;
+    if (plan.linked) linkedEl.textContent = `You downloaded this playlist before into ${pathText(plan.linked.crumbs)}. New videos go there too.`;
+    form.hidden = false;
+    refresh();
+  }
+
+  form.addEventListener('change', refresh);
+  open.onclick = () => { d.showModal(); load(); };
+  document.getElementById('pls-cancel').onclick = () => d.close();
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+
+  go.onclick = async () => {
+    if (!plan || busy) return;
+    const keep = where() === 'keep';
+    if (keep && !nameIn.value.trim()) { nameIn.focus(); return; }
+    busy = true; go.disabled = true; goText.textContent = 'Starting…';
+    try {
+      const r = await fetch('/api/playlist/{{ pid }}/download', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(keep ? {where: 'keep', name: nameIn.value.trim(), parent: parentSel.value} : {where: 'once'}),
+      });
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const res = await r.json();
+      const added = new Set(res.added);
+      for (const row of document.querySelectorAll('.pl-row')) {
+        const f = row.querySelector('.dl-form');
+        if (f && added.has(row.dataset.id)) {
+          const a = document.createElement('a');
+          a.className = 'btn dl-btn queued'; a.href = '/downloading'; a.innerHTML = '<span class="spinner"></span>';
+          f.replaceWith(a);
+        }
+      }
+      if (res.category) { const l = document.getElementById('pl-in-library'); l.href = res.category.url; l.hidden = false; }
+      d.close();
+      toast(added.size ? `Downloading ${plural(added.size, 'video')}, part 1 first` : 'Added to your Library');
+      window.watchDownloads?.();
+    } catch {
+      goText.textContent = 'Couldn’t start · Try again'; go.disabled = false;
+    } finally { busy = false; }
+  };
+})();
 
 // Big playlists: 50 videos at a time. The next 50 only come when you tap "Show more".
 (function () {

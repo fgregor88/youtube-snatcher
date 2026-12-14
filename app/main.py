@@ -665,6 +665,7 @@ async def playlist_page(request: Request, pid: str, ch: str = ""):
             "dl_status": status,
             "downloaded": sum(1 for v in (pl or {}).get("videos", []) if status.get(v["id"]) == "done"),
             "next_start": 1 + playlists_mod.PAGE_SIZE,
+            "linked_url": _downloads_url("keep", cat=linked["id"]) if (linked := categories.for_playlist(pid)) else "",
         },
     )
 
@@ -685,6 +686,89 @@ async def playlist_more(request: Request, pid: str, start: int = 51):
     resp.headers["X-Has-More"] = "1" if pl["has_more"] else "0"
     resp.headers["X-Next-Start"] = str(max(1, start) + playlists_mod.PAGE_SIZE)
     return resp
+
+
+# ---------------------------------------------------------------- download a whole playlist
+
+
+def _hm(seconds: int) -> str:
+    h, m = divmod(round(seconds / 60), 60)
+    return f"{h} h {m} m" if h else f"{m} m"
+
+
+async def _whole_playlist(pid: str) -> dict:
+    return await asyncio.wait_for(asyncio.to_thread(playlists.whole, pid), PLAYLIST_TIMEOUT * 2)
+
+
+@app.get("/api/playlist/{pid}/plan")
+async def playlist_plan(request: Request, pid: str):
+    """What "Download playlist" would do: how many videos are new, which you already have, and
+    where they could go in the Library."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        pl = await _whole_playlist(pid)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    status = download_manager.status_by_video()
+    new = [v for v in pl["videos"] if status.get(v["id"]) in (None, "failed")]
+    have = sum(1 for v in pl["videos"] if status.get(v["id"]) == "done")
+    linked = categories.for_playlist(pid)
+    secs = [v["seconds"] for v in new]
+    return {
+        "title": pl["title"],
+        "total": len(pl["videos"]),
+        "new": len(new),
+        "have": have,
+        "waiting": len(pl["videos"]) - len(new) - have,
+        "time": _hm(sum(secs)) if secs and all(secs) else "",
+        "cut_off": pl["cut_off"],
+        "max": playlists_mod.MAX_DOWNLOAD,
+        "categories": [{"id": r["id"], "crumbs": _crumbs(r["id"])} for r in categories.all_paths()],
+        "name": linked["name"] if linked else pl["title"][:categories_mod.MAX_NAME],
+        "parent": (linked or {}).get("parent") or "",
+        "linked": {"id": linked["id"], "crumbs": _crumbs(linked["id"])} if linked else None,
+    }
+
+
+@app.post("/api/playlist/{pid}/download")
+async def playlist_download(request: Request, pid: str):
+    """Download every video of a playlist you don't have yet, in playlist order.
+    Send {"where": "keep", "name": "…", "parent": category id or ""} or {"where": "once"}."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    body = await _json_body(request)
+    keep = body.get("where") == "keep"
+    try:
+        pl = await _whole_playlist(pid)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    if not pl["videos"]:
+        return JSONResponse({"error": "empty"}, status_code=400)
+    status = download_manager.status_by_video()
+    videos = pl["videos"] if keep else [v for v in pl["videos"] if status.get(v["id"]) in (None, "failed")]
+    cat = None
+    if keep:
+        parent = str(body.get("parent") or "")
+        cat = categories.create(str(body.get("name") or "").strip() or pl["title"], parent if categories.get(parent) else None)
+        if not cat:
+            return JSONResponse({"error": "empty name"}, status_code=400)
+        categories.link_playlist(cat["id"], pid)
+    jobs = download_manager.add_playlist(videos, {"id": pid, "title": pl["title"]}, keep)
+    if cat:
+        categories.file_many([j["video_id"] for j in jobs], cat["id"])
+    added = [v["id"] for v in videos if status.get(v["id"]) in (None, "failed")]
+    if added:
+        usage.picked_download()  # one pick for the whole playlist
+        reminders.picked()
+    return {
+        "added": added,
+        "category": {"id": cat["id"], "crumbs": _crumbs(cat["id"]), "url": _downloads_url("keep", cat=cat["id"])} if cat else None,
+    }
 
 
 # ---------------------------------------------------------------- search
@@ -1163,6 +1247,8 @@ def _crumbs(cid: str, below: str | None = None) -> list[dict]:
 
 
 def _keep_sort(jobs: list[dict], sort: str) -> list[dict]:
+    if sort == "order":  # a downloaded playlist: part 1 first, anything else after it
+        return sorted(jobs, key=lambda j: (j.get("playlist_pos") is None, j.get("playlist_pos") or 0, j.get("kept_at") or 0))
     if sort == "az":
         return sorted(jobs, key=lambda j: (j.get("title") or "").lower())
     if sort == "newest":
@@ -1175,7 +1261,10 @@ def _keep_context(kept: list[dict], cat: str, q: str, sort: str) -> dict:
     """Everything the Keep tab needs: categories, tags saying where each video is filed, search results."""
     by_vid = {j["video_id"]: j for j in kept}
     cat_ids = set(categories.cats)
-    sort = sort if sort in ("practised", "newest", "az") else "practised"
+    playlist_cat = bool(cat and (categories.get(cat) or {}).get("playlist"))
+    if playlist_cat and sort not in ("practised", "newest", "az"):
+        sort = "order"  # a category made by "Download playlist" opens in playlist order
+    sort = sort if sort in ("practised", "newest", "az", "order") else "practised"
 
     def info(c: dict) -> dict:
         vids = [v for v in categories.videos_in(categories.subtree(c["id"])) if v in by_vid]
@@ -1191,7 +1280,7 @@ def _keep_context(kept: list[dict], cat: str, q: str, sort: str) -> dict:
             out[j["id"]] = [_crumbs(c, within) for c in categories.of_video(j["video_id"]) if c in inside and c != within]
         return out
 
-    ctx: dict = {"sort": sort, "q": q, "cat": None, "has_categories": bool(cat_ids)}
+    ctx: dict = {"sort": sort, "q": q, "cat": None, "has_categories": bool(cat_ids), "playlist_cat": playlist_cat}
     if q:
         ql = q.lower()
         cats = [c for c in categories.cats.values() if ql in c["name"].lower()]

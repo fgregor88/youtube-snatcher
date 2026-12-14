@@ -162,6 +162,33 @@ class Categories:
             self._save()
             return True
 
+    def for_playlist(self, pid: str) -> dict | None:
+        """The category made by "Download playlist" for this YouTube playlist, if there is one."""
+        return next((c for c in self.cats.values() if c.get("playlist") == pid), None)
+
+    def link_playlist(self, cid: str, pid: str):
+        """Remember that this category holds a YouTube playlist (its videos then sort in playlist order)."""
+        with self._lock:
+            if cid not in self.cats or self.cats[cid].get("playlist") == pid:
+                return
+            for c in self.cats.values():  # one category per playlist: the newest one wins
+                if c.get("playlist") == pid:
+                    c.pop("playlist")
+            self.cats[cid]["playlist"] = pid
+            self._save()
+
+    def file_many(self, video_ids: list[str], cid: str) -> bool:
+        with self._lock:
+            if cid not in self.cats:
+                return False
+            for v in video_ids:
+                ids = self.filed.setdefault(v, [])
+                if cid not in ids:
+                    ids.append(cid)
+            self.cats[cid]["used_at"] = time.time()
+            self._save()
+            return True
+
     def file(self, video_id: str, cid: str, on: bool = True) -> bool:
         with self._lock:
             if cid not in self.cats:

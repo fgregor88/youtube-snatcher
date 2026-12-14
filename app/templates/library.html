@@ -55,7 +55,7 @@
       {% if jcid %}<a href="/channel/{{ jcid }}" class="avatar-link">{{ avatar(j.channel, jcid) }}</a>{% else %}{{ avatar(j.channel) }}{% endif %}
       <div class="card-text">
         <h3 class="card-title"><a href="/watch/{{ j.id }}">{{ j.title }}</a></h3>
-        <div class="card-meta">{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>
+        <div class="card-meta">{% if sort == "order" and j.playlist_pos %}Part {{ j.playlist_pos }} · {% endif %}{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>
         {% if where or tags %}
         <div class="chips">{% if where %}{% if j.kept %}<span class="chip where-tag kept"><svg><use href="#i-star-fill"/></svg>Library</span>{% else %}<span class="chip where-tag">Watch once</span>{% endif %}{% endif %}{% for t in tags or [] %}<a class="chip filed-tag" href="/library?cat={{ t[-1].id }}" title="Filed in {% for c in t %}{{ c.name }}{% if not loop.last %} › {% endif %}{% endfor %}"><svg><use href="#i-folder"/></svg>{{ trail(t) }}</a>{% endfor %}</div>
         {% endif %}

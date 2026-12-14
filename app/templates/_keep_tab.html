@@ -1,7 +1,7 @@
 {# The Keep tab: the top level, a category page, or search results. Included from downloads.html. #}
-{% macro sort_links(base) %}
+{% macro sort_links(base, playlist=false) %}
 <nav class="segmented sort-links" aria-label="Sort">
-  {% for key, label in [("practised", "Recently watched"), ("newest", "Newest"), ("az", "A–Z")] %}
+  {% for key, label in ([("order", "Playlist order")] if playlist else []) + [("practised", "Recently watched"), ("newest", "Newest"), ("az", "A–Z")] %}
   <a href="{{ base }}{{ '&' if '?' in base else '?' }}sort={{ key }}" {% if sort == key %}class="on" aria-current="true"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
@@ -52,7 +52,7 @@
 
   <div class="list-head">
     <h2 class="section-title">All {{ videos|length }} {{ cat.name }} video{{ "s" if videos|length != 1 }}{% if tiles %} <span>· including everything inside</span>{% endif %}</h2>
-    {% if videos|length > 1 %}{{ sort_links("/library?cat=" ~ cat.id) }}{% endif %}
+    {% if videos|length > 1 %}{{ sort_links("/library?cat=" ~ cat.id, playlist_cat) }}{% endif %}
   </div>
   {% if videos %}
   <div class="grid">{% for j in videos %}{{ dl_card(j, "keep", tags[j.id]) }}{% endfor %}</div>

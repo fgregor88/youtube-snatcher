@@ -27,6 +27,7 @@ PAGE_KEEP_SECONDS = 3600
 PAGE_SIZE = 50
 MAX_PLAYLISTS = 200  # a channel's Playlists tab, all at once, up to this many
 PAGES_KEPT = 40
+MAX_DOWNLOAD = 500  # "Download playlist" takes at most this many videos of one playlist
 GONE_TITLES = ("[private video]", "[deleted video]", "[unavailable video]")
 
 
@@ -224,4 +225,48 @@ class Playlists:
                 if len(self.counts) > 5000:
                     self.counts = dict(list(self.counts.items())[-4000:])
                 self._save()
+        return result
+
+    # ------------------------------------------------------------------ the whole playlist, for downloading it
+
+    def whole(self, pid: str) -> dict:
+        """The playlist's title and channel plus all its videos in order (up to MAX_DOWNLOAD).
+
+        Kept in memory for an hour, so the "Download playlist" panel and the download itself
+        ask YouTube only once.
+        """
+        now = time.time()
+        key = (pid, 0)  # page 0 = the whole playlist
+        with self._lock:
+            if key in self._pages and now - self._pages[key][0] < PAGE_KEEP_SECONDS:
+                return self._pages[key][1]
+        with yt_dlp.YoutubeDL(_opts(f"1-{MAX_DOWNLOAD}")) as ydl:
+            info = ydl.extract_info(f"https://www.youtube.com/playlist?list={pid}", download=False) or {}
+        cid = info.get("channel_id") or info.get("uploader_id") or ""
+        if not re.fullmatch(r"UC[0-9A-Za-z_-]{22}", cid or ""):
+            cid = ""
+        channel = info.get("channel") or info.get("uploader") or ""
+        videos, seen = [], set()
+        for i, e in enumerate(info.get("entries") or []):
+            if not e or str(e.get("title") or "").strip().lower() in GONE_TITLES:
+                continue
+            v = _video_from_entry(e, e.get("channel_id") or cid, e.get("channel") or e.get("uploader") or channel)
+            if v and v["id"] not in seen:
+                seen.add(v["id"])
+                v["pos"] = e.get("playlist_index") or i + 1
+                v["seconds"] = int(e.get("duration") or 0)
+                videos.append(v)
+        count = info.get("playlist_count")
+        result = {
+            "id": pid,
+            "title": info.get("title") or "Playlist",
+            "channel": channel,
+            "channel_id": cid,
+            "videos": videos,
+            "cut_off": isinstance(count, int) and count > MAX_DOWNLOAD,
+        }
+        with self._lock:
+            if len(self._pages) >= PAGES_KEPT:
+                self._pages.pop(min(self._pages, key=lambda k: self._pages[k][0]))
+            self._pages[key] = (time.time(), result)
         return result
