@@ -227,7 +227,7 @@ document.getElementById('fav-btn')?.addEventListener('click', async e => {
       const res = await r.json().catch(() => ({}));
       if (r.status === 409) { btn.disabled = false; toast('Tick “I know” first, then Save.'); if (tick) tick.focus(); return; }
       if (!r.ok) { btn.disabled = false; toast(res.error || 'Couldn’t save. Try again.'); return; }
-      location.href = location.pathname + '?msg=' + encodeURIComponent(msg);
+      go(location.pathname + '?msg=' + encodeURIComponent(msg));
     } catch { btn.disabled = false; toast('Couldn’t save. Try again.'); }
   }
   document.getElementById('auto-form').onsubmit = e => {

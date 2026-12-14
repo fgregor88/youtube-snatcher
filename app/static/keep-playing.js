@@ -1,0 +1,197 @@
+// Keep the music playing while you move around the app.
+//
+// Normally every tab or link loads a whole new page, which also throws away the music bar and
+// stops the song. While the music bar is open (a song is playing or paused), this script loads
+// the next page in the background instead and swaps it in, leaving the music bar where it is.
+// When the bar is closed (✕), everything works exactly like before: normal page loads.
+//
+// Swapping a page in works like a fresh page load: the old page's timers, window/document
+// listeners and observers are switched off, its page scripts run again for the new page, and
+// "pagehide" is sent first so the page can save what it needs (the ⏱ timer, the video position).
+// If anything goes wrong, it falls back to a normal page load.
+//
+// Loaded in <head>, before any other script. The music bar (music-player.js) uses keepPlaying.raw
+// so its own timers and listeners survive the swaps.
+(function () {
+  const raw = {
+    setTimeout: window.setTimeout.bind(window), setInterval: window.setInterval.bind(window),
+    clearTimeout: window.clearTimeout.bind(window), clearInterval: window.clearInterval.bind(window),
+    add: EventTarget.prototype.addEventListener, remove: EventTarget.prototype.removeEventListener,
+    fetch: window.fetch.bind(window),
+  };
+
+  // ---------------------------------------------------------------- what the current page set up
+  let gen = 1;  // which page is showing; bumped on every swap
+  const timers = new Set(), intervals = new Set(), listeners = [], observers = new Set();
+
+  window.setTimeout = function (fn, ms, ...args) {
+    const g = gen;
+    const id = raw.setTimeout(() => {
+      timers.delete(id);
+      if (g === gen && typeof fn === 'function') fn(...args);
+    }, ms);
+    timers.add(id);
+    return id;
+  };
+  window.setInterval = function (fn, ms, ...args) {
+    const g = gen;
+    const id = raw.setInterval(() => { if (g === gen && typeof fn === 'function') fn(...args); }, ms);
+    intervals.add(id);
+    return id;
+  };
+  // Only listeners on things that stay across a swap need switching off; everything else
+  // belongs to the old page's elements and goes away with them.
+  const lasting = t => t === window || t === document || t === document.documentElement || t === document.body;
+  EventTarget.prototype.addEventListener = function (type, fn, opts) {
+    const t = this == null ? window : this;
+    if (lasting(t)) listeners.push([t, type, fn, opts]);
+    return raw.add.call(t, type, fn, opts);
+  };
+  // A request the old page started never answers once the page is gone (so it can't touch the new one).
+  window.fetch = function (...args) {
+    const g = gen;
+    return raw.fetch(...args).then(
+      r => (g === gen ? r : new Promise(() => {})),
+      e => (g === gen ? Promise.reject(e) : new Promise(() => {})));
+  };
+  for (const name of ['IntersectionObserver', 'MutationObserver', 'ResizeObserver']) {
+    const Orig = window[name];
+    if (!Orig) continue;
+    window[name] = class extends Orig { constructor(...a) { super(...a); observers.add(this); } };
+  }
+
+  function teardown() {
+    gen++;
+    timers.forEach(id => raw.clearTimeout(id)); timers.clear();
+    intervals.forEach(id => raw.clearInterval(id)); intervals.clear();
+    for (const [t, type, fn, opts] of listeners.splice(0)) raw.remove.call(t, type, fn, opts);
+    observers.forEach(o => { try { o.disconnect(); } catch {} }); observers.clear();
+  }
+
+  // ---------------------------------------------------------------- swapping pages
+  const on = () => !!window.musicPlayer?.isOpen?.();  // only while the music bar is open
+  const here = () => location.pathname + location.search;
+  let shown = here();   // the page that is on screen (without #part)
+  let busy = 0;         // the latest navigation wins
+
+  // Links and forms that must stay normal page loads.
+  const SKIP = /^\/(logout|media\/|music\/file\/|music\/cover\/|static\/|api\/|avatar\/|login)/;
+
+  async function navigate(url, {method = 'GET', body = null, replace = false, pop = false, keepScroll = false} = {}) {
+    const u = new URL(url, location.href);
+    const ticket = ++busy;
+    document.documentElement.classList.add('kp-loading');
+    try {
+      const r = await raw.fetch(u.href, {method, body, credentials: 'same-origin', headers: {'X-Keep-Playing': '1'}});
+      if (ticket !== busy) return;
+      const final = new URL(r.url || u.href);
+      if (!(r.headers.get('content-type') || '').includes('text/html') || final.pathname === '/login' || final.origin !== location.origin) {
+        location.href = final.href; return;
+      }
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      if (ticket !== busy) return;
+      // A page that wasn't redirected keeps its #part (e.g. /settings#music).
+      if (!final.hash && u.hash && final.pathname === u.pathname && final.search === u.search) final.hash = u.hash;
+
+      if (!pop) {
+        history.replaceState({...(history.state || {}), kp: 1, scroll: scrollY}, '');
+        if (replace) history.replaceState({kp: 1}, '', final.href);
+        else history.pushState({kp: 1}, '', final.href);
+      }
+      const y = keepScroll ? scrollY : pop ? (history.state?.scroll || 0) : 0;
+      swap(doc);
+      shown = here();
+      await runScripts();
+      if (final.hash && !keepScroll && !pop) document.getElementById(decodeURIComponent(final.hash.slice(1)))?.scrollIntoView();
+      else scrollTo(0, y);
+    } catch (e) {
+      if (ticket === busy) location.href = u.href;  // fall back to a normal page load
+    } finally {
+      if (ticket === busy) document.documentElement.classList.remove('kp-loading');
+    }
+  }
+
+  function swap(doc) {
+    // Let the old page save its things (⏱ timer, video position), stop its videos, then switch it off.
+    try { window.dispatchEvent(typeof PageTransitionEvent === 'function' ? new PageTransitionEvent('pagehide', {persisted: false}) : new Event('pagehide')); } catch {}
+    document.querySelectorAll('video, audio').forEach(m => { if (!m.closest('[data-keep]')) { try { m.pause(); } catch {} } });
+    teardown();
+
+    document.title = doc.title;
+    const html = document.documentElement;
+    if (doc.documentElement.hasAttribute('data-theme')) html.dataset.theme = doc.documentElement.dataset.theme;
+    else delete html.dataset.theme;
+    const body = document.body;
+    for (const a of [...body.attributes]) body.removeAttribute(a.name);
+    for (const a of doc.body.attributes) body.setAttribute(a.name, a.value);
+    // The music bar and its script (marked data-keep) stay; the new page brings its own copy, which is skipped.
+    const keep = [...body.children].filter(el => el.hasAttribute('data-keep'));
+    for (const el of [...body.childNodes]) if (!keep.includes(el)) el.remove();
+    const first = keep[0] || null;
+    for (const el of [...doc.body.childNodes]) {
+      if (el.nodeType === 1 && el.hasAttribute('data-keep')) continue;
+      body.insertBefore(document.adoptNode(el), first);
+    }
+    document.dispatchEvent(new CustomEvent('keep:swap'));
+  }
+
+  // Scripts that arrive with a swapped-in page don't run by themselves: run them, in order.
+  async function runScripts() {
+    for (const old of [...document.body.querySelectorAll('script')]) {
+      if (old.closest('[data-keep]') || old.hasAttribute('data-keep')) continue;
+      if (old.type && !/javascript|module/.test(old.type)) continue;
+      const s = document.createElement('script');
+      for (const a of old.attributes) s.setAttribute(a.name, a.value);
+      s.textContent = old.textContent;
+      if (s.src) {
+        await new Promise(res => { s.onload = s.onerror = res; old.replaceWith(s); });
+      } else {
+        old.replaceWith(s);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- clicks, forms, back button
+  function wanted(a) {
+    if (!a || a.hasAttribute('download') || (a.target && a.target !== '_self')) return false;
+    const u = new URL(a.href, location.href);
+    if (u.origin !== location.origin || !/^https?:$/.test(u.protocol) || SKIP.test(u.pathname)) return false;
+    if (u.hash && u.pathname + u.search === shown) return false;  // a #part of this same page
+    return u;
+  }
+  raw.add.call(window, 'click', e => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !on()) return;
+    const a = e.target.closest?.('a[href]');
+    const u = a && wanted(a);
+    if (!u) return;
+    e.preventDefault();
+    navigate(u.href);
+  });
+  raw.add.call(window, 'submit', e => {
+    if (e.defaultPrevented || !on()) return;
+    const form = e.target, sub = e.submitter;
+    if ((form.target && form.target !== '_self') || form.hasAttribute('data-full-load')) return;
+    const action = new URL(sub?.getAttribute('formaction') || form.getAttribute('action') || location.href, location.href);
+    if (action.origin !== location.origin || SKIP.test(action.pathname)) return;
+    const method = (sub?.getAttribute('formmethod') || form.getAttribute('method') || 'get').toLowerCase();
+    let data;
+    try { data = new FormData(form, sub); } catch { data = new FormData(form); if (sub?.name) data.append(sub.name, sub.value); }
+    e.preventDefault();
+    if (method === 'post') navigate(action.href, {method: 'POST', body: data});
+    else { action.search = new URLSearchParams(data).toString(); navigate(action.href); }
+  });
+  raw.add.call(window, 'popstate', () => {
+    if (here() === shown) return;  // only the #part changed
+    if (on()) navigate(location.href, {pop: true});
+    else location.reload();  // the music bar was closed meanwhile: load this page normally
+  });
+
+  // For page scripts: go to a page / reload this one without stopping the music.
+  window.go = (url, replace = false) => {
+    if (on()) return navigate(url, {replace});
+    if (replace) location.replace(url); else location.href = url;
+  };
+  window.reloadPage = () => (on() ? navigate(location.href, {replace: true, keepScroll: true}) : location.reload());
+
+  window.keepPlaying = {raw, navigate, stats: () => ({timers: timers.size, intervals: intervals.size, listeners: listeners.length, observers: observers.size})};
+})();

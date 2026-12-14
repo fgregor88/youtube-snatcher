@@ -74,7 +74,7 @@
       {% endif %}
     </section>
   </div>
-  {% if album.playable %}{% include "_music_player.html" %}{% include "_mix_add.html" %}{% endif %}
+  {% if album.playable %}{% include "_mix_add.html" %}{% endif %}
   {% endif %}
 </div>
 {% endblock %}
@@ -95,7 +95,7 @@
   let wasActive = false;
   function render(st) {
     clearTimeout(timer);
-    if (wasActive && st && st.status === 'done') { location.reload(); return; }  // now it can be played here
+    if (wasActive && st && st.status === 'done') { reloadPage(); return; }  // now it can be played here
     wasActive = !!st && (st.status === 'queued' || st.status === 'downloading');
     document.querySelectorAll('.track').forEach(t => t.classList.remove('now', 'got', 'bad'));
     if (!st || !st.status) { box.hidden = true; return; }

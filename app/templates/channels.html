@@ -89,9 +89,9 @@
 
 {% block scripts %}
 <script>
-const f = document.getElementById('filter');
-const favList = document.getElementById('fav-list');
-const allList = document.getElementById('channel-list');
+var f = document.getElementById('filter');
+var favList = document.getElementById('fav-list');
+var allList = document.getElementById('channel-list');
 function filter() {
   if (!f) return;
   const q = f.value.trim().toLowerCase(); let n = 0;
