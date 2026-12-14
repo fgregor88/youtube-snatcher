@@ -13,3 +13,7 @@ services:
       FEED_SIZE: "100"
     volumes:
       - ./data:/data
+      # Music (albums from the Search tab's Music side). Without this line music goes to data/music.
+      # With it, albums go into the NAS's own music shared folder, where Audio Station and Plex see them.
+      # Create the "YT Snatcher" folder inside the music shared folder first (File Station).
+      # - "/volume1/music/YT Snatcher:/music"
