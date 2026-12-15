@@ -233,6 +233,30 @@
     <div class="save-bar" style="margin-top:16px"><button class="btn-primary">Save settings</button></div>
   </form>
 
+  <div class="panel" id="history" style="margin-bottom:16px">
+    <h3>🕘 History</h3>
+    <p class="muted small" style="margin:2px 0 6px">Videos you watched and songs you played, on the <a class="link" href="/history">History</a> page (Snatched › History). Stays on your NAS only.</p>
+    <form method="post" action="/history/settings">
+      <div class="setting">
+        <label class="label" for="history_on"><strong>Remember what I watch and play</strong><span>Turn off to pause the history. Nothing new is added; what's there stays.</span></label>
+        <label class="switch"><input type="checkbox" name="history_on" id="history_on" {% if s.history_on %}checked{% endif %}><span></span></label>
+      </div>
+      <div class="setting">
+        <label class="label" for="keep_days"><strong>Keep history for</strong><span>Older rows are removed by themselves.</span></label>
+        {{ select("keep_days", s.history_keep_days, [90, 365, 0], {90: "3 months", 365: "1 year", 0: "Forever"}) }}
+      </div>
+      <div class="setting"><span class="label"></span><button class="btn">Save</button></div>
+    </form>
+    <div class="setting">
+      <span class="label"><strong>Video history</strong><span>{{ hist.videos }} video{{ "s" if hist.videos != 1 }}{% if hist.since_videos %} · since {{ hist.since_videos }}{% endif %}</span></span>
+      <form method="post" action="/history/clear" onsubmit="return confirm('Clear your whole video history? Your downloads stay.')" style="margin:0"><input type="hidden" name="kind" value="videos"><button class="btn-danger" {% if not hist.videos %}disabled{% endif %}>Clear</button></form>
+    </div>
+    <div class="setting">
+      <span class="label"><strong>Music history</strong><span>{{ hist.plays }} play{{ "s" if hist.plays != 1 }}{% if hist.since_music %} · since {{ hist.since_music }}{% endif %}</span></span>
+      <form method="post" action="/history/clear" onsubmit="return confirm('Clear your whole music history? Your music stays.')" style="margin:0"><input type="hidden" name="kind" value="music"><button class="btn-danger" {% if not hist.plays %}disabled{% endif %}>Clear</button></form>
+    </div>
+  </div>
+
   <div class="panel" id="music">
     <h3>♪ Music</h3>
     <p class="muted small" style="margin:2px 0 6px">Albums you download from Search › ♪ Music. They're kept apart from your videos and are never cleaned up automatically. The storage limit only ever touches videos.</p>
