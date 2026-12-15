@@ -211,9 +211,13 @@
         if (!a || a.closest('.watch')) return;  // the YouTube button under a downloaded video doesn't count
         const m = a.href.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})/);
         if (!m) return;
-        const ch = a.closest('[data-id]')?.querySelector('a[href^="/channel/"]');
+        const card = a.closest('[data-id], .hist-row');
+        const ch = card?.querySelector('a[href^="/channel/"]');
         const cid = ch ? ch.getAttribute('href').split('/')[2] : (document.body.dataset.channel || '');
-        navigator.sendBeacon('/api/usage/youtube', new Blob([JSON.stringify({video: m[1], cid})], {type: 'text/plain'}));
+        // Title and thumbnail go along for the History page.
+        const title = (card?.querySelector('.card-title, .hist-title')?.textContent || '').trim();
+        const thumb = card?.querySelector('img')?.src || '';
+        navigator.sendBeacon('/api/usage/youtube', new Blob([JSON.stringify({video: m[1], cid, title, thumb})], {type: 'text/plain'}));
       }
       document.addEventListener('click', openedOnYouTube, true);
       document.addEventListener('auxclick', e => { if (e.button === 1) openedOnYouTube(e); }, true);

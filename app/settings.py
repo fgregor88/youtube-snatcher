@@ -91,6 +91,9 @@ DEFAULTS = {
     "strict_allowed": ["learn", "hobby"],  # types that still play in Strict mode (past a budget or at bedtime)
     "worth_it": True,  # ask "Was it worth it?" when a video ends
     "intention": "off",  # ask "What are you here for?" on opening the app: off | evening | always
+    # Watch history (see history.py).
+    "history_on": True,  # off = pause: nothing new is added
+    "history_keep_days": 365,  # 90 | 365 | 0 (forever)
 }
 
 

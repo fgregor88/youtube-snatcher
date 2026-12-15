@@ -14,6 +14,7 @@ The app talks only to YouTube. There is no YouTube sign-in, no email or notifica
 - **Playlists**: download a whole playlist in order, follow it for new parts, "Next in playlist" in the player.
 - **Automation**: auto-download new videos from channels you pick, at night, with daily limits and a storage limit.
 - **Music**: album and song search, tagged M4A or MP3 downloads to a separate music folder, artist pages, your own playlists, and a music bar that keeps playing while you move around the app.
+- **History**: 🎬 videos you watched and 🎵 songs you played, kept apart, with search, Resume / Download again / play again, and Settings › History to pause, choose how long to keep it, or clear it.
 - **Practice tools** on the player: exact speed and Start–Stop loops.
 - **Mindful use**: Your time page, break and bedtime reminders, budgets and goals, a feed nudge and a weekly review.
 

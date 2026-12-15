@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -131,6 +131,8 @@ templates.env.globals["new_downloads"] = lambda: len(_new_downloads())
 usage = usage_mod.Usage(DATA_DIR / "usage.json", lambda: youtube.LOCAL_TZ)
 video_types = usage_mod.VideoTypes(DATA_DIR / "video_types.json")
 reminders = reminders_mod.Reminders(DATA_DIR / "reminders.json", settings, lambda: youtube.LOCAL_TZ)
+# Watch history: videos watched and songs played, kept apart (see history.py).
+history = history_mod.History(DATA_DIR / "history.json", lambda: youtube.LOCAL_TZ, settings)
 
 
 def _category_type(cat_id: str) -> tuple[dict, dict | None]:
@@ -252,6 +254,9 @@ async def _start_refresher():
     _spawn(_refresh_loop())
     _spawn(_follow_loop())
     _spawn(_auto_loop())
+    if not history.backfilled:
+        jobs = {j["video_id"]: j for j in [*download_manager.deleted, *download_manager.list()]}
+        await asyncio.to_thread(history.backfill, usage.days, jobs)
     channel_meta.want([c["id"] for c in channel_store.all()])
 
 
@@ -2419,6 +2424,13 @@ async def media(request: Request, job_id: str, save: bool = False):
 # ---------------------------------------------------------------- settings
 
 
+def _since(ts: float) -> str:
+    if not ts:
+        return ""
+    d = datetime.fromtimestamp(ts, youtube.LOCAL_TZ).date()
+    return "today" if d == datetime.now(youtube.LOCAL_TZ).date() else f"{d.day} {d:%b %Y}"
+
+
 def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
     import yt_dlp.version
 
@@ -2427,6 +2439,8 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
         "types": video_types.all(),
         "type_counts": {t["id"]: sum(1 for v in video_types.channels.values() if v == t["id"]) for t in video_types.all()},
         "guess": video_types.guess,
+        "hist": {"videos": len(history.video_rows()), "plays": history.plays(),
+                 "since_videos": _since(history.oldest("videos")), "since_music": _since(history.oldest("music"))},
         # YouTube's labels, plus any other label seen on a download.
         "yt_labels": usage_mod.YT_CATEGORIES + sorted(
             {j.get("yt_category") for j in download_manager.list() if j.get("yt_category")} - set(usage_mod.YT_CATEGORIES)),
@@ -2650,6 +2664,8 @@ async def usage_beat(request: Request):
                      "channel": job.get("channel"), "title": job.get("title"), "watched": job.get("watched"),
                      "yc": job.get("yt_category") or ""}
     total = await asyncio.to_thread(usage.add_time, kind, secs, video) if kind in ("watch", "scroll") else usage.today_seconds()
+    if kind == "watch" and video:
+        await asyncio.to_thread(history.video_played, job, secs, video["cid"])
     if kind in ("watch", "scroll"):
         await asyncio.to_thread(reminders.on_time, kind, secs, str(body.get("job") or "") if kind == "watch" else "")
     return {"today": _fmt_dur(total)}
@@ -2745,9 +2761,158 @@ async def usage_youtube(request: Request):
     cid = str(body.get("cid") or "")
     cid = cid if CHANNEL_ID_RE.fullmatch(cid) else ""
     channel = next((c.get("title", "") for c in channel_store.all() if c["id"] == cid), "") if cid else ""
-    await asyncio.to_thread(usage.opened_on_youtube, str(body.get("video") or "")[:20], cid, channel)
+    vid = str(body.get("video") or "")[:20]
+    await asyncio.to_thread(usage.opened_on_youtube, vid, cid, channel)
+    if re.fullmatch(r"[0-9A-Za-z_-]{11}", vid):
+        thumb = str(body.get("thumb") or "")
+        await asyncio.to_thread(history.opened_on_youtube, vid, cid, channel or str(body.get("channel") or "")[:200],
+                                str(body.get("title") or "")[:300], thumb if thumb.startswith("https://") else "")
     await asyncio.to_thread(reminders.picked)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- watch history (videos and music, apart)
+
+HISTORY_PAGE = 200  # rows per "Show older" step
+
+
+def _clock(secs: float) -> str:
+    secs = int(secs or 0)
+    h, m, s = secs // 3600, secs % 3600 // 60, secs % 60
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _history_words(text: str) -> list[str]:
+    import unicodedata
+
+    plain = "".join(c for c in unicodedata.normalize("NFD", text or "") if unicodedata.category(c) != "Mn")
+    return plain.lower().split()
+
+
+def _history_match(want: list[str], *fields) -> bool:
+    hay = " ".join(_history_words(" ".join(f or "" for f in fields)))
+    return all(w in hay for w in want)
+
+
+def _history_videos(q: str) -> list[dict]:
+    jobs = {}
+    for j in download_manager.list():
+        if j["video_id"] not in jobs or j["status"] == "done":
+            jobs[j["video_id"]] = j
+    want = _history_words(q)
+    out = []
+    for r in history.video_rows():
+        if want and not _history_match(want, r.get("t"), r.get("ch")):
+            continue
+        job = jobs.get(r["vid"])
+        row = dict(r)
+        row["title"] = r.get("t") or (job or {}).get("title") or "Untitled video"
+        row["thumb"] = r.get("th") or (job or {}).get("thumbnail") or f"https://i.ytimg.com/vi/{r['vid']}/mqdefault.jpg"
+        row["state"] = "youtube" if not r.get("dl") else "deleted"
+        if job and job["status"] == "done":
+            row["state"] = "here"
+            row["job"] = job["id"]
+            row["done"] = bool(job.get("watched")) or r.get("done")
+            row["pos"] = job.get("position") or 0
+            row["len"] = job.get("length") or r.get("len") or 0
+            row["dur"] = job.get("duration") or r.get("dur") or ""
+        elif job and job["status"] in ("queued", "downloading"):
+            row["state"] = "busy"
+        row["pct"] = 100 if row.get("done") else (min(100, round(100 * row["pos"] / row["len"])) if row.get("pos") and row.get("len") else 0)
+        row["stopped"] = _clock(row["pos"]) if row.get("pos") and not row.get("done") else ""
+        row["day"] = history_mod.day_label(r["ts"], youtube.LOCAL_TZ)
+        row["time"] = "" if r.get("approx") else datetime.fromtimestamp(r["ts"], youtube.LOCAL_TZ).strftime("%H:%M")
+        out.append(row)
+    return out
+
+
+def _history_songs(q: str) -> list[dict]:
+    want = _history_words(q)
+    files: dict[str, dict] = {}
+    out = []
+    for r in history.song_rows():
+        if want and not _history_match(want, r.get("t"), r.get("ar"), r.get("al")):
+            continue
+        if r["pid"] not in files:
+            files[r["pid"]] = music.files(r["pid"]) if music_mod.job_id_ok(r["pid"]) else {}
+        row = dict(r)
+        row["ok"] = r["pos"] in files[r["pid"]]
+        row["song_vid"] = r["pid"][5:] if r["pid"].startswith("song-") else ""
+        row["day"] = history_mod.day_label(r["ts"], youtube.LOCAL_TZ)
+        row["time"] = datetime.fromtimestamp(r["ts"], youtube.LOCAL_TZ).strftime("%H:%M")
+        out.append(row)
+    return out
+
+
+@app.get("/history", response_class=HTMLResponse)
+async def history_page(request: Request, tab: str = "videos", q: str = "", show: int = HISTORY_PAGE):
+    if not _logged_in(request):
+        return _login_redirect()
+    tab = "music" if tab == "music" else "videos"
+    q = q.strip()[:100]
+    show = max(HISTORY_PAGE, min(show, 20_000))
+    rows = await asyncio.to_thread(_history_videos if tab == "videos" else _history_songs, q)
+    repeat = []
+    if tab == "music" and not q:
+        files: dict[str, dict] = {}
+        for c in history.on_repeat():
+            if c["pid"] not in files:
+                files[c["pid"]] = await asyncio.to_thread(music.files, c["pid"]) if music_mod.job_id_ok(c["pid"]) else {}
+            repeat.append({**c, "ok": c["pos"] in files[c["pid"]]})
+    return templates.TemplateResponse(request, "history.html", {
+        "tab": tab, "q": q, "rows": rows[:show], "more": len(rows) > show, "show": show + HISTORY_PAGE,
+        "n_videos": len(history.video_rows()), "n_plays": history.plays(), "repeat": repeat,
+        "paused": not history.on()})
+
+
+@app.post("/api/history/song")
+async def history_song(request: Request):
+    """The music bar played a song for 30 seconds (or to its end)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    pid = str(body.get("pid") or "")
+    try:
+        pos = int(body.get("pos"))
+    except (TypeError, ValueError):
+        pos = 0
+    if not music_mod.job_id_ok(pid) or pos < 1:
+        return JSONResponse({"error": "bad song"}, status_code=400)
+    clean = lambda k: str(body.get(k) or "")  # noqa: E731
+    await asyncio.to_thread(history.song_played, pid, pos, clean("title"), clean("artist"), clean("album"))
+    return {"ok": True}
+
+
+@app.post("/api/history/remove")
+async def history_remove(request: Request):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    kind = "music" if body.get("kind") == "music" else "videos"
+    ok = await asyncio.to_thread(history.remove, kind, str(body.get("id") or ""))
+    return {"ok": ok}
+
+
+@app.post("/history/settings")
+async def history_settings(request: Request, history_on: str = Form(""), keep_days: str = Form("365")):
+    """Settings › History: pause recording, and how long rows are kept."""
+    if not _logged_in(request):
+        return _login_redirect()
+    settings.update({"history_on": history_on == "on",
+                     "history_keep_days": _pick(keep_days, history_mod.KEEP_CHOICES, settings["history_keep_days"])})
+    await asyncio.to_thread(history.tidy)
+    msg = "History saved." if history.on() else "History paused. Nothing new is added until you switch it back on."
+    return RedirectResponse("/settings?" + urlencode({"msg": msg}) + "#history", status_code=303)
+
+
+@app.post("/history/clear")
+async def history_clear(request: Request, kind: str = Form(...)):
+    if not _logged_in(request):
+        return _login_redirect()
+    kind = "music" if kind == "music" else "videos"
+    await asyncio.to_thread(history.clear, kind)
+    msg = "Music history cleared." if kind == "music" else "Video history cleared."
+    return RedirectResponse("/settings?" + urlencode({"msg": msg}) + "#history", status_code=303)
 
 
 @app.post("/api/channel-type/{cid}")
