@@ -14,7 +14,7 @@ The app talks only to YouTube. There is no YouTube sign-in, no email or notifica
 - **Playlists**: download a whole playlist in order, follow it for new parts, "Next in playlist" in the player.
 - **Automation**: auto-download new videos from channels you pick, at night, with daily limits and a storage limit.
 - **Music**: album and song search, tagged M4A or MP3 downloads to a separate music folder, artist pages, your own playlists, and a music bar that keeps playing while you move around the app.
-- **Practice tools** on the player: exact speed and an A–B loop.
+- **Practice tools** on the player: exact speed and Start–Stop loops.
 - **Mindful use**: Your time page, break and bedtime reminders, budgets and goals, a feed nudge and a weekly review.
 
 ## Run it
@@ -143,7 +143,7 @@ On a Synology with Snapshot Replication on the docker share, deleted videos keep
 
 ## Practice tools
 
-Under the player, the **🎸 Practice** panel sets an exact speed (25–200%, pitch kept) and an **A–B loop**, optionally speeding up a little each time round. Settings are saved per video in that browser. On the iPhone in full screen, Apple's own player is used, so the panel isn't there.
+Under the player, the **🎸 Practice** panel sets an exact speed (25–200%, pitch kept) and **Start–Stop loops**: add as many as you like for different parts of a video and switch between them; one plays at a time. Tap a Start or Stop time that's already set to fine-tune it in steps from 1 s down to 0.02 s. A hidden second copy of the video covers the jump back to the start, so the loop repeats without a gap (except in full screen and for loops under a second). Settings are saved per video in that browser. On the iPhone in full screen, Apple's own player is used, so the panel isn't there.
 
 ## Feed nudge and weekly review
 

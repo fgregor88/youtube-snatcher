@@ -224,7 +224,8 @@
         window.addEventListener(ev, () => { lastInput = Date.now(); }, {passive: true, capture: true});
       function active() {
         if (kind === 'watch') {
-          const v = document.getElementById('player');
+          const v = document.getElementById('player'), twin = document.querySelector('.practice-twin.on');
+          if (twin && !twin.paused) return true;  // a practice loop is starting over
           return v && !v.paused && !v.ended && !v.seeking && v.readyState > 2;
         }
         if (document.documentElement.classList.contains('rem-open')) return false;  // a reminder is on screen

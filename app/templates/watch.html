@@ -26,25 +26,14 @@
         </div>
         <input type="range" id="pr-slider" class="practice-slider" min="25" max="200" step="1" value="100" aria-label="Playback speed in percent">
       </div>
-      <div class="practice-row">
-        <span class="practice-label">Loop</span>
-        <div class="practice-ctrls">
-          <button type="button" id="pr-a" title="Set the loop start to the current moment">A <span id="pr-a-time">–</span></button>
-          <button type="button" id="pr-b" title="Set the loop end to the current moment">B <span id="pr-b-time">–</span></button>
-          <button type="button" id="pr-loop" aria-pressed="false" disabled>⟳ Loop off</button>
-          <button type="button" class="btn-ghost" id="pr-clear" disabled>Clear</button>
+      <div class="practice-row practice-loops">
+        <span class="practice-label">Loops</span>
+        <div class="practice-loop-list">
+          <div class="practice-loop-rows" id="pr-loops"></div>
+          <button type="button" class="btn-ghost practice-add" id="pr-add">+ Add loop</button>
         </div>
-        <label class="practice-ramp muted small">Each loop
-          <select id="pr-ramp">
-            <option value="0">same speed</option>
-            <option value="1">+1% faster</option>
-            <option value="2">+2% faster</option>
-            <option value="5">+5% faster</option>
-          </select>
-          <span>up to 100%</span>
-        </label>
       </div>
-      <p class="muted small practice-hint">Play, tap A where the lick starts and B where it ends. It repeats until you turn the loop off. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
+      <p class="muted small practice-hint">Play, tap Start where the lick begins and Stop where it ends. It repeats until you turn the loop off. Tap a time that’s already set to fine-tune it. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
     </div>
   </details>
   <div class="resume-note" id="resume-note" hidden>
@@ -274,7 +263,7 @@
 })();
 </script>
 <script>
-// Practice tools: exact speed (pitch kept) and an A–B loop. Settings are remembered per video
+// Practice tools: exact speed (pitch kept) and Start–Stop loops. Settings are remembered per video
 // in this browser, so a lick you're working on is still set up next time.
 (function () {
   const v = document.getElementById('player');
@@ -282,23 +271,37 @@
   const $ = id => document.getElementById(id);
   let st = {};
   try { st = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
-  const a = () => st.a ?? null, b = () => st.b ?? null;
+  // Older versions kept one loop as a/b and had a "faster each loop" option.
+  if (!Array.isArray(st.loops)) {
+    st.loops = [{a: st.a ?? null, b: st.b ?? null}];
+    st.on = st.loop && st.a != null && st.b != null ? 0 : null;
+  }
+  delete st.a; delete st.b; delete st.loop; delete st.ramp;
+  if (!st.loops.length) st.loops.push({a: null, b: null});
+  const cur = () => (st.on != null && st.loops[st.on]) || null;
+  const a = () => cur()?.a ?? null, b = () => cur()?.b ?? null;
   const store = () => { try { localStorage.setItem(key, JSON.stringify(st)); } catch {} };
   const fmt = t => {
+    t = Math.round(t * 100) / 100;
     const m = Math.floor(t / 60), s = t - m * 60;
-    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
   };
 
   v.preservesPitch = true; v.webkitPreservesPitch = true;  // notes keep their pitch when slowed down
 
+  let rate = 1, nudging = false;  // the speed you chose (the loop helper may run the player a bit off it, muted)
   function setRate(pct) {
     pct = Math.round(Math.min(200, Math.max(25, pct)));
-    v.defaultPlaybackRate = pct / 100;  // Safari falls back to this after loading
-    v.playbackRate = pct / 100;
+    rate = pct / 100;
+    v.defaultPlaybackRate = rate;  // Safari falls back to this after loading
+    if (!nudging) v.playbackRate = rate;
+    if (twin) twin.defaultPlaybackRate = twin.playbackRate = rate;
     showRate();
   }
   function showRate() {
-    const pct = Math.round(v.playbackRate * 100);
+    if (!nudging) rate = v.playbackRate;
+    if (twin) twin.playbackRate = rate;
+    const pct = Math.round(rate * 100);
     $('pr-rate').textContent = pct + '%';
     $('pr-slider').value = pct;
     $('pr-speed-chip').textContent = pct + '%';
@@ -312,52 +315,222 @@
   $('pr-slider').addEventListener('input', e => setRate(Number(e.target.value)));
   $('pr-reset').addEventListener('click', () => setRate(100));
 
+  // One row per loop: Start, Stop, on/off and delete. Only one loop plays at a time.
+  // Tapping an empty Start or Stop sets it to now; tapping one that's set opens the fine-tuner.
+  const list = $('pr-loops');
+  let tuning = null;  // {i, w: 'a' | 'b'} while the fine-tuner is open
+  const STEPS = [-1, -0.1, -0.02, 0.02, 0.1, 1];
   function showLoop() {
-    $('pr-a-time').textContent = a() === null ? '–' : fmt(a());
-    $('pr-b-time').textContent = b() === null ? '–' : fmt(b());
-    const ready = a() !== null && b() !== null;
-    if (!ready) st.loop = false;
-    $('pr-loop').disabled = !ready;
-    $('pr-loop').setAttribute('aria-pressed', !!st.loop);
-    $('pr-loop').classList.toggle('btn-primary', !!st.loop);
-    $('pr-loop').textContent = st.loop ? '⟳ Loop on' : '⟳ Loop off';
-    $('pr-clear').disabled = a() === null && b() === null;
-    $('pr-loop-chip').hidden = !st.loop;
-    $('pr-ramp').value = String(st.ramp || 0);
+    if (st.on != null && !(st.loops[st.on] && st.loops[st.on].a != null && st.loops[st.on].b != null)) st.on = null;
+    list.innerHTML = '';
+    st.loops.forEach((l, i) => {
+      const ready = l.a != null && l.b != null, on = st.on === i;
+      const row = document.createElement('div');
+      row.className = 'practice-loop' + (on ? ' on' : '');
+      row.innerHTML =
+        `<span class="practice-loop-n">${i + 1}</span>` +
+        `<button type="button" data-act="a" title="Set the start to the current moment">Start <span>${l.a == null ? '–' : fmt(l.a)}</span></button>` +
+        `<button type="button" data-act="b" title="Set the stop to the current moment">Stop <span>${l.b == null ? '–' : fmt(l.b)}</span></button>` +
+        `<button type="button" data-act="loop" aria-pressed="${on}" class="${on ? 'btn-primary' : ''}"${ready ? '' : ' disabled'}>⟳ ${on ? 'On' : 'Off'}</button>` +
+        `<button type="button" data-act="del" class="btn-ghost" aria-label="Delete loop ${i + 1}" title="Delete this loop"${st.loops.length === 1 && l.a == null && l.b == null ? ' disabled' : ''}>✕</button>`;
+      row.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => act(i, btn.dataset.act)));
+      list.appendChild(row);
+      if (tuning && tuning.i === i) {
+        const w = tuning.w, isA = w === 'a';
+        row.querySelector(`[data-act=${w}]`).classList.add('tuning');
+        const box = document.createElement('div');
+        box.className = 'practice-tune';
+        box.innerHTML =
+          `<div class="practice-tune-title">Fine-tune ${isA ? 'Start' : 'Stop'} · ${fmt(l[w])}</div>` +
+          `<div class="practice-tune-row practice-steps">${STEPS.map(d => `<button type="button" data-step="${d}">${d > 0 ? '+' : '−'}${Math.abs(d) === 1 ? '1 s' : Math.abs(d)}</button>`).join('')}</div>` +
+          `<div class="practice-tune-row">` +
+          `<button type="button" data-t="hear">▶ ${isA ? 'Play from here' : 'Hear the end'}</button>` +
+          `<button type="button" data-t="now">Set to now</button>` +
+          `<button type="button" data-t="done" class="btn-ghost">Done</button></div>`;
+        box.querySelectorAll('[data-step]').forEach(btn => btn.addEventListener('click', () => tune(Number(btn.dataset.step))));
+        box.querySelector('[data-t=hear]').addEventListener('click', () => hear());
+        box.querySelector('[data-t=now]').addEventListener('click', () => tune(null));
+        box.querySelector('[data-t=done]').addEventListener('click', () => { tuning = null; showLoop(); });
+        list.appendChild(box);
+      }
+    });
+    $('pr-add').disabled = st.loops.length >= 10;
+    $('pr-loop-chip').hidden = st.on == null;
+    $('pr-loop-chip').textContent = st.loops.length > 1 && st.on != null ? '⟳ Loop ' + (st.on + 1) : '⟳ Loop';
     store();
+    arm();
     watch();
   }
-  $('pr-a').addEventListener('click', () => {
-    st.a = v.currentTime;
-    if (b() !== null && b() <= st.a + 0.2) st.b = null;
+  function act(i, what) {
+    const l = st.loops[i];
+    if (twin && phase !== 'main') stopTwin(true);  // finish a handover before changing loops
+    if ((what === 'a' || what === 'b') && l[what] != null) {
+      tuning = tuning && tuning.i === i && tuning.w === what ? null : {i, w: what};
+      showLoop();
+      return;
+    }
+    if (what === 'del' || what === 'add') tuning = null;
+    if (what === 'a') {
+      l.a = v.currentTime;
+      if (l.b != null && l.b <= l.a + 0.2) { l.b = null; if (st.on === i) st.on = null; }
+    } else if (what === 'b') {
+      const t = v.currentTime;
+      if (l.a == null) l.a = 0;
+      if (t <= l.a + 0.2) { toast('Stop has to come after Start'); return; }
+      l.b = t; st.on = i;
+      v.currentTime = l.a;  // start the first repeat straight away
+    } else if (what === 'loop') {
+      st.on = st.on === i ? null : i;
+      // Switching to a loop jumps to its start unless you're already inside it.
+      if (st.on === i && (v.currentTime < l.a || v.currentTime >= l.b)) v.currentTime = l.a;
+    } else if (what === 'del') {
+      if (st.loops.length === 1) st.loops[0] = {a: null, b: null};
+      else st.loops.splice(i, 1);
+      if (st.on === i) st.on = null; else if (st.on > i) st.on--;
+    }
+    showLoop();
+  }
+  // Move the start or stop by a step (or to now), keep it in a sensible place and let you hear it.
+  function tune(step) {
+    if (twin && phase !== 'main') stopTwin(true);
+    const {i, w} = tuning, l = st.loops[i];
+    const dur = isFinite(v.duration) ? v.duration : Infinity;
+    let t = step === null ? v.currentTime : l[w] + step;
+    if (w === 'a') t = Math.max(0, Math.min(t, (l.b ?? dur) - 0.2));
+    else t = Math.min(dur, Math.max(t, (l.a ?? 0) + 0.2));
+    l[w] = Math.round(t * 100) / 100;
+    if (step !== null) hear(); else showLoop();
+  }
+  // Start: play from the start. Stop: play the last couple of seconds before it.
+  function hear() {
+    if (twin && phase !== 'main') stopTwin(true);
+    const {i, w} = tuning, l = st.loops[i];
+    if (l.a != null && l.b != null) st.on = i;
+    v.currentTime = w === 'a' ? l.a : Math.max(l.a ?? 0, l.b - 2);
+    showLoop();
+    if (v.paused) v.play().catch(() => {});
+  }
+  $('pr-add').addEventListener('click', () => {
+    tuning = null;
+    if (st.loops.length < 10) st.loops.push({a: null, b: null});
     showLoop();
   });
-  $('pr-b').addEventListener('click', () => {
-    const t = v.currentTime;
-    if (a() === null) st.a = 0;
-    if (t <= st.a + 0.2) { toast('B has to come after A'); return; }
-    st.b = t; st.loop = true;
-    v.currentTime = st.a;  // start the first repeat straight away
-    showLoop();
-  });
-  $('pr-loop').addEventListener('click', () => { st.loop = !st.loop; showLoop(); });
-  $('pr-clear').addEventListener('click', () => { st.a = st.b = null; st.loop = false; showLoop(); });
-  $('pr-ramp').addEventListener('change', e => { st.ramp = Number(e.target.value); store(); });
+
+  // Jumping back to the start makes the browser decode from the last full picture in the file,
+  // which can be seconds earlier, so a plain jump leaves a short gap. To avoid it, a hidden second
+  // copy of the video waits just before the start and begins playing silently a moment before the
+  // loop ends. Exactly at the start it takes over sound and picture, while the main player gets ready
+  // a little further on, starts silently, matches up with the copy and takes back over. Nothing is
+  // ever started or jumped while you can hear it. If the copy can't play (full screen, very short
+  // loops, or the browser says no) it falls back to the plain jump.
+  const PRE = 0.3;  // seconds of silent run-up before each switch
+  let twin = null, phase = 'main', unlocked = false, broken = false, selfPause = false;
+  let mainMuted = false, mainVol = 1, handAt = 0, switchedAt = 0;
+  // Silent means volume 0 where the browser allows it: a muted video can stall for a moment when
+  // its sound is switched back on. iPhone ignores volume, so there it has to be muted.
+  const volumeWorks = (() => { const t = document.createElement('video'); t.volume = 0.5; return t.volume === 0.5; })();
+  const silence = m => { if (volumeWorks) { m.volume = 0; m.muted = false; } else m.muted = true; };
+  const sound = m => { m.volume = mainVol; m.muted = mainMuted; };
+  const twinStart = () => Math.max(0, a() - PRE);
+  function makeTwin() {
+    if (twin) return twin;
+    twin = document.createElement('video');
+    twin.className = 'practice-twin';
+    twin.preload = 'auto'; twin.playsInline = true; twin.setAttribute('playsinline', '');
+    twin.setAttribute('aria-hidden', 'true'); twin.tabIndex = -1; twin.disablePictureInPicture = true;
+    twin.preservesPitch = true; twin.webkitPreservesPitch = true;
+    silence(twin);
+    twin.src = v.currentSrc || v.src;
+    twin.defaultPlaybackRate = twin.playbackRate = rate;
+    twin.addEventListener('loadeddata', () => arm());
+    v.parentElement.appendChild(twin);
+    return twin;
+  }
+  function arm() {
+    if (st.on == null || broken) { if (twin && phase !== 'main') stopTwin(true); if (twin) twin.pause(); return; }
+    makeTwin();
+    if (phase !== 'main') return;
+    twin.pause(); silence(twin);
+    if (Math.abs(twin.currentTime - twinStart()) > 0.01) twin.currentTime = twinStart();
+  }
+  // Back to just the main player. keepPlaying: carry on from where the copy was.
+  function stopTwin(keepPlaying) {
+    const t = twin.currentTime, audible = phase === 'twin' || phase === 'catchup';
+    phase = 'main';
+    twin.pause(); silence(twin); twin.classList.remove('on');
+    nudging = false; v.playbackRate = rate;
+    if (audible) {
+      sound(v);
+      if (keepPlaying) { if (Math.abs(v.currentTime - t) > 0.05) v.currentTime = t; v.play().catch(() => {}); }
+      else { selfPause = !v.paused; v.pause(); v.currentTime = t; }
+    }
+    requestAnimationFrame(arm);
+  }
+  // iPhone only lets a video make sound after a tap, so give the copy its tap early.
+  function unlock() {
+    if (unlocked || !twin || phase !== 'main') return;
+    unlocked = true;
+    const p = twin.play();
+    if (p) p.then(() => { if (phase === 'main') arm(); }, () => { unlocked = false; });
+  }
+  for (const ev of ['click', 'touchend', 'keydown']) document.addEventListener(ev, unlock, true);
+  const fullScreen = () => document.fullscreenElement || document.webkitFullscreenElement || v.webkitDisplayingFullscreen;
+  const ready = m => !m.seeking && m.readyState >= 3;
+  function plainJump() { v.currentTime = a(); if (v.paused) v.play().catch(() => {}); }
 
   // Check many times a second (the video's own time event is too coarse for a short lick).
   let ticking = false;
   function tick() {
-    if (!st.loop || v.paused) { ticking = false; return; }
-    if (v.currentTime >= b() || v.ended) {
-      v.currentTime = a();
-      if (st.ramp && v.playbackRate < 1) setRate(Math.min(100, Math.round(v.playbackRate * 100) + st.ramp));
-      if (v.paused) v.play().catch(() => {});
+    if (phase === 'main') {
+      if (st.on == null || v.paused) { ticking = false; return; }
+      if (v.currentTime >= b() || v.ended) plainJump();
+      else if (!broken && twin && b() - a() >= 1 && v.currentTime >= b() - PRE && ready(twin) && !fullScreen()
+               && Math.abs(twin.currentTime - twinStart()) < 0.05) {
+        phase = 'preroll';  // start the copy silently so it reaches the start as the loop ends
+        silence(twin); twin.playbackRate = rate;
+        const p = twin.play();
+        if (p) p.catch(() => { if (phase === 'preroll') { phase = 'main'; arm(); } });
+      }
+    } else if (phase === 'preroll') {
+      if (twin.currentTime >= a()) {
+        mainMuted = v.muted; mainVol = v.volume;
+        sound(twin);
+        twin.classList.add('on');
+        silence(v);
+        phase = 'twin'; switchedAt = performance.now();
+        handAt = a() + Math.min(1.5, (b() - a()) / 2);
+        selfPause = !v.paused; v.pause();
+        v.currentTime = handAt;  // the main player gets ready a little further on
+      } else if (v.currentTime >= b() + 0.25 || st.on == null) {
+        twin.pause(); phase = 'main'; arm();  // the copy didn't get going; the plain jump takes it from here
+      }
+    } else if (twin.paused) {
+      // Stopped from outside: right after the switch it's the browser refusing sound, later it's you.
+      const refused = performance.now() - switchedAt < 400;
+      if (refused) { broken = true; unlocked = false; }
+      stopTwin(refused);
+    } else if (phase === 'twin') {
+      if (twin.currentTime >= handAt - 0.05 && ready(v)) { phase = 'catchup'; v.play().catch(() => {}); }
+      else if (twin.currentTime >= b() - 0.05) stopTwin(true);
+    } else if (phase === 'catchup') {
+      const d = twin.currentTime - v.currentTime;
+      if (!v.paused && v.currentTime > handAt + 0.2 && Math.abs(d) < 0.015) {  // past its own start-up wobble
+        phase = 'main';  // in step: hand sound and picture back to the main player
+        nudging = false; v.playbackRate = rate; sound(v);
+        twin.classList.remove('on'); twin.pause(); silence(twin);
+        requestAnimationFrame(arm);
+      } else if (twin.currentTime >= b() - 0.05) stopTwin(true);
+      else { nudging = true; v.playbackRate = rate * (d > 0 ? 1.25 : 0.8); }  // muted, so you don't hear it
     }
     requestAnimationFrame(tick);
   }
-  function watch() { if (st.loop && !v.paused && !ticking) { ticking = true; requestAnimationFrame(tick); } }
+  function watch() { if ((st.on != null && !v.paused || phase !== 'main') && !ticking) { ticking = true; requestAnimationFrame(tick); } }
   v.addEventListener('play', watch);
-  v.addEventListener('ended', () => { if (st.loop) { v.currentTime = a(); v.play().catch(() => {}); } });
+  v.addEventListener('pause', () => {
+    if (selfPause) { selfPause = false; return; }
+    if (phase === 'catchup' || phase === 'preroll') stopTwin(false);  // you paused mid-handover
+  });
+  v.addEventListener('ended', () => { if (st.on != null && phase === 'main') plainJump(); });
 
   // Open the panel again if you left it open, and apply the remembered speed and loop.
   const panel = $('practice');
