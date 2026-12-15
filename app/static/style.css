@@ -1186,6 +1186,22 @@ html.rem-open, html.rem-open body { overflow: hidden; }
 .practice-twin { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; opacity: 0; pointer-events: none; }
 .practice-twin.on { opacity: 1; }
 .practice-hint { margin: 6px 0 0; }
+.practice-loop button[data-act=click] small { margin-left: 3px; font-size: .78rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.practice-loop button[data-act=click].set { background: var(--accent-soft); color: var(--accent); }
+.practice-loop button[data-act=click].muted-click { opacity: .6; }
+.pc-title { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; }
+.pc-bpm-base { opacity: .7; }
+.pc-bars { align-items: center; }
+.pc-num { min-width: 30px; text-align: center; font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.pc-dots { display: flex; flex-wrap: wrap; gap: 8px; }
+.pc-bar { display: flex; align-items: center; gap: 5px; padding: 4px 6px; border-radius: 8px; background: var(--surface); }
+.pc-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); opacity: .55; transition: background .05s; }
+.pc-dot.one { width: 18px; height: 18px; }
+.pc-dot.lit { background: var(--accent); opacity: 1; box-shadow: 0 0 0 3px var(--accent-soft); }
+.pc-sum { font-size: .82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pc-sum b { color: var(--text); }
+.pc-vol-row { align-items: center; }
+.pc-vol { flex: 1 1 140px; min-width: 100px; accent-color: var(--accent); }
 @media (max-width: 720px) {
   .practice-label { width: 100%; }
   .practice-slider { flex-basis: 100%; }
@@ -1197,6 +1213,8 @@ html.rem-open, html.rem-open body { overflow: hidden; }
   .practice-loop button { padding: 0 9px; min-width: 40px; }
   .practice-loop button[data-act=a], .practice-loop button[data-act=b] { min-width: 0; flex: 1 1 auto; }
   .practice-loop button[data-act=loop] { min-width: 62px; }
+  .practice-loop button[data-act=click] { min-width: 0; padding: 0 7px; font-size: .8rem; }
+  .practice-click .pc-bars button, .practice-click .pc-vol-row button { flex: 0 0 auto; min-width: 44px; padding: 0 10px; }
   .practice-loop-list { width: 100%; }
   .practice-tune { margin-left: 0; }
   .practice-tune-row button { padding: 0 8px; min-width: 0; flex: 1 1 auto; }

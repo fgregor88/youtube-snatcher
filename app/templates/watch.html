@@ -33,7 +33,7 @@
           <button type="button" class="btn-ghost practice-add" id="pr-add">+ Add loop</button>
         </div>
       </div>
-      <p class="muted small practice-hint">Play, tap 🟢 where the lick begins and 🔴 where it ends. It repeats until you turn the loop off. Tap a time that’s already set to fine-tune it. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
+      <p class="muted small practice-hint">Play, tap 🟢 where the lick begins and 🔴 where it ends. It repeats until you turn the loop off. Tap a time that’s already set to fine-tune it. Tap 🥁 to add a click: pick 2/4, 3/4 or 4/4 and how many bars the loop is, and the beat is worked out for you. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
     </div>
   </details>
   <div class="resume-note" id="resume-note" hidden>
@@ -306,7 +306,9 @@
     $('pr-slider').value = pct;
     $('pr-speed-chip').textContent = pct + '%';
     $('pr-speed-chip').hidden = pct === 100;
+    const changed = st.rate !== pct;
     st.rate = pct; store();
+    if (changed && tuning && tuning.w === 'click') showLoop();  // its BPM follows the speed
   }
   // Also follows the browser's own speed menu.
   v.addEventListener('ratechange', showRate);
@@ -318,11 +320,12 @@
   // One row per loop: Start, Stop, on/off and delete. Only one loop plays at a time.
   // Tapping an empty Start or Stop sets it to now; tapping one that's set opens the fine-tuner.
   const list = $('pr-loops');
-  let tuning = null;  // {i, w: 'a' | 'b'} while the fine-tuner is open
+  let tuning = null;  // {i, w: 'a' | 'b' | 'click'} while the fine-tuner or click panel is open
   const STEPS = [-1, -0.1, -0.02, 0.02, 0.1, 1];
   function showLoop() {
     if (st.on != null && !(st.loops[st.on] && st.loops[st.on].a != null && st.loops[st.on].b != null)) st.on = null;
     list.innerHTML = '';
+    dots = null;
     st.loops.forEach((l, i) => {
       const ready = l.a != null && l.b != null, on = st.on === i;
       const row = document.createElement('div');
@@ -332,10 +335,14 @@
         `<button type="button" data-act="a" title="Loop start: tap to set it to now, or to fine-tune it once set" aria-label="Loop start">🟢 <span>${l.a == null ? '–' : fmt(l.a)}</span></button>` +
         `<button type="button" data-act="b" title="Loop end: tap to set it to now, or to fine-tune it once set" aria-label="Loop end">🔴 <span>${l.b == null ? '–' : fmt(l.b)}</span></button>` +
         `<button type="button" data-act="loop" aria-pressed="${on}" class="${on ? 'btn-primary' : ''}"${ready ? '' : ' disabled'}>⟳ ${on ? 'On' : 'Off'}</button>` +
+        `<button type="button" data-act="click" class="${l.click ? 'set' + (l.click.on ? '' : ' muted-click') : ''}" title="Metronome click for this loop" aria-label="Click for loop ${i + 1}">🥁${l.click ? `<small>${l.click.beats}/4×${l.click.bars}</small>` : ''}</button>` +
         `<button type="button" data-act="del" class="btn-ghost" aria-label="Delete loop ${i + 1}" title="Delete this loop"${st.loops.length === 1 && l.a == null && l.b == null ? ' disabled' : ''}>✕</button>`;
       row.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => act(i, btn.dataset.act)));
       list.appendChild(row);
-      if (tuning && tuning.i === i) {
+      if (tuning && tuning.i === i && tuning.w === 'click') {
+        row.querySelector('[data-act=click]').classList.add('tuning');
+        list.appendChild(clickPanel(l, i));
+      } else if (tuning && tuning.i === i) {
         const w = tuning.w, isA = w === 'a';
         row.querySelector(`[data-act=${w}]`).classList.add('tuning');
         const box = document.createElement('div');
@@ -360,10 +367,18 @@
     store();
     arm();
     watch();
+    clock();
   }
   function act(i, what) {
     const l = st.loops[i];
     if (twin && phase !== 'main') stopTwin(true);  // finish a handover before changing loops
+    if (what === 'click') {
+      // First tap gives the loop a click (with the last bar type you used) and opens its panel.
+      if (!l.click) { l.click = {beats: st.lastBeats || 4, bars: 1, on: true}; audio(); }
+      tuning = tuning && tuning.i === i && tuning.w === 'click' ? null : {i, w: 'click'};
+      showLoop();
+      return;
+    }
     if ((what === 'a' || what === 'b') && l[what] != null) {
       tuning = tuning && tuning.i === i && tuning.w === what ? null : {i, w: what};
       showLoop();
@@ -415,6 +430,114 @@
     if (st.loops.length < 10) st.loops.push({a: null, b: null});
     showLoop();
   });
+
+  // Metronome click. Each loop can have a bar type (2/4, 3/4, 4/4) and a number of bars; the loop's
+  // length divided by the number of beats gives the beat, so the click always fits the loop and
+  // follows the speed. The clicks are made by the browser itself and timed from the video's own
+  // position, a fraction of a second ahead, so they stay in step at any speed.
+  let ctx = null, clockTimer = null, lastAt = 0, dots = null, bpmEl = null;
+  const pending = new Set();
+  if (st.clickVol == null) st.clickVol = 0.7;
+  function audio() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      // Lets iPhone play the click even with the silent switch on, like the video itself.
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+      ctx = new AC();
+    }
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    return ctx;
+  }
+  // Browsers only allow sound after a tap, so get it ready on any tap when a click is set up.
+  for (const ev of ['click', 'touchend', 'keydown'])
+    document.addEventListener(ev, () => { if (st.loops.some(l => l.click && l.click.on)) audio(); }, true);
+  function blip(accent, at) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.value = accent ? 1800 : 1200;
+    const peak = Math.max(0.0002, st.clickVol * st.clickVol * (accent ? 1 : 0.7));
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(peak, at + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.06);
+    o.connect(g).connect(ctx.destination);
+    o.start(at); o.stop(at + 0.07);
+    pending.add(o); o.onended = () => pending.delete(o);
+  }
+  function hush() { for (const o of pending) { try { o.stop(); } catch {} } pending.clear(); lastAt = 0; }
+  const beatInfo = (l, c) => {
+    const n = c.beats * c.bars, len = l.b - l.a, beat = len / n;
+    return {n, len, beat, bpm: 60 / beat};
+  };
+  function clock() { if (!clockTimer) clockTimer = setInterval(clickTick, 25); clickTick(); }
+  function clickTick() {
+    const l = cur(), c = l && l.click;
+    const playing = phase !== 'main' || !v.paused;
+    if (!c || !playing) {
+      if (dots) dots.forEach(d => d.classList.remove('lit'));
+      if (!playing || !c) { clearInterval(clockTimer); clockTimer = null; }
+      return;
+    }
+    const el = phase === 'twin' || phase === 'catchup' ? twin : v;  // the one you're hearing
+    const t = el.currentTime, r = rate || 1, A = l.a, B = l.b;
+    const {beat} = beatInfo(l, c);
+    if (dots && tuning && tuning.w === 'click' && st.loops[tuning.i] === l) {
+      const k = t >= A && t < B ? Math.floor((t - A) / beat) : -1;
+      dots.forEach((d, j) => d.classList.toggle('lit', j === k));
+    }
+    if (!c.on || !ctx || ctx.state !== 'running') return;
+    const ahead = 0.15 * r, step = beat / r;
+    const play = (dt, accent) => {
+      const when = ctx.currentTime + Math.max(0, dt / r);
+      if (when < lastAt + step / 2) return;  // already on its way
+      lastAt = when; blip(accent, when);
+    };
+    // Beats coming up in the next moment, judged from the video you hear. Nothing is lined up while a
+    // video is still finding its place, so after a jump back the first beat waits for the picture.
+    if (!el.seeking && el.readyState >= 3)
+      for (let k = Math.max(0, Math.ceil((t - A - 0.06) / beat)); A + k * beat < B - 0.01 && A + k * beat <= t + ahead; k++)
+        play(A + k * beat - t, k % c.beats === 0);
+    // With the hidden copy running up to the start, its own position times the next beat 1 exactly.
+    if (phase === 'preroll' && twin.currentTime < A && A - twin.currentTime <= ahead) play(A - twin.currentTime, true);
+  }
+  v.addEventListener('play', () => { if (phase === 'main') lastAt = 0; clock(); });
+  v.addEventListener('pause', () => { if (phase === 'main') hush(); });
+  function clickPanel(l, i) {
+    const c = l.click, ready = l.a != null && l.b != null;
+    const box = document.createElement('div');
+    box.className = 'practice-tune practice-click';
+    const info = ready ? beatInfo(l, c) : null;
+    const pct = Math.round(rate * 100);
+    const bpm = info ? `<span class="pc-bpm">${Math.round(info.bpm * rate)} BPM${pct !== 100 ? ` <span class="pc-bpm-base">(${Math.round(info.bpm)} at 100%)</span>` : ''}</span>` : '';
+    const bars = Array.from({length: c.bars}, () =>
+      `<div class="pc-bar">${Array.from({length: c.beats}, (_, j) => `<span class="pc-dot${j === 0 ? ' one' : ''}"></span>`).join('')}</div>`).join('');
+    box.innerHTML =
+      `<div class="practice-tune-title pc-title"><span>🥁 Click for loop ${i + 1}</span>${bpm}</div>` +
+      `<div class="practice-tune-row">${[2, 3, 4].map(n => `<button type="button" data-beats="${n}" class="${c.beats === n ? 'btn-primary' : ''}" aria-pressed="${c.beats === n}">${n}/4</button>`).join('')}</div>` +
+      `<div class="practice-tune-row pc-bars"><button type="button" data-bars="-1" aria-label="Fewer bars"${c.bars <= 1 ? ' disabled' : ''}>−</button>` +
+      `<span class="pc-num">${c.bars}</span><button type="button" data-bars="1" aria-label="More bars"${c.bars >= 32 ? ' disabled' : ''}>+</button>` +
+      `<span class="muted small">bar${c.bars === 1 ? '' : 's'} in the loop</span></div>` +
+      `<div class="pc-dots" aria-hidden="true">${bars}</div>` +
+      `<div class="pc-sum">${info
+        ? `Loop ${fmt(l.a)} → ${fmt(l.b)} is <b>${info.len.toFixed(2)} s</b> = ${c.bars} bar${c.bars === 1 ? '' : 's'} × ${c.beats} beats = <b>${info.n} clicks</b>, one every ${(info.beat / rate).toFixed(2)} s. Big dot = beat 1, a higher click.`
+        : 'Set 🟢 and 🔴 first; the click then fits itself to the loop.'}</div>` +
+      `<div class="practice-tune-row pc-vol-row"><button type="button" data-c="on" class="${c.on ? 'btn-primary' : ''}" aria-pressed="${c.on}">${c.on ? '🔊 On' : '🔇 Off'}</button>` +
+      `<span aria-hidden="true">🔈</span><input type="range" class="pc-vol" min="0" max="100" value="${Math.round(st.clickVol * 100)}" aria-label="Click volume"><span aria-hidden="true">🔊</span>` +
+      `<button type="button" data-c="done" class="btn-ghost">Done</button></div>`;
+    box.querySelectorAll('[data-beats]').forEach(btn => btn.addEventListener('click', () => {
+      c.beats = st.lastBeats = Number(btn.dataset.beats); hush(); showLoop();
+    }));
+    box.querySelectorAll('[data-bars]').forEach(btn => btn.addEventListener('click', () => {
+      c.bars = Math.min(32, Math.max(1, c.bars + Number(btn.dataset.bars))); hush(); showLoop();
+    }));
+    box.querySelector('[data-c=on]').addEventListener('click', () => { c.on = !c.on; if (c.on) audio(); else hush(); showLoop(); });
+    box.querySelector('[data-c=done]').addEventListener('click', () => { tuning = null; showLoop(); });
+    const vol = box.querySelector('.pc-vol');
+    vol.addEventListener('input', () => { st.clickVol = Number(vol.value) / 100; store(); });
+    vol.addEventListener('change', () => { if (audio()) blip(true, ctx.currentTime + 0.02); });  // hear how loud it is
+    dots = [...box.querySelectorAll('.pc-dot')];
+    return box;
+  }
 
   // Jumping back to the start makes the browser decode from the last full picture in the file,
   // which can be seconds earlier, so a plain jump leaves a short gap. To avoid it, a hidden second
