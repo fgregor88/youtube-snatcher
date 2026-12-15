@@ -11,6 +11,7 @@
   <div class="player">
     <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
   </div>
+  {% if practice %}
   <details class="practice" id="practice">
     <summary><span class="practice-title">🎸 Practice</span><span class="muted small">speed &amp; loop</span><span class="practice-badges"><b class="chip" id="pr-speed-chip" hidden></b><b class="chip" id="pr-loop-chip" hidden>⟳ Loop</b></span><svg class="practice-chev"><use href="#i-chevron"/></svg></summary>
     <div class="practice-body">
@@ -36,6 +37,7 @@
       <p class="muted small practice-hint">Play, tap 🟢 where the lick begins and 🔴 where it ends. It repeats until you turn the loop off. Tap a time that’s already set to fine-tune it. Tap 🥁 to add a click: pick 2/4, 3/4 or 4/4 and how many bars the loop is, and the beat is worked out for you. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
     </div>
   </details>
+  {% endif %}
   <div class="resume-note" id="resume-note" hidden>
     <span id="resume-text"></span>
     <button type="button" class="btn-ghost" id="start-over">Start over</button>
@@ -241,6 +243,9 @@
     const filed = document.getElementById('filed-in');
     filed.innerHTML = s.filed.map(f => `<a class="chip filed-tag" href="/library?cat=${f.id}"><svg><use href="#i-folder"/></svg>${trailHtml(f.crumbs)}</a>`).join('');
     filed.hidden = !(s.kept && s.filed.length);
+    // Filed into or out of ⌛ Practice: reload so the practice tools appear or disappear.
+    // The position is saved on the way out, so it carries on from the same spot.
+    if (s.practice !== {{ practice|tojson }}) location.reload();
   });
 
   // Video type for just this video. "Automatic" = from its kept category, channel or YouTube's label.
@@ -262,6 +267,7 @@
   });
 })();
 </script>
+{% if practice %}
 <script>
 // Practice tools: exact speed (pitch kept) and Start–Stop loops. Settings are remembered per video
 // in this browser, so a lick you're working on is still set up next time.
@@ -664,4 +670,5 @@
   showLoop();
 })();
 </script>
+{% endif %}
 {% endblock %}

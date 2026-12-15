@@ -2182,10 +2182,15 @@ async def keep_download(request: Request, job_id: str, keep: str = Form("1"), ta
 
 def _keep_state(job: dict) -> dict:
     """What the player and the Keep panel show about a video: kept or not, and where it is filed."""
+    filed = [{"id": c, "crumbs": _crumbs(c)} for c in categories.of_video(job["video_id"])]
     return {
         "kept": bool(job.get("kept")),
         "cleanup": download_manager.cleanup_info(job),
-        "filed": [{"id": c, "crumbs": _crumbs(c)} for c in categories.of_video(job["video_id"])],
+        "filed": filed,
+        # Practice tools only show for videos kept in a top-level category with "Practice" in its
+        # name (any emoji, any subcategory below it).
+        "practice": bool(job.get("kept")) and any(
+            f["crumbs"] and "practice" in f["crumbs"][0]["name"].lower() for f in filed),
     }
 
 
@@ -2369,10 +2374,11 @@ async def watch_page(request: Request, job_id: str):
     if not job or job["status"] != "done":
         return RedirectResponse("/library", status_code=303)
     description = download_manager.description(job)
+    keep_state = _keep_state(job)
     return templates.TemplateResponse(
         request, "watch.html",
         {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
-         "filed": _keep_state(job)["filed"], "types": video_types.all(), **_video_type_info(job),
+         "filed": keep_state["filed"], "practice": keep_state["practice"], "types": video_types.all(), **_video_type_info(job),
          "worth_ask": bool(settings["worth_it"]) and job["video_id"] not in usage.ratings,
          "pl_next": _playlist_next(job)},
     )
