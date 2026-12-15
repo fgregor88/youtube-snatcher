@@ -11,6 +11,7 @@
   <div class="player">
     <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
   </div>
+  {% if not practice %}{% include "_video_controls.html" %}{% endif %}
   {% if practice %}
   <details class="practice" id="practice">
     <summary><span class="practice-title">🎸 Practice</span><span class="muted small">speed &amp; loop</span><span class="practice-badges"><b class="chip" id="pr-speed-chip" hidden></b><b class="chip" id="pr-loop-chip" hidden>⟳ Loop</b></span><svg class="practice-chev"><use href="#i-chevron"/></svg></summary>
