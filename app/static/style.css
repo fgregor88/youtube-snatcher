@@ -1177,6 +1177,11 @@ html.rem-open, html.rem-open body { overflow: hidden; }
 .practice-loop-n { width: 18px; text-align: center; font-weight: 700; color: var(--muted); font-size: .88rem; }
 .practice-loop.on .practice-loop-n { color: var(--accent); }
 .practice-add { align-self: flex-start; }
+.practice-loop button.tuning { box-shadow: inset 0 0 0 2px var(--accent); }
+.practice-tune { margin-left: 24px; padding: 10px; border-radius: 12px; background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
+.practice-tune-title { font-weight: 700; font-size: .85rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+.practice-tune-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.practice-tune-row button { padding: 0 11px; min-width: 44px; font-variant-numeric: tabular-nums; }
 /* hidden copy of the video that covers the gap when a loop starts over */
 .practice-twin { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; opacity: 0; pointer-events: none; }
 .practice-twin.on { opacity: 1; }
@@ -1193,6 +1198,11 @@ html.rem-open, html.rem-open body { overflow: hidden; }
   .practice-loop button[data-act=a], .practice-loop button[data-act=b] { min-width: 0; flex: 1 1 auto; }
   .practice-loop button[data-act=loop] { min-width: 62px; }
   .practice-loop-list { width: 100%; }
+  .practice-tune { margin-left: 0; }
+  .practice-tune-row button { padding: 0 8px; min-width: 0; flex: 1 1 auto; }
+  .practice-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .practice-steps button { padding: 0 2px; font-size: .85rem; }
+  .practice-loop button[data-act=a], .practice-loop button[data-act=b] { padding: 0 6px; font-size: .8rem; }
 }
 /* ---------- download a whole playlist ---------- */
 dialog.pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }

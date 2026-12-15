@@ -33,7 +33,7 @@
           <button type="button" class="btn-ghost practice-add" id="pr-add">+ Add loop</button>
         </div>
       </div>
-      <p class="muted small practice-hint">Play, tap Start where the lick begins and Stop where it ends. It repeats until you turn the loop off. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
+      <p class="muted small practice-hint">Play, tap Start where the lick begins and Stop where it ends. It repeats until you turn the loop off. Tap a time that’s already set to fine-tune it. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
     </div>
   </details>
   <div class="resume-note" id="resume-note" hidden>
@@ -282,8 +282,9 @@
   const a = () => cur()?.a ?? null, b = () => cur()?.b ?? null;
   const store = () => { try { localStorage.setItem(key, JSON.stringify(st)); } catch {} };
   const fmt = t => {
+    t = Math.round(t * 100) / 100;
     const m = Math.floor(t / 60), s = t - m * 60;
-    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
   };
 
   v.preservesPitch = true; v.webkitPreservesPitch = true;  // notes keep their pitch when slowed down
@@ -315,7 +316,10 @@
   $('pr-reset').addEventListener('click', () => setRate(100));
 
   // One row per loop: Start, Stop, on/off and delete. Only one loop plays at a time.
+  // Tapping an empty Start or Stop sets it to now; tapping one that's set opens the fine-tuner.
   const list = $('pr-loops');
+  let tuning = null;  // {i, w: 'a' | 'b'} while the fine-tuner is open
+  const STEPS = [-1, -0.1, -0.02, 0.02, 0.1, 1];
   function showLoop() {
     if (st.on != null && !(st.loops[st.on] && st.loops[st.on].a != null && st.loops[st.on].b != null)) st.on = null;
     list.innerHTML = '';
@@ -331,6 +335,24 @@
         `<button type="button" data-act="del" class="btn-ghost" aria-label="Delete loop ${i + 1}" title="Delete this loop"${st.loops.length === 1 && l.a == null && l.b == null ? ' disabled' : ''}>✕</button>`;
       row.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => act(i, btn.dataset.act)));
       list.appendChild(row);
+      if (tuning && tuning.i === i) {
+        const w = tuning.w, isA = w === 'a';
+        row.querySelector(`[data-act=${w}]`).classList.add('tuning');
+        const box = document.createElement('div');
+        box.className = 'practice-tune';
+        box.innerHTML =
+          `<div class="practice-tune-title">Fine-tune ${isA ? 'Start' : 'Stop'} · ${fmt(l[w])}</div>` +
+          `<div class="practice-tune-row practice-steps">${STEPS.map(d => `<button type="button" data-step="${d}">${d > 0 ? '+' : '−'}${Math.abs(d) === 1 ? '1 s' : Math.abs(d)}</button>`).join('')}</div>` +
+          `<div class="practice-tune-row">` +
+          `<button type="button" data-t="hear">▶ ${isA ? 'Play from here' : 'Hear the end'}</button>` +
+          `<button type="button" data-t="now">Set to now</button>` +
+          `<button type="button" data-t="done" class="btn-ghost">Done</button></div>`;
+        box.querySelectorAll('[data-step]').forEach(btn => btn.addEventListener('click', () => tune(Number(btn.dataset.step))));
+        box.querySelector('[data-t=hear]').addEventListener('click', () => hear());
+        box.querySelector('[data-t=now]').addEventListener('click', () => tune(null));
+        box.querySelector('[data-t=done]').addEventListener('click', () => { tuning = null; showLoop(); });
+        list.appendChild(box);
+      }
     });
     $('pr-add').disabled = st.loops.length >= 10;
     $('pr-loop-chip').hidden = st.on == null;
@@ -342,6 +364,12 @@
   function act(i, what) {
     const l = st.loops[i];
     if (twin && phase !== 'main') stopTwin(true);  // finish a handover before changing loops
+    if ((what === 'a' || what === 'b') && l[what] != null) {
+      tuning = tuning && tuning.i === i && tuning.w === what ? null : {i, w: what};
+      showLoop();
+      return;
+    }
+    if (what === 'del' || what === 'add') tuning = null;
     if (what === 'a') {
       l.a = v.currentTime;
       if (l.b != null && l.b <= l.a + 0.2) { l.b = null; if (st.on === i) st.on = null; }
@@ -362,7 +390,28 @@
     }
     showLoop();
   }
+  // Move the start or stop by a step (or to now), keep it in a sensible place and let you hear it.
+  function tune(step) {
+    if (twin && phase !== 'main') stopTwin(true);
+    const {i, w} = tuning, l = st.loops[i];
+    const dur = isFinite(v.duration) ? v.duration : Infinity;
+    let t = step === null ? v.currentTime : l[w] + step;
+    if (w === 'a') t = Math.max(0, Math.min(t, (l.b ?? dur) - 0.2));
+    else t = Math.min(dur, Math.max(t, (l.a ?? 0) + 0.2));
+    l[w] = Math.round(t * 100) / 100;
+    if (step !== null) hear(); else showLoop();
+  }
+  // Start: play from the start. Stop: play the last couple of seconds before it.
+  function hear() {
+    if (twin && phase !== 'main') stopTwin(true);
+    const {i, w} = tuning, l = st.loops[i];
+    if (l.a != null && l.b != null) st.on = i;
+    v.currentTime = w === 'a' ? l.a : Math.max(l.a ?? 0, l.b - 2);
+    showLoop();
+    if (v.paused) v.play().catch(() => {});
+  }
   $('pr-add').addEventListener('click', () => {
+    tuning = null;
     if (st.loops.length < 10) st.loops.push({a: null, b: null});
     showLoop();
   });
