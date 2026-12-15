@@ -143,7 +143,7 @@ On a Synology with Snapshot Replication on the docker share, deleted videos keep
 
 ## Practice tools
 
-Under the player, the **🎸 Practice** panel sets an exact speed (25–200%, pitch kept) and **Start–Stop loops**: add as many as you like for different parts of a video and switch between them; one plays at a time. Tap a Start or Stop time that's already set to fine-tune it in steps from 1 s down to 0.02 s. A hidden second copy of the video covers the jump back to the start, so the loop repeats without a gap (except in full screen and for loops under a second). Settings are saved per video in that browser. On the iPhone in full screen, Apple's own player is used, so the panel isn't there.
+Under the player, the **🎸 Practice** panel sets an exact speed (25–200%, pitch kept) and **Start–Stop loops**: add as many as you like for different parts of a video and switch between them; one plays at a time. Each loop has a 🟢 start and a 🔴 end; tap one that's already set to fine-tune it in steps from 1 s down to 0.02 s. A hidden second copy of the video covers the jump back to the start, so the loop repeats without a gap (except in full screen and for loops under a second). Settings are saved per video in that browser. On the iPhone in full screen, Apple's own player is used, so the panel isn't there.
 
 ## Feed nudge and weekly review
 

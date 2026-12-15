@@ -33,7 +33,7 @@
           <button type="button" class="btn-ghost practice-add" id="pr-add">+ Add loop</button>
         </div>
       </div>
-      <p class="muted small practice-hint">Play, tap Start where the lick begins and Stop where it ends. It repeats until you turn the loop off. Tap a time that’s already set to fine-tune it. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
+      <p class="muted small practice-hint">Play, tap 🟢 where the lick begins and 🔴 where it ends. It repeats until you turn the loop off. Tap a time that’s already set to fine-tune it. Add more loops for other parts of the video; one plays at a time. Pitch stays the same at any speed. On iPhone these controls hide in full screen.</p>
     </div>
   </details>
   <div class="resume-note" id="resume-note" hidden>
@@ -329,8 +329,8 @@
       row.className = 'practice-loop' + (on ? ' on' : '');
       row.innerHTML =
         `<span class="practice-loop-n">${i + 1}</span>` +
-        `<button type="button" data-act="a" title="Set the start to the current moment">Start <span>${l.a == null ? '–' : fmt(l.a)}</span></button>` +
-        `<button type="button" data-act="b" title="Set the stop to the current moment">Stop <span>${l.b == null ? '–' : fmt(l.b)}</span></button>` +
+        `<button type="button" data-act="a" title="Loop start: tap to set it to now, or to fine-tune it once set" aria-label="Loop start">🟢 <span>${l.a == null ? '–' : fmt(l.a)}</span></button>` +
+        `<button type="button" data-act="b" title="Loop end: tap to set it to now, or to fine-tune it once set" aria-label="Loop end">🔴 <span>${l.b == null ? '–' : fmt(l.b)}</span></button>` +
         `<button type="button" data-act="loop" aria-pressed="${on}" class="${on ? 'btn-primary' : ''}"${ready ? '' : ' disabled'}>⟳ ${on ? 'On' : 'Off'}</button>` +
         `<button type="button" data-act="del" class="btn-ghost" aria-label="Delete loop ${i + 1}" title="Delete this loop"${st.loops.length === 1 && l.a == null && l.b == null ? ' disabled' : ''}>✕</button>`;
       row.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => act(i, btn.dataset.act)));
@@ -341,7 +341,7 @@
         const box = document.createElement('div');
         box.className = 'practice-tune';
         box.innerHTML =
-          `<div class="practice-tune-title">Fine-tune ${isA ? 'Start' : 'Stop'} · ${fmt(l[w])}</div>` +
+          `<div class="practice-tune-title">Fine-tune ${isA ? '🟢 start' : '🔴 end'} · ${fmt(l[w])}</div>` +
           `<div class="practice-tune-row practice-steps">${STEPS.map(d => `<button type="button" data-step="${d}">${d > 0 ? '+' : '−'}${Math.abs(d) === 1 ? '1 s' : Math.abs(d)}</button>`).join('')}</div>` +
           `<div class="practice-tune-row">` +
           `<button type="button" data-t="hear">▶ ${isA ? 'Play from here' : 'Hear the end'}</button>` +
@@ -376,7 +376,7 @@
     } else if (what === 'b') {
       const t = v.currentTime;
       if (l.a == null) l.a = 0;
-      if (t <= l.a + 0.2) { toast('Stop has to come after Start'); return; }
+      if (t <= l.a + 0.2) { toast('🔴 has to come after 🟢'); return; }
       l.b = t; st.on = i;
       v.currentTime = l.a;  // start the first repeat straight away
     } else if (what === 'loop') {
