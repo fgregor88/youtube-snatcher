@@ -17,20 +17,25 @@
   <button class="btn-primary">Search</button>
 </form>
 
-<div class="recent-searches" id="recent"{% if not recent %} hidden{% endif %}>
-  <span class="muted small">Recent</span>
-  <div class="chips" id="recent-chips">
-    {% for r in recent %}<span class="chip recent-chip"><a href="/search?q={{ r|urlencode }}">{{ r }}</a><button type="button" class="chip-x" data-forget="{{ r }}" title="Forget this search" aria-label="Forget “{{ r }}”"><svg><use href="#i-x"/></svg></button></span>{% endfor %}
-  </div>
-  <button type="button" class="btn-ghost small clear-recent" id="clear-recent">Clear</button>
-</div>
-
-{% if q %}
-<div class="search-switch segmented" id="search-switch" role="tablist" aria-label="Show">
+{# What to search for: always shown right under the box, so you can pick it before you search. #}
+<div class="search-switch segmented" id="search-switch" role="tablist" aria-label="Search for">
   <button type="button" role="tab" class="on" aria-selected="true" data-view="videos">Videos</button>
   <button type="button" role="tab" aria-selected="false" data-view="playlists">Playlists</button>
   <button type="button" role="tab" aria-selected="false" data-view="music"><svg class="ic"><use href="#i-music"/></svg>Music</button>
 </div>
+
+{# Recent searches: the newest few, the rest behind "more". #}
+{% set recent_few = 4 %}
+<div class="recent-searches" id="recent" data-few="{{ recent_few }}"{% if not recent %} hidden{% endif %}>
+  <span class="muted small">Recent</span>
+  <div class="chips" id="recent-chips">
+    {% for r in recent %}<span class="chip recent-chip"{% if loop.index > recent_few %} data-extra hidden{% endif %}><a href="/search?q={{ r|urlencode }}">{{ r }}</a><button type="button" class="chip-x" data-forget="{{ r }}" title="Forget this search" aria-label="Forget “{{ r }}”"><svg><use href="#i-x"/></svg></button></span>{% endfor %}
+  </div>
+  <button type="button" class="btn-ghost small recent-more" id="recent-more" hidden></button>
+  <button type="button" class="btn-ghost small clear-recent" id="clear-recent">Clear</button>
+</div>
+
+{% if q %}
 <div id="search-playlists" hidden></div>
 <div id="search-music" hidden></div>
 {% endif %}
@@ -106,12 +111,26 @@
       return true;
     } catch { toast('Couldn’t change recent searches'); return false; }
   }
+  // Only the newest few show; "N more" opens the rest, "Show less" folds them away again.
+  const FEW = +box.dataset.few, moreBtn = document.getElementById('recent-more');
+  let open = false;
+  function fold() {
+    const chips = [...box.querySelectorAll('.recent-chip')];
+    chips.forEach((c, i) => { c.hidden = !open && i >= FEW; });
+    const extra = chips.length - FEW;
+    moreBtn.hidden = extra <= 0;
+    moreBtn.textContent = open ? 'Show less' : `${extra} more`;
+    moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  moreBtn.onclick = () => { open = !open; fold(); };
+  fold();
   box.addEventListener('click', async e => {
     const x = e.target.closest('[data-forget]');
     if (!x) return;
     if (await forget(x.dataset.forget)) {
       x.closest('.recent-chip').remove();
       if (!box.querySelector('.recent-chip')) box.hidden = true;
+      fold();
     }
   });
   document.getElementById('clear-recent').onclick = async () => {
@@ -127,6 +146,27 @@
   if (!sw) return;
   const q = {{ q|tojson }};
   const videos = document.getElementById('search-videos');
+  const input = document.getElementById('search-q'), form = document.getElementById('search-form');
+  const empty = document.getElementById('search-empty');
+  // Before a search the switch picks what to look for: the box and the hint follow it.
+  const hints = {
+    videos: ['Search all of YouTube', 'Search when you know what you want', {{ ("Nothing shows here until you search. No trending, no suggestions." ~ ("" if shorts else " Shorts stay hidden, like in your feed."))|tojson }}],
+    playlists: ['Search for playlists', 'Find a playlist', 'Search for playlists by name or topic, then open one to watch, download or follow it.'],
+    music: ['Artist, album or song', 'Find music', 'Search for an artist, an album or a song. Albums and songs download into your music.'],
+  };
+  let view = 'videos';
+  // Searching (or tapping a recent search) keeps the side you picked.
+  form.addEventListener('submit', e => {
+    if (view === 'videos') return;
+    const text = input.value.trim();
+    if (!text) return;
+    e.preventDefault();
+    location.href = `/search?${new URLSearchParams({q: text})}#${view}`;
+  });
+  document.getElementById('recent-chips').addEventListener('click', e => {
+    const a = e.target.closest('a');
+    if (a && view !== 'videos') a.href = a.href.split('#')[0] + '#' + view;
+  });
   const sides = {
     playlists: {box: document.getElementById('search-playlists'), api: '/api/search/playlists', asking: 'Asking YouTube for playlists…', state: 'idle'},
     music: {box: document.getElementById('search-music'), api: '/api/search/music', asking: 'Asking YouTube Music for albums…', state: 'idle'},
@@ -147,15 +187,21 @@
       side.box.querySelector('button').onclick = () => load(side);
     }
   }
-  function show(view) {
+  function show(v) {
+    view = v;
+    const [ph, h3, p] = hints[view];
+    input.placeholder = ph;
+    if (empty) { empty.querySelector('h3').textContent = h3; empty.querySelector('p').textContent = p; }
     sw.querySelectorAll('button').forEach(b => {
       const on = b.dataset.view === view;
       b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    videos.hidden = view !== 'videos';
-    for (const [name, side] of Object.entries(sides)) {
-      side.box.hidden = name !== view;
-      if (name === view && side.state === 'idle') load(side);
+    if (q) {
+      videos.hidden = view !== 'videos';
+      for (const [name, side] of Object.entries(sides)) {
+        side.box.hidden = name !== view;
+        if (name === view && side.state === 'idle') load(side);
+      }
     }
     history.replaceState(null, '', location.pathname + location.search + (view === 'videos' ? '' : '#' + view));
   }
@@ -164,6 +210,7 @@
   // Back from an album page: ask again, so a new "In your music" mark shows.
   addEventListener('pageshow', e => {
     if (!e.persisted || sides.music.state !== 'ready') return;
+    if (!q) return;
     sides.music.state = 'idle';
     if (!sides.music.box.hidden) load(sides.music);
   });

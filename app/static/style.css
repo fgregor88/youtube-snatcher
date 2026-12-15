@@ -1061,7 +1061,8 @@ html.rem-open, html.rem-open body { overflow: hidden; }
 .chip-x { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 999px; padding: 0; }
 .chip-x:hover { color: var(--text); }
 .chip-x svg { width: 12px; height: 12px; }
-.clear-recent { padding: 4px 10px; min-height: 30px; font-size: .8rem; }
+.clear-recent, .recent-more { padding: 4px 10px; min-height: 30px; font-size: .8rem; }
+.recent-more { font-weight: 600; color: var(--text); }
 .results-head { margin: 4px 0 14px; }
 .search-empty { padding-top: 40px; }
 .sub-mark { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); font-size: .7rem; font-weight: 700; vertical-align: 1px; }
@@ -1228,7 +1229,7 @@ dialog.pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh 
 }
 .follow-badge svg { width: 13px; height: 13px; }
 @media (max-width: 860px) { .playlist-info .pl-follow { grid-column: 1 / -1; } }
-.search-switch { margin: 4px 0 14px; }
+.search-switch { margin: 0 0 14px; }
 
 /* ⚡ Auto-download: channel button and sheet, Arrived for you row, paused channel card */
 .auto-btn { white-space: nowrap; }
