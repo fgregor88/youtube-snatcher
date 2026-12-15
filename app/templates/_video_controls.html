@@ -1,0 +1,370 @@
+{# Video controls under the player for every video that isn't in ⌛ Practice:
+   speed stepper, cinema mode, volume boost, screenshot, sleep timer, pop out and PC keyboard shortcuts.
+   Everything runs in the browser; choices are remembered on this device (localStorage). #}
+{% set vc_chan = job.channel_id or channel_id_for(job.channel) or job.channel or "" %}
+<div class="vc" id="vc">
+  <div class="vc-row">
+    <div class="vc-step" role="group" aria-label="Playback speed">
+      <button type="button" id="vc-slower" aria-label="Slower" title="Slower (<)">−</button>
+      <button type="button" id="vc-rate" class="vc-rate" title="Back to normal speed">1×</button>
+      <button type="button" id="vc-faster" aria-label="Faster" title="Faster (>)">+</button>
+    </div>
+    <div class="vc-tools">
+      <button type="button" data-vc="cinema" aria-pressed="false" title="Cinema mode (C)"><span class="e">🎬</span><span class="l">Cinema</span></button>
+      <button type="button" data-vc="boost" aria-expanded="false" title="Boost volume (B)"><span class="e">🔊</span><span class="l">Boost</span></button>
+      <button type="button" data-vc="shot" title="Screenshot (S)"><span class="e">📷</span><span class="l">Shot</span></button>
+      <button type="button" data-vc="sleep" aria-expanded="false" title="Sleep timer"><span class="e">😴</span><span class="l">Sleep</span></button>
+      <button type="button" data-vc="pip" title="Pop out (P)" hidden><span class="e">⧉</span><span class="l">Pop out</span></button>
+    </div>
+  </div>
+  <label class="vc-remember" id="vc-remember" hidden>
+    <input type="checkbox" id="vc-remember-box" class="vc-switch-input">
+    <span class="vc-switch" aria-hidden="true"></span>
+    <span>Always <b id="vc-remember-rate">1.5×</b> for <b>{{ job.channel or "this channel" }}</b></span>
+  </label>
+  <div class="vc-panel" id="vc-boost-panel" hidden>
+    <div class="vc-panel-title"><span>🔊 Boost volume</span><span class="vc-note">for quiet videos</span></div>
+    <div class="vc-seg" role="group" aria-label="Boost level">
+      <button type="button" data-boost="1">Off</button><button type="button" data-boost="1.5">150%</button><button type="button" data-boost="2">200%</button><button type="button" data-boost="3">300%</button>
+    </div>
+    <label class="vc-toggle"><span>⚖️ Even out loud and quiet parts</span><input type="checkbox" id="vc-even" class="vc-switch-input"><span class="vc-switch" aria-hidden="true"></span></label>
+    <p class="vc-note">Louder than the device’s own maximum. Remembered for {{ job.channel or "this channel" }}. Very high boost can crackle on loud music.</p>
+    <p class="vc-note vc-warn" id="vc-boost-err" hidden>This browser wouldn’t let the app boost the sound.</p>
+  </div>
+  <div class="vc-panel" id="vc-sleep-panel" hidden>
+    <div class="vc-panel-title"><span>😴 Stop playing after</span><span class="vc-note">fades out gently</span></div>
+    <div class="vc-seg" role="group" aria-label="Sleep timer">
+      <button type="button" data-sleep="0">Off</button><button type="button" data-sleep="15">15 m</button><button type="button" data-sleep="30">30 m</button><button type="button" data-sleep="45">45 m</button><button type="button" data-sleep="60">1 h</button>
+    </div>
+    <p class="vc-note" id="vc-sleep-note">The video pauses by itself and remembers where you stopped.</p>
+  </div>
+  <p class="vc-keys">Keys: <kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> 5 s · <kbd>&lt;</kbd><kbd>&gt;</kbd> speed · hold <kbd>Shift</kbd> 2× · <kbd>C</kbd> cinema · <kbd>B</kbd> boost · <kbd>S</kbd> screenshot · <kbd>,</kbd><kbd>.</kbd> one frame · <kbd>P</kbd> pop out · <kbd>F</kbd> full screen · <kbd>M</kbd> mute</p>
+  <div class="vc-cinema-exit">Tap 🎬 again or the dark area to leave cinema mode</div>
+</div>
+<div class="vc-hold" id="vc-hold" hidden>2× ▶▶</div>
+<div class="vc-shot" id="vc-shot" hidden role="dialog" aria-label="Screenshot">
+  <img id="vc-shot-img" alt="Screenshot of the video">
+  <div class="vc-shot-text">
+    <b id="vc-shot-title">📷 Screenshot</b>
+    <span class="vc-shot-sub" id="vc-shot-sub"></span>
+    <div class="vc-shot-row">
+      <button type="button" class="p" id="vc-shot-share" hidden>Save to Photos</button>
+      <a class="vc-shot-btn p" id="vc-shot-dl" download>Download</a>
+      <button type="button" id="vc-shot-copy" hidden>Copy</button>
+      <button type="button" id="vc-shot-close" aria-label="Close">✕</button>
+    </div>
+    <span class="vc-shot-hint" id="vc-shot-hint" hidden>Or press and hold the picture, then Save to Photos.</span>
+    <div class="vc-shot-nudge"><button type="button" data-frame="-1" aria-label="One frame back">◀</button><button type="button" data-frame="1" aria-label="One frame forward">▶</button> one frame</div>
+  </div>
+</div>
+<script>
+(function () {
+  const v = document.getElementById('player');
+  const $ = id => document.getElementById(id);
+  const vc = $('vc');
+  const chan = {{ vc_chan|tojson }};
+  const title = {{ (job.title or "video")|tojson }};
+  const SPEEDS = [1, 1.25, 1.5, 1.75, 2];
+  const get = (k, d) => { try { const x = JSON.parse(localStorage.getItem(k)); return x == null ? d : x; } catch { return d; } };
+  const put = (k, x) => { try { x == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(x)); } catch {} };
+  const chanKey = 'vc:chan:' + chan;
+  const fmtRate = r => (r === 1 || r === 2 ? r : String(r)) + '×';
+  const fmtTime = s => { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+  const tools = {};
+  vc.querySelectorAll('[data-vc]').forEach(b => tools[b.dataset.vc] = b);
+  const label = (b, text) => { b.querySelector('.l').textContent = text; };
+
+  // ---------------------------------------------------------------- speed
+  // A channel's own speed wins ("Always 1.5× for …"); otherwise the speed you used last.
+  let chanSet = get(chanKey, {});
+  let rate = chanSet.rate || get('vc:rate', 1);
+  if (!SPEEDS.includes(rate)) rate = 1;
+  let holding = false;
+  function applyRate() {
+    const r = holding ? 2 : rate;
+    v.defaultPlaybackRate = r; v.playbackRate = r;
+    if ('preservesPitch' in v) v.preservesPitch = true; else if ('webkitPreservesPitch' in v) v.webkitPreservesPitch = true;
+  }
+  function showRate() {
+    $('vc-rate').textContent = fmtRate(rate);
+    $('vc-rate').classList.toggle('fast', rate !== 1);
+    $('vc-slower').disabled = rate <= SPEEDS[0];
+    $('vc-faster').disabled = rate >= SPEEDS[SPEEDS.length - 1];
+    $('vc-remember-rate').textContent = fmtRate(rate);
+    $('vc-remember-box').checked = !!chanSet.rate;
+    $('vc-remember').hidden = !chan || (rate === 1 && !chanSet.rate);
+  }
+  function setRate(r) {
+    rate = r;
+    put('vc:rate', r);
+    if (chanSet.rate) { chanSet.rate = r; saveChan(); }
+    applyRate(); showRate();
+  }
+  function saveChan() { put(chanKey, Object.keys(chanSet).some(k => chanSet[k] !== undefined) ? chanSet : null); }
+  const step = d => { const i = SPEEDS.indexOf(rate) + d; if (i >= 0 && i < SPEEDS.length) setRate(SPEEDS[i]); };
+  $('vc-slower').addEventListener('click', () => step(-1));
+  $('vc-faster').addEventListener('click', () => step(1));
+  $('vc-rate').addEventListener('click', () => setRate(1));
+  $('vc-remember-box').addEventListener('change', e => {
+    chanSet.rate = e.target.checked ? rate : undefined; saveChan(); showRate();
+    toast(e.target.checked ? `${fmtRate(rate)} from now on for this channel` : 'This channel uses your last speed again');
+  });
+  // Safari resets the speed when it (re)loads the video, so set it again then.
+  v.addEventListener('loadedmetadata', applyRate);
+  v.addEventListener('play', applyRate);
+  applyRate(); showRate();
+
+  // Press and hold the video (iPhone) or hold Shift (PC): 2× until you let go.
+  function hold(on) {
+    if (holding === on) return;
+    holding = on; $('vc-hold').hidden = !on; applyRate();
+  }
+  let holdTimer = 0, holdStart = null;
+  v.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || v.paused) return;
+    holdStart = [e.touches[0].clientX, e.touches[0].clientY];
+    holdTimer = setTimeout(() => hold(true), 450);
+  }, {passive: true});
+  v.addEventListener('touchmove', e => {
+    if (!holdStart || holding) return;
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - holdStart[0], t.clientY - holdStart[1]) > 12) clearTimeout(holdTimer);
+  }, {passive: true});
+  for (const ev of ['touchend', 'touchcancel']) v.addEventListener(ev, e => {
+    clearTimeout(holdTimer); holdStart = null;
+    if (holding) { hold(false); if (e.cancelable) e.preventDefault(); }
+  });
+  v.addEventListener('contextmenu', e => { if (holding) e.preventDefault(); });
+
+  // ---------------------------------------------------------------- cinema
+  let cinema = false;
+  function setCinema(on) {
+    cinema = on;
+    document.body.classList.toggle('vc-cinema', on);
+    tools.cinema.classList.toggle('on', on);
+    tools.cinema.setAttribute('aria-pressed', on);
+    put('vc:cinema', on);
+    if (on) window.scrollTo({top: 0});
+  }
+  tools.cinema.addEventListener('click', () => setCinema(!cinema));
+  // A tap on the dark area (anything that isn't the video or this bar) leaves cinema mode.
+  document.addEventListener('click', e => {
+    if (!cinema || e.target.closest('.player, .vc, .vc-shot, .sheet, .mini-player, #mp, .rem-banner, .rem-overlay, .rem-nudge, .worth-sheet')) return;
+    e.preventDefault(); e.stopPropagation(); setCinema(false);
+  }, true);
+  if (get('vc:cinema', false)) setCinema(true);
+
+  // ---------------------------------------------------------------- panels
+  function openPanel(name) {
+    for (const p of ['boost', 'sleep']) {
+      const open = p === name && $(`vc-${p}-panel`).hidden;
+      $(`vc-${p}-panel`).hidden = !open;
+      tools[p].setAttribute('aria-expanded', open);
+    }
+  }
+  tools.boost.addEventListener('click', () => openPanel('boost'));
+  tools.sleep.addEventListener('click', () => openPanel('sleep'));
+
+  // ---------------------------------------------------------------- boost
+  // The video's sound goes through the browser's audio engine: an optional "even out"
+  // compressor, the boost gain, then a limiter so peaks don't distort. The engine is only
+  // switched on once boost is used, and only when the browser lets it run (it needs a tap);
+  // until then the video plays its sound normally.
+  let boost = {g: 1, even: false, ...(chanSet.boost || {})};
+  let ac = null, src, comp, gain, limit, audioFailed = false, starting = null;
+  function wire() {
+    if (!ac) return;
+    src.disconnect(); comp.disconnect();
+    if (boost.even) { src.connect(comp); comp.connect(gain); } else src.connect(gain);
+    // Evening out makes things quieter overall, so give a little back.
+    gain.gain.setTargetAtTime(boost.g * (boost.even ? 1.6 : 1), ac.currentTime, 0.05);
+  }
+  function startAudio() {
+    if (ac || audioFailed) return Promise.resolve(!!ac);
+    return starting || (starting = makeAudio().finally(() => { starting = null; }));
+  }
+  async function makeAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC();
+      if (ctx.state !== 'running') { try { await ctx.resume(); } catch {} }
+      if (ctx.state !== 'running') { ctx.close(); return false; }  // not allowed yet: try again on the next tap
+      src = ctx.createMediaElementSource(v);
+      comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -32; comp.knee.value = 18; comp.ratio.value = 5; comp.attack.value = 0.005; comp.release.value = 0.3;
+      gain = ctx.createGain();
+      limit = ctx.createDynamicsCompressor();
+      limit.threshold.value = -1.5; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.001; limit.release.value = 0.1;
+      gain.connect(limit); limit.connect(ctx.destination);
+      ac = ctx; wire();
+      return true;
+    } catch (err) {
+      audioFailed = true; $('vc-boost-err').hidden = false;
+      return false;
+    }
+  }
+  const boosting = () => boost.g !== 1 || boost.even;
+  function showBoost() {
+    tools.boost.classList.toggle('on', boosting());
+    label(tools.boost, boost.g !== 1 ? Math.round(boost.g * 100) + '%' : boost.even ? 'Even' : 'Boost');
+    $('vc-boost-panel').querySelectorAll('[data-boost]').forEach(b => b.classList.toggle('on', Number(b.dataset.boost) === boost.g));
+    $('vc-even').checked = boost.even;
+  }
+  async function setBoost(change) {
+    Object.assign(boost, change);
+    chanSet.boost = boosting() ? {g: boost.g, even: boost.even} : undefined; saveChan();
+    showBoost();
+    if (boosting()) await startAudio();
+    wire();
+  }
+  $('vc-boost-panel').querySelectorAll('[data-boost]').forEach(b => b.addEventListener('click', () => setBoost({g: Number(b.dataset.boost)})));
+  $('vc-even').addEventListener('change', e => setBoost({even: e.target.checked}));
+  // Remembered boost for this channel: switch it on at the first tap or key press on the page.
+  if (boosting()) {
+    const unlock = async () => {
+      if (await startAudio() || audioFailed) for (const ev of ['pointerdown', 'touchend', 'keydown', 'play']) document.removeEventListener(ev, unlock, true);
+    };
+    for (const ev of ['pointerdown', 'touchend', 'keydown', 'play']) document.addEventListener(ev, unlock, true);
+  }
+  // iPhone pauses the audio engine when the app is in the background; wake it up again.
+  document.addEventListener('visibilitychange', () => { if (ac && document.visibilityState === 'visible' && ac.state !== 'running') ac.resume().catch(() => {}); });
+  v.addEventListener('play', () => { if (ac && ac.state !== 'running') ac.resume().catch(() => {}); });
+  showBoost();
+
+  // ---------------------------------------------------------------- screenshot
+  // Drawn from the video itself at its full size (e.g. 1920×1080), not a screen grab.
+  let shotUrl = null, shotBlob = null;
+  const canShare = () => { try { return !!navigator.canShare && navigator.canShare({files: [new File([new Blob()], 'x.jpg', {type: 'image/jpeg'})]}); } catch { return false; } };
+  const safeName = s => s.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim().slice(0, 80) || 'video';
+  async function takeShot() {
+    if (!v.videoWidth) { toast('The picture isn’t ready yet. Try again in a moment.'); return; }
+    const c = document.createElement('canvas');
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+    if (!blob) { toast('Couldn’t take the screenshot.'); return; }
+    if (shotUrl) URL.revokeObjectURL(shotUrl);
+    shotBlob = blob; shotUrl = URL.createObjectURL(blob);
+    const t = v.currentTime, stamp = fmtTime(t);
+    const name = `${safeName(title)} @ ${stamp.replace(/:/g, '-')}.jpg`;
+    $('vc-shot-img').src = shotUrl;
+    $('vc-shot-title').textContent = `📷 Screenshot at ${stamp}`;
+    $('vc-shot-sub').textContent = `${c.width}×${c.height} picture`;
+    $('vc-shot-dl').href = shotUrl; $('vc-shot-dl').download = name;
+    $('vc-shot').dataset.name = name;
+    const touch = matchMedia('(hover: none)').matches;
+    $('vc-shot-share').hidden = !canShare();
+    $('vc-shot-hint').hidden = !touch || canShare();
+    $('vc-shot-copy').hidden = !(navigator.clipboard && window.ClipboardItem) || touch;
+    $('vc-shot').hidden = false;
+  }
+  tools.shot.addEventListener('click', takeShot);
+  $('vc-shot-close').addEventListener('click', () => { $('vc-shot').hidden = true; });
+  $('vc-shot-share').addEventListener('click', async () => {
+    try { await navigator.share({files: [new File([shotBlob], $('vc-shot').dataset.name, {type: 'image/jpeg'})]}); } catch {}
+  });
+  $('vc-shot-copy').addEventListener('click', async () => {
+    try {
+      // The clipboard only takes PNG pictures.
+      const img = await createImageBitmap(shotBlob);
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      c.getContext('2d').drawImage(img, 0, 0);
+      const png = await new Promise(r => c.toBlob(r, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({'image/png': png})]);
+      toast('Screenshot copied');
+    } catch { toast('Couldn’t copy. Use Download instead.'); }
+  });
+  // One frame back or forward (videos are mostly 25–30 frames a second), then shoot again.
+  function frame(d) {
+    v.pause();
+    v.addEventListener('seeked', () => { if (!$('vc-shot').hidden) takeShot(); }, {once: true});
+    v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + d / 30));
+  }
+  $('vc-shot').querySelectorAll('[data-frame]').forEach(b => b.addEventListener('click', () => frame(Number(b.dataset.frame))));
+
+  // ---------------------------------------------------------------- sleep timer
+  let sleepAt = 0, sleepTick = 0, sleepMins = 0;
+  function showSleep() {
+    $('vc-sleep-panel').querySelectorAll('[data-sleep]').forEach(b => b.classList.toggle('on', Number(b.dataset.sleep) === sleepMins));
+    tools.sleep.classList.toggle('on', !!sleepAt);
+    if (!sleepAt) { label(tools.sleep, 'Sleep'); $('vc-sleep-note').textContent = 'The video pauses by itself and remembers where you stopped.'; return; }
+    const left = Math.max(0, Math.ceil((sleepAt - Date.now()) / 60000));
+    label(tools.sleep, left + ' m');
+    const at = new Date(sleepAt);
+    $('vc-sleep-note').textContent = `Pauses at ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}. The video remembers where you stopped.`;
+  }
+  function setSleep(mins) {
+    sleepMins = mins; clearInterval(sleepTick);
+    sleepAt = mins ? Date.now() + mins * 60000 : 0;
+    if (sleepAt) sleepTick = setInterval(checkSleep, 1000);
+    showSleep();
+  }
+  let fading = false;
+  async function checkSleep() {
+    if (!sleepAt || fading) return;
+    if (Date.now() < sleepAt) { showSleep(); return; }
+    clearInterval(sleepTick); fading = true;
+    // Fade out over 5 seconds: through the audio engine if it's on, else the volume
+    // (iPhone ignores the volume, so there it just pauses).
+    const g0 = ac ? gain.gain.value : 1, vol0 = v.volume;
+    for (let i = 1; i <= 25 && !v.paused; i++) {
+      if (ac) gain.gain.setValueAtTime(g0 * (1 - i / 25), ac.currentTime); else v.volume = vol0 * (1 - i / 25);
+      await new Promise(r => setTimeout(r, 200));
+    }
+    v.pause();
+    if (ac) wire(); v.volume = vol0;
+    fading = false; setSleep(0);
+    toast('😴 Sleep timer: paused. Good night!');
+  }
+  $('vc-sleep-panel').querySelectorAll('[data-sleep]').forEach(b => b.addEventListener('click', () => setSleep(Number(b.dataset.sleep))));
+  // Phones slow down timers in the background, so check again when you come back.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkSleep(); });
+
+  // ---------------------------------------------------------------- pop out
+  const pipOk = (document.pictureInPictureEnabled && !v.disablePictureInPicture) ||
+    (typeof v.webkitSupportsPresentationMode === 'function' && v.webkitSupportsPresentationMode('picture-in-picture'));
+  tools.pip.hidden = !pipOk;
+  async function pip() {
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else if (v.requestPictureInPicture) await v.requestPictureInPicture();
+      else v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+    } catch { toast('Couldn’t pop the video out.'); }
+  }
+  tools.pip.addEventListener('click', pip);
+
+  // ---------------------------------------------------------------- keyboard (PC)
+  let shiftTimer = 0;
+  document.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable], dialog, .sheet')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Shift') {
+      if (!e.repeat && !v.paused) shiftTimer = setTimeout(() => hold(true), 300);
+      return;
+    }
+    clearTimeout(shiftTimer);
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const acts = {
+      ' ': () => (v.paused ? v.play() : v.pause()), 'k': () => (v.paused ? v.play() : v.pause()),
+      'ArrowLeft': () => { v.currentTime = Math.max(0, v.currentTime - 5); },
+      'ArrowRight': () => { v.currentTime = Math.min(v.duration || 0, v.currentTime + 5); },
+      '<': () => step(-1), '>': () => step(1),
+      ',': () => { if (v.paused) frame(-1); }, '.': () => { if (v.paused) frame(1); },
+      'c': () => setCinema(!cinema),
+      'b': () => openPanel('boost'),
+      's': takeShot,
+      'p': () => { if (pipOk) pip(); },
+      'f': () => { if (document.fullscreenElement) document.exitFullscreen(); else if (v.requestFullscreen) v.requestFullscreen(); },
+      'm': () => { v.muted = !v.muted; },
+      'Escape': () => { if (!$('vc-shot').hidden) $('vc-shot').hidden = true; else if (cinema) setCinema(false); },
+    };
+    if (!acts[k]) return;
+    if (k === 'Escape' && $('vc-shot').hidden && !cinema) return;
+    e.preventDefault();
+    acts[k]();
+  });
+  document.addEventListener('keyup', e => { if (e.key === 'Shift') { clearTimeout(shiftTimer); hold(false); } });
+  window.addEventListener('blur', () => { clearTimeout(shiftTimer); hold(false); });
+})();
+</script>

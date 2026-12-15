@@ -1595,3 +1595,84 @@ dialog.mix-sheet { width: min(460px, calc(100vw - 24px)); }
   .hist-repeat { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .hist-repeat .hist-tile:nth-child(n+4) { display: none; }
 }
+
+/* ---------- video controls (every video except ⌛ Practice ones) ---------- */
+.vc { margin-top: 10px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); padding: 8px; display: grid; gap: 8px; }
+.vc-row { display: flex; gap: 8px; align-items: stretch; }
+.vc-step { display: flex; align-items: center; background: var(--surface-2); border-radius: 999px; padding: 3px; flex: 0 0 auto; }
+.vc-step button { width: 42px; height: 40px; padding: 0; border-radius: 999px; background: var(--surface); color: var(--text); font-size: 1.3rem; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.vc-step button:disabled { opacity: .35; cursor: default; }
+.vc-step .vc-rate { width: auto; min-width: 58px; background: none; box-shadow: none; font-size: 1.02rem; font-weight: 700; padding: 0 4px; }
+.vc-step .vc-rate.fast { color: var(--accent); }
+.vc-tools { display: flex; gap: 6px; flex: 1; min-width: 0; }
+.vc-tools button { flex: 1; min-width: 0; background: var(--surface-2); color: var(--text); font-weight: 600; font-size: .88rem; padding: 8px 6px; border-radius: 999px; white-space: nowrap; gap: 5px; }
+.vc-tools button[hidden] { display: none; }
+.vc-tools button.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.vc-tools .e { font-size: 1.05rem; line-height: 1; }
+.vc-tools .l { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 720px) {
+  .vc-tools { gap: 4px; }
+  .vc-tools button { flex-direction: column; gap: 2px; font-size: .68rem; padding: 5px 1px; border-radius: 14px; }
+  .vc-tools .e { font-size: 1.2rem; }
+}
+@media (max-width: 520px) {
+  .vc-step button { width: 36px; }
+  .vc-step .vc-rate { min-width: 50px; font-size: .95rem; }
+  /* phones: Apple's own video controls already have a pop-out button */
+  .vc-tools [data-vc="pip"] { display: none; }
+}
+.vc-remember { display: flex; align-items: center; gap: 10px; font-size: .86rem; color: var(--muted); padding: 0 6px; cursor: pointer; }
+.vc-remember b { color: var(--text); font-weight: 600; }
+.vc-remember[hidden] { display: none; }
+.vc-switch-input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.vc-switch { width: 40px; height: 24px; border-radius: 999px; background: #c9c9cf; position: relative; flex-shrink: 0; transition: background .15s; }
+.vc-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
+.vc-switch-input:checked + .vc-switch { background: #34c759; }
+.vc-switch-input:checked + .vc-switch::after { left: 19px; }
+.vc-switch-input:focus-visible + .vc-switch { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vc-panel { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
+.vc-panel[hidden] { display: none; }
+.vc-panel-title { font-weight: 600; font-size: .92rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.vc-seg { display: flex; background: var(--surface); border-radius: 999px; padding: 3px; gap: 2px; }
+.vc-seg button { flex: 1; background: transparent; color: var(--text); font-weight: 600; font-size: .9rem; padding: 7px 0; border-radius: 999px; }
+.vc-seg button.on { background: var(--accent); color: var(--accent-text); }
+.vc-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .9rem; cursor: pointer; }
+.vc-note { font-size: .8rem; color: var(--muted); margin: 0; font-weight: 400; }
+.vc-warn { color: var(--accent); }
+.vc-keys { margin: 0; padding: 0 6px 2px; font-size: .74rem; color: var(--muted); line-height: 1.9; }
+.vc-keys kbd { font: inherit; font-size: .7rem; font-weight: 600; background: var(--surface-2); border-radius: 5px; padding: 1px 5px; margin: 0 1px; }
+@media (hover: none) { .vc-keys { display: none; } }
+.vc-cinema-exit { display: none; text-align: center; color: #77777f; font-size: .78rem; }
+.vc-hold { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 90; background: rgba(0,0,0,.72); color: #fff; font-weight: 700; padding: 6px 14px; border-radius: 999px; pointer-events: none; }
+.vc-hold[hidden] { display: none; }
+.vc-shot { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabbar-h, 0px) + env(safe-area-inset-bottom) + 16px); z-index: 80; width: min(94vw, 500px);
+  background: rgba(20,20,24,.95); color: #fff; border-radius: 16px; padding: 10px; display: flex; gap: 12px; align-items: center; box-shadow: 0 10px 34px rgba(0,0,0,.4); }
+.vc-shot[hidden] { display: none; }
+.vc-shot img { width: 40%; max-width: 180px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; background: #000; -webkit-touch-callout: default; }
+.vc-shot-text { display: grid; gap: 6px; flex: 1; min-width: 0; font-size: .85rem; }
+.vc-shot-text b { font-size: .95rem; }
+.vc-shot-sub, .vc-shot-hint { opacity: .7; font-size: .78rem; }
+.vc-shot-hint[hidden] { display: none; }
+.vc-shot-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.vc-shot button, .vc-shot-btn { border-radius: 999px; padding: 7px 12px; font-weight: 600; font-size: .82rem; background: rgba(255,255,255,.16); color: #fff; text-decoration: none; }
+.vc-shot button[hidden] { display: none; }
+.vc-shot .p { background: var(--accent); }
+#vc-shot-close { margin-left: auto; padding: 7px 10px; }
+.vc-shot-nudge { display: flex; align-items: center; gap: 6px; opacity: .85; font-size: .78rem; }
+.vc-shot-nudge button { padding: 4px 10px; }
+/* cinema: everything but the video and the bar fades into black */
+body.vc-cinema { background: #000; }
+body.vc-cinema .topbar, body.vc-cinema .back { display: none; }
+body.vc-cinema .watch > :not(.player):not(.vc) { opacity: .1; transition: opacity .2s; }
+body.vc-cinema .watch { max-width: none; }
+body.vc-cinema main { padding-top: 12px; }
+body.vc-cinema .player { background: transparent; aspect-ratio: auto; border-radius: 0; }
+body.vc-cinema .player video { width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 150px); max-height: calc(100dvh - 150px); margin: 0 auto; }
+body.vc-cinema .vc { background: #141417; box-shadow: none; max-width: 1240px; width: 100%; margin-left: auto; margin-right: auto;
+  --surface-2: #232327; --surface: #2c2c31; --text: #f2f2f4; --muted: #9d9da8; color: var(--text); }
+body.vc-cinema .vc-cinema-exit { display: block; }
+@media (max-width: 720px) {
+  body.vc-cinema main { padding-top: 0; }
+  body.vc-cinema .tabs { display: none; }
+  body.vc-cinema .player video { width: 100%; max-height: none; }
+}
