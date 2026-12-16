@@ -3,7 +3,8 @@
 <div class="grid playlist-grid">
   {% for p in playlists %}
   {% set ch = cid or p.channel_id or "" %}
-  <a class="playlist-tile" href="/playlist/{{ p.id }}{% if ch %}?ch={{ ch }}{% endif %}">
+  {%- set qs = (["ch=" ~ ch] if ch else []) + (["from=search"] if search is defined else []) %}
+  <a class="playlist-tile" href="/playlist/{{ p.id }}{% if qs %}?{{ qs|join('&') }}{% endif %}">
     <div class="playlist-cover">
       <span class="layer l2"></span><span class="layer l1"></span>
       <div class="thumb">
