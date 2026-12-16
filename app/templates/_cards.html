@@ -11,11 +11,11 @@
         {% if v.duration %}<span class="badge">{{ v.duration }}</span>{% elif not v.is_short %}<span class="badge" data-duration-for="{{ v.id }}" hidden></span>{% endif %}
       </a>
       <div class="card-body">
-        <a href="/channel/{{ v.channel_id }}" class="avatar-link" aria-label="{{ v.channel }}">{{ avatar(v.channel, v.channel_id) }}</a>
+        <a href="{{ via('/channel/' ~ v.channel_id) }}" class="avatar-link" aria-label="{{ v.channel }}">{{ avatar(v.channel, v.channel_id) }}</a>
         <div class="card-text">
           <h3 class="card-title"><a href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></h3>
           <div class="card-meta">
-            {% if not no_headings %}<a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}{% if subs and v.channel_id in subs %}<span class="sub-mark" title="You're subscribed to this channel"><svg><use href="#i-check"/></svg>Subscribed</span>{% endif %}<br>{% endif %}
+            {% if not no_headings %}<a href="{{ via('/channel/' ~ v.channel_id) }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}{% if subs and v.channel_id in subs %}<span class="sub-mark" title="You're subscribed to this channel"><svg><use href="#i-check"/></svg>Subscribed</span>{% endif %}<br>{% endif %}
             {% if count and v.is_short %}Short · {% endif %}{{ v.ago }}{% if v.views %}{% if v.ago %} · {% endif %}{{ v.views|compact }} views{% endif %}
           </div>
         </div>
@@ -55,11 +55,11 @@
           </div>
         </div>
         <div class="card-body">
-          <a href="/channel/{{ v.channel_id }}" class="avatar-link" aria-label="{{ v.channel }}">{{ avatar(v.channel, v.channel_id) }}</a>
+          <a href="{{ via('/channel/' ~ v.channel_id) }}" class="avatar-link" aria-label="{{ v.channel }}">{{ avatar(v.channel, v.channel_id) }}</a>
           <div class="card-text">
             <h3 class="card-title">{{ v.title }}</h3>
             <div class="card-meta">
-              <a href="/channel/{{ v.channel_id }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}<br>
+              <a href="{{ via('/channel/' ~ v.channel_id) }}">{{ v.channel }}</a>{{ fav_mark(v.channel_id) }}<br>
               {{ n }} videos · newest {{ v.ago }}{% if done_n %} · {{ done_n }} downloaded{% endif %}
             </div>
           </div>

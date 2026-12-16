@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import avatar %}
 {% from "_keep.html" import trail %}
-{% set section = "downloads" %}
+{% set section = "library" %}
 {% block title %}{{ job.title }} · YT Snatcher{% endblock %}
 {% block body_class %}watching{% endblock %}
 {% block usage %}data-usage="watch" data-usage-job="{{ job.id }}"{% if worth_ask %} data-worth="ask"{% endif %}{% endblock %}
@@ -46,8 +46,8 @@
   <h1>{{ job.title }}</h1>
   {% set jcid = job.channel_id or channel_id_for(job.channel) %}
   <div class="watch-meta">
-    {% if jcid %}<a href="/channel/{{ jcid }}" class="avatar-link" title="Open {{ job.channel }}" aria-label="Open channel {{ job.channel }}">{{ avatar(job.channel, jcid, "lg") }}</a>{% else %}{{ avatar(job.channel, size="lg") }}{% endif %}
-    <div class="muted">{% if jcid %}<a class="channel-name" href="/channel/{{ jcid }}">{{ job.channel }}</a>{% else %}{{ job.channel }}{% endif %}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}{% if job.watched %} · Watched{% endif %}</div>
+    {% if jcid %}<a href="{{ via('/channel/' ~ jcid) }}" class="avatar-link" title="Open {{ job.channel }}" aria-label="Open channel {{ job.channel }}">{{ avatar(job.channel, jcid, "lg") }}</a>{% else %}{{ avatar(job.channel, size="lg") }}{% endif %}
+    <div class="muted">{% if jcid %}<a class="channel-name" href="{{ via('/channel/' ~ jcid) }}">{{ job.channel }}</a>{% else %}{{ job.channel }}{% endif %}{% if job.duration %} · {{ job.duration }}{% endif %}{% if job.height %} · {{ job.height }}p{% endif %} · {{ (job.size or 0)|size }}{% if job.watched %} · Watched{% endif %}</div>
   </div>
   {% set vt = video_type.type %}
   <div class="type-row video-type-row">
@@ -72,7 +72,7 @@
   {% if pl_next %}{% set n = pl_next.next %}
   <section class="pl-next card" id="pl-next">
     {% if n %}
-    <a class="thumb" href="{{ '/watch/' ~ n.id if n.status == 'done' else '/downloading' }}">
+    <a class="thumb" href="{{ via('/watch/' ~ n.id) if n.status == 'done' else '/downloading' }}">
       <img src="{{ n.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
       {% if n.duration %}<span class="badge">{{ n.duration }}</span>{% endif %}
     </a>
@@ -83,7 +83,7 @@
       <h3 class="card-title">{{ n.title }}</h3>
       <div class="pl-next-actions">
         {% if n.status == "done" %}
-        <a class="btn btn-primary" href="/watch/{{ n.id }}"><svg><use href="#i-play"/></svg>Play</a>
+        <a class="btn btn-primary" href="{{ via('/watch/' ~ n.id) }}"><svg><use href="#i-play"/></svg>Play</a>
         {% elif n.status == "failed" %}
         <a class="btn" href="/downloading"><svg><use href="#i-refresh"/></svg>Couldn’t download · See why</a>
         {% else %}
@@ -94,7 +94,7 @@
       {% else %}
       <h3 class="card-title">{% if pl_next.count and pl_next.pos >= pl_next.count %}That was the last part. Well done!{% else %}That’s the last part you have.{% endif %}</h3>
       <div class="pl-next-actions">
-        <a class="btn" href="/playlist/{{ pl_next.pid }}"><svg><use href="#i-list"/></svg>Open the playlist</a>
+        <a class="btn" href="{{ via('/playlist/' ~ pl_next.pid) }}"><svg><use href="#i-list"/></svg>Open the playlist</a>
       </div>
       {% endif %}
     </div>

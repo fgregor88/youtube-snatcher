@@ -51,7 +51,7 @@
   {% set albums = artist.releases %}{% set source = "artist" %}
   <div class="grid album-grid">
     {% for a in albums %}
-    <a class="album-tile" href="/music/album/{{ a.id }}">
+    <a class="album-tile" href="{{ via('/music/album/' ~ a.id) }}">
       <div class="album-cover">
         {% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}
         {% if a.id in have or (a.playlist_id and a.playlist_id in have) %}<span class="music-badge"><svg><use href="#i-check"/></svg>In your music</span>

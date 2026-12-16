@@ -14,17 +14,17 @@
   {% if paused %}<div class="notice">History is paused, so nothing new is added. <a class="link" href="/settings#history">Switch it back on in Settings</a></div>{% endif %}
 
   <form class="search dl-search" action="/history" method="get" role="search">
-    {% if tab == "music" %}<input type="hidden" name="tab" value="music">{% endif %}
+    {% if tab == "music" %}<input type="hidden" name="tab" value="music">{% endif %}<input type="hidden" name="from" value="{{ lit_tab() }}">
     <svg><use href="#i-search"/></svg>
     <input type="search" name="q" value="{{ q }}" placeholder="{{ 'Search played songs, artists, albums' if tab == 'music' else 'Search watched videos' }}" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search your history">
   </form>
 
   <nav class="segmented keep-tabs" aria-label="Videos or Music">
-    <a href="/history" {% if tab == "videos" %}class="on" aria-current="page"{% endif %}>🎬 Videos <span class="count">{{ n_videos }}</span></a>
-    <a href="/history?tab=music" class="seg-music{% if tab == 'music' %} on{% endif %}" {% if tab == "music" %}aria-current="page"{% endif %}>🎵 Music <span class="count">{{ n_plays }}</span></a>
+    <a href="{{ via('/history') }}" {% if tab == "videos" %}class="on" aria-current="page"{% endif %}>🎬 Videos <span class="count">{{ n_videos }}</span></a>
+    <a href="{{ via('/history?tab=music') }}" class="seg-music{% if tab == 'music' %} on{% endif %}" {% if tab == "music" %}aria-current="page"{% endif %}>🎵 Music <span class="count">{{ n_plays }}</span></a>
   </nav>
 
-  {% if q %}<h2 class="section-title">{{ rows|length }}{{ "+" if more }} matching “{{ q }}” · <a class="link" href="/history{{ '?tab=music' if tab == 'music' }}">Show all</a></h2>{% endif %}
+  {% if q %}<h2 class="section-title">{{ rows|length }}{{ "+" if more }} matching “{{ q }}” · <a class="link" href="{{ via('/history' ~ ('?tab=music' if tab == 'music' else '')) }}">Show all</a></h2>{% endif %}
 
   {% if repeat %}
   <h2 class="section-title">On repeat <span>· last 30 days</span></h2>
@@ -46,14 +46,14 @@
     {% if r.day != ns.day %}<h2 class="section-title hist-day">{{ r.day }}</h2>{% set ns.day = r.day %}{% endif %}
     {% if tab == "videos" %}
     <div class="hist-row" data-row="{{ r.id }}">
-      {% if r.state == "here" %}<a class="hist-thumb" href="/watch/{{ r.job }}">{% elif r.state == "youtube" %}<a class="hist-thumb" href="https://www.youtube.com/watch?v={{ r.vid }}" target="_blank" rel="noopener">{% else %}<span class="hist-thumb">{% endif %}
+      {% if r.state == "here" %}<a class="hist-thumb" href="{{ via('/watch/' ~ r.job) }}">{% elif r.state == "youtube" %}<a class="hist-thumb" href="https://www.youtube.com/watch?v={{ r.vid }}" target="_blank" rel="noopener">{% else %}<span class="hist-thumb">{% endif %}
         <img src="{{ r.thumb }}" alt="" loading="lazy" referrerpolicy="no-referrer">
         {% if r.dur %}<span class="badge">{{ r.dur }}</span>{% endif %}
         {% if r.pct %}<span class="hist-prog" style="width: {{ r.pct }}%"></span>{% endif %}
       {% if r.state in ("here", "youtube") %}</a>{% else %}</span>{% endif %}
       <div class="hist-text">
         <div class="hist-title">{{ r.title }}</div>
-        <div class="hist-meta">{% if r.cid %}<a href="/channel/{{ r.cid }}">{{ r.ch }}</a>{% else %}{{ r.ch }}{% endif %}{% if r.ch and r.time %} · {% endif %}{{ r.time }}</div>
+        <div class="hist-meta">{% if r.cid %}<a href="{{ via('/channel/' ~ r.cid) }}">{{ r.ch }}</a>{% else %}{{ r.ch }}{% endif %}{% if r.ch and r.time %} · {% endif %}{{ r.time }}</div>
         <div class="hist-tags">
           {% if r.done %}<span class="hist-tag done">✓ Finished</span>{% elif r.stopped %}<span class="hist-tag part">Stopped at {{ r.stopped }}</span>{% endif %}
           {% if r.state == "deleted" %}<span class="hist-tag gone">Deleted from NAS</span>{% endif %}
@@ -64,7 +64,7 @@
       <div class="hist-act">
         <button type="button" class="icon-btn hist-x" data-remove="{{ r.id }}" title="Remove from history" aria-label="Remove from history">⋯</button>
         {% if r.state == "here" %}
-        <a class="hist-btn play" href="/watch/{{ r.job }}">▶ {{ "Resume" if r.stopped else "Watch" }}</a>
+        <a class="hist-btn play" href="{{ via('/watch/' ~ r.job) }}">▶ {{ "Resume" if r.stopped else "Watch" }}</a>
         {% elif r.state == "deleted" %}
         <form method="post" action="/download" style="margin:0">
           <input type="hidden" name="video_id" value="{{ r.vid }}"><input type="hidden" name="title" value="{{ r.title }}">
@@ -95,14 +95,14 @@
         {% elif r.song_vid %}
         <button type="button" class="hist-btn" data-get-song="{{ r.song_vid }}" data-title="{{ r.t }}" data-artist="{{ r.ar }}">⬇ Get it</button>
         {% elif r.pid.startswith("OLAK5uy_") %}
-        <a class="hist-btn" href="/music/album/{{ r.pid }}">Open album</a>
+        <a class="hist-btn" href="{{ via('/music/album/' ~ r.pid) }}">Open album</a>
         {% endif %}
       </div>
     </div>
     {% endif %}
   {% endfor %}
   </div>
-  {% if more %}<p style="text-align:center;margin:18px 0"><a class="btn" href="/history?{{ 'tab=music&' if tab == 'music' }}{{ 'q=' ~ (q|urlencode) ~ '&' if q }}show={{ show }}">Show older</a></p>{% endif %}
+  {% if more %}<p style="text-align:center;margin:18px 0"><a class="btn" href="{{ via('/history?' ~ ('tab=music&' if tab == 'music' else '') ~ ('q=' ~ (q|urlencode) ~ '&' if q else '') ~ 'show=' ~ show) }}">Show older</a></p>{% endif %}
   {% elif q %}
   <div class="empty small-empty"><svg><use href="#i-search"/></svg><h3>Nothing found</h3><p>Nothing in your {{ "music" if tab == "music" else "video" }} history matches “{{ q }}”.</p></div>
   {% elif tab == "music" %}

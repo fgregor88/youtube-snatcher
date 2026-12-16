@@ -27,11 +27,11 @@
   <ul class="time-list">
     {% for c in s.channels[:8] %}
     <li>
-      {% if c.real %}<a href="/channel/{{ c.cid }}" class="avatar-link">{{ avatar(c.name, c.cid) }}</a>{% else %}{{ avatar(c.name) }}{% endif %}
+      {% if c.real %}<a href="{{ via('/channel/' ~ c.cid) }}" class="avatar-link">{{ avatar(c.name, c.cid) }}</a>{% else %}{{ avatar(c.name) }}{% endif %}
       <div class="time-row-main">
         <div class="time-row-head">
-          {% if c.real %}<a href="/channel/{{ c.cid }}" class="time-name">{{ c.name }}</a>{% else %}<span class="time-name">{{ c.name }}</span>{% endif %}
-          {% if c.real %}<a href="/channel/{{ c.cid }}#channel-type" title="{{ 'Counted automatically (from YouTube’s label or a Keepers category). Tap to set the channel’s type.' if c.auto else 'Change this channel’s type' }}">{{ type_tag(c.auto or c.type, c.auto) }}</a>{% endif %}
+          {% if c.real %}<a href="{{ via('/channel/' ~ c.cid) }}" class="time-name">{{ c.name }}</a>{% else %}<span class="time-name">{{ c.name }}</span>{% endif %}
+          {% if c.real %}<a href="{{ via('/channel/' ~ c.cid ~ '#channel-type') }}" title="{{ 'Counted automatically (from YouTube’s label or a Keepers category). Tap to set the channel’s type.' if c.auto else 'Change this channel’s type' }}">{{ type_tag(c.auto or c.type, c.auto) }}</a>{% endif %}
         </div>
         {% if c.secs %}<div class="meter"><span style="width: {{ (c.secs / top * 100)|round(1) }}%; background: {{ (c.auto or c.type).color }}"></span></div>{% endif %}
         {% if c.yt %}<div class="muted small">Opened on YouTube {{ c.yt }}×</div>{% endif %}
@@ -107,7 +107,7 @@
 <div class="panel time-panel">
   <h2 class="panel-title">Worth it?</h2>
   <div class="worth-split"><span>👍 Worth it <b>{{ w.up }}</b></span><span>👎 Meh <b>{{ w.down }}</b></span></div>
-  {% if w.meh %}<p class="muted small hint">Most often “Meh”: {% for m in w.meh %}{% if m.cid %}<a href="/channel/{{ m.cid }}">{{ m.name }}</a>{% else %}{{ m.name }}{% endif %} ({{ m.n }}){{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if w.meh %}<p class="muted small hint">Most often “Meh”: {% for m in w.meh %}{% if m.cid %}<a href="{{ via('/channel/' ~ m.cid) }}">{{ m.name }}</a>{% else %}{{ m.name }}{% endif %} ({{ m.n }}){{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
   <p class="muted small hint">From the one-tap question when a video ends{{ when }}.</p>
 </div>
 {% endif %}

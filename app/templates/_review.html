@@ -33,7 +33,7 @@
     </li>
     {% endif %}
     {% if r.top %}
-    <li><span class="review-ico">📺</span><span>Most watched</span><b>{% if r.top.real %}<a href="/channel/{{ r.top.cid }}">{{ r.top.name }}</a>{% else %}{{ r.top.name }}{% endif %} · {{ r.top.secs|dur }}</b></li>
+    <li><span class="review-ico">📺</span><span>Most watched</span><b>{% if r.top.real %}<a href="{{ via('/channel/' ~ r.top.cid) }}">{{ r.top.name }}</a>{% else %}{{ r.top.name }}{% endif %} · {{ r.top.secs|dur }}</b></li>
     {% endif %}
   </ul>
   <div class="review-next">

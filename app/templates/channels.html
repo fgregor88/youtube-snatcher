@@ -62,7 +62,7 @@
     {% if channel_total %}
     {% macro row(c, fav) %}
       <li data-name="{{ c.title|lower }}">
-        <a href="/channel/{{ c.id }}" class="channel-link">{{ avatar(c.title, c.id) }}<span>{{ c.title }}</span></a>
+        <a href="{{ via('/channel/' ~ c.id) }}" class="channel-link">{{ avatar(c.title, c.id) }}<span>{{ c.title }}</span></a>
         <button type="button" class="icon-btn fav-btn{% if fav %} on{% endif %}" data-cid="{{ c.id }}" aria-pressed="{{ 'true' if fav else 'false' }}" title="{% if fav %}Remove from favourites{% else %}Add to favourites{% endif %}" aria-label="Favourite {{ c.title }}"><svg><use href="#i-heart{% if fav %}-fill{% endif %}"/></svg></button>
         <form method="post" action="/channels/remove" onsubmit='return confirm({{ ("Remove " ~ c.title ~ " from your feed?")|tojson }})'>
           <input type="hidden" name="channel_id" value="{{ c.id }}">
