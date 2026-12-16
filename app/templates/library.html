@@ -6,7 +6,7 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Snatched</h1>
+    <div class="title-row"><h1>Snatched</h1><a class="hist-open" href="/history" title="What you watched and played"><svg><use href="#i-clock"/></svg>History</a></div>
     {% if tab == "music" %}
     <div class="sub muted">{{ music_count }} album{{ "s" if music_count != 1 }} · {{ music_artists }} artist{{ "s" if music_artists != 1 }} · {{ used_music|size }} of music</div>
     {% else %}

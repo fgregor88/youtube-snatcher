@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{#- History: what you watched (🎬 Videos) and what you played (🎵 Music), kept apart. See history.py. -#}
+{% set section = "library" %}
+{% block title %}History · YT Snatcher{% endblock %}
+{% block content %}
+<div class="hist-page">
+  <a class="back" href="/library"><svg><use href="#i-back"/></svg>Snatched</a>
+  <div class="page-head">
+    <div>
+      <h1>History</h1>
+      <div class="sub muted">{% if tab == "music" %}Songs you played in the app.{% else %}What you watched, on iPhone and PC.{% endif %} Newest first.</div>
+    </div>
+  </div>
+  {% if paused %}<div class="notice">History is paused, so nothing new is added. <a class="link" href="/settings#history">Switch it back on in Settings</a></div>{% endif %}
+
+  <form class="search dl-search" action="/history" method="get" role="search">
+    {% if tab == "music" %}<input type="hidden" name="tab" value="music">{% endif %}
+    <svg><use href="#i-search"/></svg>
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ 'Search played songs, artists, albums' if tab == 'music' else 'Search watched videos' }}" autocomplete="off" enterkeyhint="search" maxlength="100" aria-label="Search your history">
+  </form>
+
+  <nav class="segmented keep-tabs" aria-label="Videos or Music">
+    <a href="/history" {% if tab == "videos" %}class="on" aria-current="page"{% endif %}>🎬 Videos <span class="count">{{ n_videos }}</span></a>
+    <a href="/history?tab=music" class="seg-music{% if tab == 'music' %} on{% endif %}" {% if tab == "music" %}aria-current="page"{% endif %}>🎵 Music <span class="count">{{ n_plays }}</span></a>
+  </nav>
+
+  {% if q %}<h2 class="section-title">{{ rows|length }}{{ "+" if more }} matching “{{ q }}” · <a class="link" href="/history{{ '?tab=music' if tab == 'music' }}">Show all</a></h2>{% endif %}
+
+  {% if repeat %}
+  <h2 class="section-title">On repeat <span>· last 30 days</span></h2>
+  <div class="hist-repeat">
+    {% for c in repeat %}
+    <button type="button" class="hist-tile" {% if c.ok %}data-song="{{ c.pid }}" data-pos="{{ c.pos }}" data-play-key="{{ c.pid }}:{{ c.pos }}" data-title="{{ c.t }}" data-artist="{{ c.ar }}" data-album="{{ c.al }}"{% else %}disabled title="Not in the music folder"{% endif %}>
+      <span class="hist-cover"><img src="/music/cover/{{ c.pid }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></span>
+      <span class="hist-tile-name">{{ c.t }}</span>
+      <span class="hist-tile-meta">{{ c.plays }} plays</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if rows %}
+  <div class="hist-list">
+  {%- set ns = namespace(day="") -%}
+  {% for r in rows %}
+    {% if r.day != ns.day %}<h2 class="section-title hist-day">{{ r.day }}</h2>{% set ns.day = r.day %}{% endif %}
+    {% if tab == "videos" %}
+    <div class="hist-row" data-row="{{ r.id }}">
+      {% if r.state == "here" %}<a class="hist-thumb" href="/watch/{{ r.job }}">{% elif r.state == "youtube" %}<a class="hist-thumb" href="https://www.youtube.com/watch?v={{ r.vid }}" target="_blank" rel="noopener">{% else %}<span class="hist-thumb">{% endif %}
+        <img src="{{ r.thumb }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+        {% if r.dur %}<span class="badge">{{ r.dur }}</span>{% endif %}
+        {% if r.pct %}<span class="hist-prog" style="width: {{ r.pct }}%"></span>{% endif %}
+      {% if r.state in ("here", "youtube") %}</a>{% else %}</span>{% endif %}
+      <div class="hist-text">
+        <div class="hist-title">{{ r.title }}</div>
+        <div class="hist-meta">{% if r.cid %}<a href="/channel/{{ r.cid }}">{{ r.ch }}</a>{% else %}{{ r.ch }}{% endif %}{% if r.ch and r.time %} · {% endif %}{{ r.time }}</div>
+        <div class="hist-tags">
+          {% if r.done %}<span class="hist-tag done">✓ Finished</span>{% elif r.stopped %}<span class="hist-tag part">Stopped at {{ r.stopped }}</span>{% endif %}
+          {% if r.state == "deleted" %}<span class="hist-tag gone">Deleted from NAS</span>{% endif %}
+          {% if r.state == "busy" %}<span class="hist-tag">Downloading…</span>{% endif %}
+          {% if r.yt %}<span class="hist-tag yt">↗ Opened on YouTube</span>{% endif %}
+        </div>
+      </div>
+      <div class="hist-act">
+        <button type="button" class="icon-btn hist-x" data-remove="{{ r.id }}" title="Remove from history" aria-label="Remove from history">⋯</button>
+        {% if r.state == "here" %}
+        <a class="hist-btn play" href="/watch/{{ r.job }}">▶ {{ "Resume" if r.stopped else "Watch" }}</a>
+        {% elif r.state == "deleted" %}
+        <form method="post" action="/download" style="margin:0">
+          <input type="hidden" name="video_id" value="{{ r.vid }}"><input type="hidden" name="title" value="{{ r.title }}">
+          <input type="hidden" name="channel" value="{{ r.ch }}"><input type="hidden" name="thumbnail" value="{{ r.thumb }}">
+          <button class="hist-btn">⬇ Download again</button>
+        </form>
+        {% elif r.state == "youtube" %}
+        <a class="hist-btn" href="https://www.youtube.com/watch?v={{ r.vid }}" target="_blank" rel="noopener">↗ YouTube</a>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="hist-row song" data-row="{{ r.id }}" {% if r.ok %}data-play-key="{{ r.pid }}:{{ r.pos }}"{% endif %}>
+      <span class="hist-cover"><img src="/music/cover/{{ r.pid }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></span>
+      <div class="hist-text">
+        <div class="hist-title">{{ r.t }}</div>
+        <div class="hist-meta">{{ r.ar }}{% if r.al %} · {{ r.al }}{% endif %}</div>
+        <div class="hist-tags">
+          <span class="hist-tag">{{ r.time }}</span>
+          {% if r.n > 1 %}<span class="hist-tag repeat">Played {{ r.n }}× in a row</span>{% endif %}
+          {% if not r.ok %}<span class="hist-tag gone">Not in the music folder</span>{% endif %}
+        </div>
+      </div>
+      <div class="hist-act">
+        <button type="button" class="icon-btn hist-x" data-remove="{{ r.id }}" data-kind="music" title="Remove from history" aria-label="Remove from history">⋯</button>
+        {% if r.ok %}
+        <button type="button" class="hist-round" data-song="{{ r.pid }}" data-pos="{{ r.pos }}" data-title="{{ r.t }}" data-artist="{{ r.ar }}" data-album="{{ r.al }}" title="Play" aria-label="Play {{ r.t }}"><svg><use href="#i-play"/></svg></button>
+        {% elif r.song_vid %}
+        <button type="button" class="hist-btn" data-get-song="{{ r.song_vid }}" data-title="{{ r.t }}" data-artist="{{ r.ar }}">⬇ Get it</button>
+        {% elif r.pid.startswith("OLAK5uy_") %}
+        <a class="hist-btn" href="/music/album/{{ r.pid }}">Open album</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  {% endfor %}
+  </div>
+  {% if more %}<p style="text-align:center;margin:18px 0"><a class="btn" href="/history?{{ 'tab=music&' if tab == 'music' }}{{ 'q=' ~ (q|urlencode) ~ '&' if q }}show={{ show }}">Show older</a></p>{% endif %}
+  {% elif q %}
+  <div class="empty small-empty"><svg><use href="#i-search"/></svg><h3>Nothing found</h3><p>Nothing in your {{ "music" if tab == "music" else "video" }} history matches “{{ q }}”.</p></div>
+  {% elif tab == "music" %}
+  <div class="empty"><svg><use href="#i-music"/></svg><h3>No songs yet</h3><p>Songs you play in the music bar show up here after 30 seconds of playing.</p><a class="btn btn-primary" href="/library?tab=music">Go to Music</a></div>
+  {% else %}
+  <div class="empty"><svg><use href="#i-clock"/></svg><h3>Nothing watched yet</h3><p>Downloaded videos show up here once they've played for 10 seconds, and feed videos when you open them on YouTube.</p><a class="btn btn-primary" href="/library">Go to Snatched</a></div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  // ⋯: take one row off the history.
+  document.querySelectorAll('.hist-x').forEach(b => b.onclick = async () => {
+    if (!confirm('Remove this from your history?')) return;
+    try {
+      const r = await fetch('/api/history/remove', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: b.dataset.remove, kind: b.dataset.kind || 'videos'})});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw 0;
+      const row = b.closest('.hist-row'), prev = row.previousElementSibling, next = row.nextElementSibling;
+      row.remove();
+      // A day heading with nothing left under it goes too.
+      if (prev && prev.classList.contains('hist-day') && (!next || next.classList.contains('hist-day'))) prev.remove();
+    } catch { toast('Couldn’t remove it. Try again.'); }
+  });
+
+  // ▶ on a song (or an "On repeat" tile): play it again in the music bar.
+  if (window.musicPlayer) {
+    document.querySelectorAll('[data-song]').forEach(b => b.addEventListener('click', () => {
+      const d = b.dataset, key = `${d.song}:${d.pos}`;
+      musicPlayer([{src: `/music/file/${d.song}/${d.pos}`, key, title: d.title, sub: d.artist + (d.album ? ' · ' + d.album : ''),
+        cover: `/music/cover/${d.song}`, artist: d.artist, album: d.album}]).tap(0);
+    }));
+  }
+
+  // ⬇ Get it: a single song that's no longer in the music folder.
+  document.querySelectorAll('[data-get-song]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/music/song/${b.dataset.getSong}/download`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title: b.dataset.title, artist: b.dataset.artist})});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw 0;
+      b.textContent = 'Downloading…';
+    } catch { b.disabled = false; toast('Couldn’t start the download'); }
+  });
+})();
+</script>
+{% endblock %}

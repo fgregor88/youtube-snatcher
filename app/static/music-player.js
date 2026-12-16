@@ -10,6 +10,7 @@
 // - Hold ⏮ or ⏭: rewind or fast-forward through the song. A quick tap: previous / next song.
 // - ✕ (only shown while paused): stop and close the bar. Pages load normally again after that.
 // - A downloaded video starting pauses the song; the bar shrinks to one line until you play it again.
+// - History: after 30 seconds of a song (or the whole song, if it's shorter) it's sent to History › Music.
 (function () {
   const raw = window.keepPlaying?.raw || {setTimeout, setInterval, clearTimeout, clearInterval, add: EventTarget.prototype.addEventListener};
   const listen = (t, type, fn, opts) => raw.add.call(t, type, fn, opts);
@@ -18,6 +19,7 @@
   const icon = document.getElementById('mp-icon'), toggle = document.getElementById('mp-toggle');
   const PLAY = '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', PAUSE = '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/>';
   let queue = [], i = -1, home = '', seeking = false;
+  let heard = 0, lastT = null, logged = false;  // for History › Music
   const current = () => queue[i];
   const mark = key => document.querySelectorAll('[data-play-key]').forEach(el => el.classList.toggle('playing', !!key && el.dataset.playKey === key));
   const isOpen = () => !bar.hidden;
@@ -28,9 +30,20 @@
     bar.classList.toggle('paused', paused);
   }
 
+  // History › Music: one play once 30 seconds were heard (skipping ahead doesn't count).
+  function logPlay() {
+    const s = current();
+    if (logged || !s) return;
+    logged = true;
+    const cut = s.key.lastIndexOf(':');
+    (raw.fetch || fetch)('/api/history/song', {method: 'POST', headers: {'Content-Type': 'application/json'}, keepalive: true,
+      body: JSON.stringify({pid: s.key.slice(0, cut), pos: +s.key.slice(cut + 1), title: s.title, artist: s.artist || '', album: s.album || ''})}).catch(() => {});
+  }
+
   function play(n) {
     if (n < 0 || n >= queue.length) return;
     i = n;
+    heard = 0; lastT = null; logged = false;
     const s = queue[n];
     audio.src = s.src;
     bar.hidden = false;
@@ -67,10 +80,19 @@
     audio.play().catch(() => {});
   }
 
-  listen(audio, 'ended', () => { if (i < queue.length - 1) play(i + 1); else { mark(null); show(true); } });
+  listen(audio, 'ended', () => {
+    if (audio.duration && heard >= Math.min(30, audio.duration * 0.5)) logPlay();  // a short song heard to the end
+    if (i < queue.length - 1) play(i + 1); else { mark(null); show(true); }
+  });
   listen(audio, 'play', () => { bar.classList.remove('slim'); show(false); mark(current()?.key); });
   listen(audio, 'pause', () => show(true));
-  listen(audio, 'timeupdate', () => { if (!seeking && audio.duration) seek.value = Math.round(1000 * audio.currentTime / audio.duration); });
+  listen(audio, 'timeupdate', () => {
+    if (!seeking && audio.duration) seek.value = Math.round(1000 * audio.currentTime / audio.duration);
+    const t = audio.currentTime, step = lastT === null ? 0 : t - lastT;
+    if (!audio.paused && step > 0 && step < 2) heard += step;
+    lastT = t;
+    if (heard >= 30) logPlay();
+  });
   listen(seek, 'input', () => { seeking = true; });
   listen(seek, 'change', () => { if (audio.duration) audio.currentTime = audio.duration * seek.value / 1000; seeking = false; });
   toggle.onclick = () => (audio.paused ? resume() : audio.pause());

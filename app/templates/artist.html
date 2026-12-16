@@ -30,7 +30,7 @@
 {% block usage %}data-usage="scroll"{% endblock %}
 {% block content %}
 <div class="artist-page">
-  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/search')"><svg><use href="#i-back"/></svg>Back</a>
+  <a class="back" href="javascript:goBack('/search')"><svg><use href="#i-back"/></svg>Back</a>
   {% if error %}
   <div class="notice error">{{ error }}</div>
   <div class="empty"><svg><use href="#i-music"/></svg><h3>Couldn't load this artist</h3><p>YouTube didn't answer. It may be busy.</p><a class="btn" href="">Try again</a></div>

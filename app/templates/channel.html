@@ -5,7 +5,7 @@
 {% block usage %}data-usage="scroll" data-channel="{{ cid }}"{% endblock %}
 {% block content %}
 <div class="channel-page">
-  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/')"><svg><use href="#i-back"/></svg>Back</a>
+  <a class="back" href="javascript:goBack('/')"><svg><use href="#i-back"/></svg>Back</a>
 
   <header class="channel-head">
     <div class="channel-banner"{% if meta.banner_url %} style="background-image: url('{{ meta.banner_url }}')"{% endif %}></div>
