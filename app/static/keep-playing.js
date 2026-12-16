@@ -4,6 +4,8 @@
 // stops the song. While the music bar is open (a song is playing or paused), this script loads
 // the next page in the background instead and swaps it in, leaving the music bar where it is.
 // When the bar is closed (✕), everything works exactly like before: normal page loads.
+// The same goes for a popped-out video (picture-in-picture): while it is popped out, pages are
+// swapped in and the video is tucked away out of sight, so its little window keeps playing.
 //
 // Swapping a page in works like a fresh page load: the old page's timers, window/document
 // listeners and observers are switched off, its page scripts run again for the new page, and
@@ -69,7 +71,15 @@
   }
 
   // ---------------------------------------------------------------- swapping pages
-  const on = () => !!window.musicPlayer?.isOpen?.();  // only while the music bar is open
+  // A video that is popped out right now (picture-in-picture), if any.
+  const popped = () => {
+    const el = document.pictureInPictureElement;
+    if (el && el.tagName === 'VIDEO') return el;
+    for (const v of document.querySelectorAll('video')) if (v.webkitPresentationMode === 'picture-in-picture') return v;
+    return null;
+  };
+  // Only while the music bar is open or a video is popped out.
+  const on = () => !!window.musicPlayer?.isOpen?.() || !!popped();
   const here = () => location.pathname + location.search;
   let shown = here();   // the page that is on screen (without #part)
   let busy = 0;         // the latest navigation wins
@@ -90,6 +100,7 @@
       }
       const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
       if (ticket !== busy) return;
+      if (doc.body.querySelector('video')) closeParked();  // the next page has a video of its own
       // A page that wasn't redirected keeps its #part (e.g. /settings#music).
       if (!final.hash && u.hash && final.pathname === u.pathname && final.search === u.search) final.hash = u.hash;
 
@@ -112,7 +123,52 @@
     }
   }
 
+  // ---------------------------------------------------------------- the popped-out video
+  // Taking a video out of the page would close its little window, so it stays where it is: the
+  // page around it is cleared away (only the video's own wrappers stay) and the rest is hidden.
+  // Its own listeners keep running, so its place is still saved on the NAS while it plays.
+  let parked = null;  // {box, video, url}
+
+  function park() {
+    const v = popped();
+    if (!v || v.closest('[data-keep]')) return;
+    let box = v;
+    while (box.parentElement && box.parentElement !== document.body) box = box.parentElement;
+    if (box === v || box.parentElement !== document.body) return;
+    for (let el = v; el !== box; el = el.parentElement)
+      for (const sib of [...el.parentElement.childNodes]) if (sib !== el) sib.remove();
+    for (let el = v.parentElement; el; el = el.parentElement === document.body ? null : el.parentElement) el.removeAttribute('id');
+    if (v.id === 'player') v.id = 'kp-parked-video';  // the next page may have a player of its own
+    box.setAttribute('data-keep', '');
+    box.classList.add('kp-parked');
+    box.setAttribute('aria-hidden', 'true');
+    parked = {box, video: v, url: shown};  // its own page (the address bar already shows the next one)
+    raw.add.call(v, 'leavepictureinpicture', unparkSoon);
+    raw.add.call(v, 'webkitpresentationmodechanged', unparkSoon);
+  }
+
+  // The little window was closed. ✕ (paused): it's gone. "Back to tab" (still playing): open its page again.
+  function unparkSoon() {
+    const p = parked;
+    raw.setTimeout(() => {
+      if (!p || p !== parked || popped() === p.video) return;
+      const back = !p.video.paused && !p.video.ended;
+      closeParked();
+      if (back) window.go(p.url);
+    }, 0);
+  }
+
+  function closeParked() {
+    const p = parked;
+    if (!p) return;
+    parked = null;
+    try { p.video.pause(); } catch {}  // saves where you were
+    try { if (document.pictureInPictureElement === p.video) document.exitPictureInPicture(); } catch {}
+    p.box.remove();
+  }
+
   function swap(doc) {
+    park();
     // Let the old page save its things (⏱ timer, video position), stop its videos, then switch it off.
     try { window.dispatchEvent(typeof PageTransitionEvent === 'function' ? new PageTransitionEvent('pagehide', {persisted: false}) : new Event('pagehide')); } catch {}
     document.querySelectorAll('video, audio').forEach(m => { if (!m.closest('[data-keep]')) { try { m.pause(); } catch {} } });
