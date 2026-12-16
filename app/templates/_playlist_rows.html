@@ -13,6 +13,8 @@
   </div>
   {% if st == "done" %}
     <a class="btn dl-btn done" href="/library" title="Downloaded" aria-label="Downloaded"><svg><use href="#i-check"/></svg></a>
+  {% elif st == "premiere" %}
+    <a class="btn dl-btn premiere" href="/downloading" title="Waiting for premiere, downloads by itself" aria-label="Waiting for premiere"><svg><use href="#i-clock"/></svg></a>
   {% elif st in ("queued", "downloading") %}
     <a class="btn dl-btn queued" href="/downloading" title="Downloading" aria-label="Downloading"><span class="spinner"></span></a>
   {% else %}
