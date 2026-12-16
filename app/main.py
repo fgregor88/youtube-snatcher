@@ -1897,6 +1897,25 @@ async def api_downloads_status(request: Request):
     }
 
 
+def _premiere_label(job: dict) -> str:
+    """What a video waiting for its premiere is doing, in plain words, in local time."""
+    kind = job.get("wait_kind")
+    if kind == "live":
+        return "Live on YouTube now · downloads when it ends"
+    if kind == "processing":
+        return "Just ended · downloads once YouTube has finished it"
+    starts = job.get("starts_at")
+    if not starts:
+        return "Not out yet · checking YouTube every hour"
+    t = datetime.fromtimestamp(starts, youtube.LOCAL_TZ)
+    today = datetime.now(youtube.LOCAL_TZ).date()
+    day = ("today" if t.date() == today else "tomorrow" if (t.date() - today).days == 1
+           else t.strftime("%a %-d %b"))
+    if starts < time.time():
+        return f"Was due {day} at {t:%H:%M} · checking again soon"
+    return f"Premieres {day} at {t:%H:%M}"
+
+
 def _active_jobs(jobs: list[dict]) -> list[dict]:
     """Downloading first, then the waiting list in the order it was added."""
     return sorted((j for j in jobs if j["status"] in ("queued", "downloading")),
@@ -1933,6 +1952,9 @@ async def downloading_page(request: Request, msg: str = "", err: str = ""):
             "now": [j for j in active if j["status"] == "downloading"],
             "waiting": [j for j in active if j["status"] == "queued"],
             "failed": [j for j in jobs if j["status"] == "failed"],
+            "premieres": [dict(j, wait_label=_premiere_label(j))
+                          for j in sorted((j for j in jobs if j["status"] == "premiere"),
+                                          key=lambda j: j.get("starts_at") or j.get("wait_until") or 0)],
             "finished": [j for j in jobs if j["status"] == "done" and (j.get("finished_at") or 0) >= midnight],
             "disk": download_manager.disk_usage(),
             "space_wait": download_manager.space_state()["near"] and any(j.get("auto") and j["status"] == "queued" for j in active),
@@ -2331,7 +2353,9 @@ async def retry_download(request: Request, job_id: str):
     if not _logged_in(request):
         return _login_redirect()
     job = download_manager.get(job_id)
-    if job:
+    if job and job["status"] == "premiere":
+        download_manager.check_now(job_id)  # "Check now" on a video waiting for its premiere
+    elif job:
         download_manager.add(job["video_id"])
     return RedirectResponse("/downloading", status_code=303)
 

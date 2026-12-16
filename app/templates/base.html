@@ -164,6 +164,9 @@
         } else if (st === 'failed') {
           btn.className = 'btn dl-btn failed'; btn.title = 'Download failed, see Downloading';
           btn.setAttribute('aria-label', btn.title); btn.innerHTML = RETRY;
+        } else if (st === 'premiere') {  // not out yet: waits and downloads by itself
+          btn.className = 'btn dl-btn premiere'; btn.title = 'Waiting for premiere, downloads by itself';
+          btn.setAttribute('aria-label', btn.title); btn.innerHTML = '<svg><use href="#i-clock"/></svg>';
         } else if (!st) {  // removed from Downloads meanwhile
           btn.className = 'btn dl-btn'; btn.title = 'Not downloaded'; btn.setAttribute('aria-label', btn.title); btn.innerHTML = DL;
         }

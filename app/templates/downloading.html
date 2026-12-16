@@ -73,6 +73,25 @@
 </section>
 {% endif %}
 
+{% if premieres %}
+<section>
+  <h2 class="section-title">Waiting for premiere <span class="title-note">· downloads by itself once it’s out</span></h2>
+  <div class="jobs">
+  {% for j in premieres %}
+    <div class="job" data-id="{{ j.id }}" data-status="premiere">
+      <img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer">
+      <div class="job-info">
+        <div class="job-title">{{ j.title }}</div>
+        <div class="job-sub wrap"><svg class="inline-icon"><use href="#i-clock"/></svg>{{ j.wait_label }}</div>
+      </div>
+      <form method="post" action="/downloads/{{ j.id }}/retry"><button class="icon-btn" title="Check now" aria-label="Check now"><svg><use href="#i-refresh"/></svg></button></form>
+      <form method="post" action="/downloads/{{ j.id }}/delete"><input type="hidden" name="back" value="/downloading"><button class="icon-btn" title="Don’t download" aria-label="Don’t download"><svg><use href="#i-x"/></svg></button></form>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 {% if failed or albums_failed %}
 <section>
   <h2 class="section-title">Couldn’t download</h2>
@@ -131,7 +150,7 @@
 </section>
 {% endif %}
 
-{% if not (now or waiting or failed or finished or albums_now or albums_waiting or albums_failed or albums_finished) %}
+{% if not (now or waiting or premieres or failed or finished or albums_now or albums_waiting or albums_failed or albums_finished) %}
 <div class="empty">
   <svg><use href="#i-download"/></svg>
   <h3>Nothing downloading</h3>

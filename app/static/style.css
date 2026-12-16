@@ -230,6 +230,7 @@ details.notice summary { cursor: pointer; }
 .dl-btn { width: 40px; height: 40px; min-height: 40px; padding: 0; flex-shrink: 0; background: var(--surface-2); color: var(--text); }
 .dl-btn:hover { background: var(--accent); color: var(--accent-text); }
 .dl-btn.queued { background: var(--accent-soft); color: var(--accent); }
+.dl-btn.premiere { background: var(--surface-2); color: var(--muted, inherit); }
 .dl-btn.done { background: var(--ok-soft); color: var(--ok); }
 .dl-btn.failed { background: var(--accent-soft); color: var(--danger); }
 .dl-btn .spinner { width: 18px; height: 18px; border-color: transparent; border-top-color: currentColor; border-right-color: currentColor; }
@@ -1495,3 +1496,5 @@ dialog.mix-sheet { width: min(460px, calc(100vw - 24px)); }
 .follow-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; background: var(--surface-2); border-radius: 10px; }
 .follow-row .muted { flex: 1; margin: 0 !important; }
 .follow-row form { margin: 0; }
+.job-sub.wrap { white-space: normal; }
+.job-sub .inline-icon { width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px; }

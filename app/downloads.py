@@ -30,6 +30,25 @@ SPACE_NEAR = 5 * GB
 SPACE_WARN_MIN = 10 * GB
 SPACE_WARN_SHARE = 0.05
 SPACE_IN_USE = 3600  # a video played this recently is left alone (it may be playing right now)
+# Premieres and live streams: the job waits (status "premiere") and tries again by itself.
+PREMIERE_LIVE_RECHECK = 15 * 60  # playing right now: look again this often until it has ended
+PREMIERE_PROCESSING_RECHECK = 30 * 60  # just ended, YouTube is still finishing the video
+PREMIERE_UNKNOWN_RECHECK = 3600  # no start time known
+PREMIERE_LATE_RECHECK = 15 * 60  # start time passed but it hasn't started yet
+PREMIERE_GIVE_UP = 14 * DAY  # waiting longer than this (after the planned start) = give up
+# yt-dlp / YouTube messages that mean "not out yet", e.g. "Premieres in 33 hours".
+_NOT_YET = re.compile(r"premiere|live event will begin|will begin in|begins in|scheduled|upcoming|"
+                      r"waiting for scheduled stream|this live event", re.I)
+_IN_TIME = re.compile(r"in (\d+) (minute|hour|day|week)s?", re.I)
+
+
+class NotOutYet(Exception):
+    """Raised from yt-dlp's match filter: the video is live right now or YouTube is still processing it."""
+
+    def __init__(self, live_status: str, starts_at=None):
+        super().__init__(live_status)
+        self.live_status = live_status
+        self.starts_at = starts_at
 
 
 def _hhmm(value) -> int | None:
@@ -131,6 +150,10 @@ class DownloadManager:
                     if job["status"] in ("queued", "downloading"):
                         job["status"] = "queued"  # resume after a restart
                         job["progress"] = 0
+                    elif job["status"] == "failed" and _NOT_YET.search(job.get("error") or ""):
+                        # Failed earlier because it was a premiere: wait for it instead (checks soon).
+                        job.update(status="premiere", wait_kind="upcoming", wait_until=time.time() + 60,
+                                   wait_since=time.time(), error="")
                     self.jobs[job["id"]] = job
             except (json.JSONDecodeError, OSError, KeyError):
                 pass
@@ -242,6 +265,56 @@ class DownloadManager:
 
     def get(self, job_id: str) -> dict | None:
         return self.jobs.get(job_id)
+
+    def check_now(self, job_id: str):
+        """"Check now" on a video that waits for its premiere: look at YouTube again right away."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if job and job["status"] == "premiere":
+                job["wait_until"] = 0
+                self._save()
+        self._wake.set()
+
+    def _wait_for_premiere(self, job: dict, kind: str, starts_at=None, message: str = ""):
+        """The video isn't out yet: park it as "premiere" and try again later by itself.
+        kind: "upcoming" (premiere or stream not started), "live" (playing now), "processing"."""
+        now = time.time()
+        since = job.get("wait_since") or now
+        if starts_at and starts_at > now:
+            since = now  # a (new) start time in the future: the clock for giving up starts again
+        if now - since > PREMIERE_GIVE_UP:
+            job.update(status="failed", error="Still not available after two weeks of waiting. Tap retry to keep waiting.",
+                       speed="", eta="")
+            job.pop("wait_since", None)
+            return
+        if kind == "live":
+            again = now + PREMIERE_LIVE_RECHECK
+        elif kind == "processing":
+            again = now + PREMIERE_PROCESSING_RECHECK
+        elif starts_at and starts_at > now:
+            again = starts_at + 60  # a minute after it starts
+        else:
+            m = _IN_TIME.search(message or "")
+            if m and not starts_at:
+                n, unit = int(m.group(1)), m.group(2).lower()
+                starts_at = now + n * {"minute": 60, "hour": 3600, "day": DAY, "week": 7 * DAY}[unit]
+                again = starts_at + 60
+            else:
+                again = now + (PREMIERE_LATE_RECHECK if starts_at else PREMIERE_UNKNOWN_RECHECK)
+        job.update(status="premiere", wait_kind=kind, wait_until=again, wait_since=since,
+                   starts_at=starts_at or (job.get("starts_at") if kind == "upcoming" else None),
+                   progress=0, speed="", eta="", error="")
+
+    @staticmethod
+    def _probe_start(video_id: str) -> tuple[str | None, float | None]:
+        """Ask YouTube (without downloading) whether a video is upcoming, and when it starts."""
+        try:
+            opts = {"quiet": True, "no_warnings": True, "ignore_no_formats_error": True, "noplaylist": True}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False, process=False)
+            return info.get("live_status"), info.get("release_timestamp")
+        except Exception:  # noqa: BLE001 - just a hint; fall back to the message
+            return None, None
 
     def delete(self, job_id: str):
         with self._lock:
@@ -623,6 +696,10 @@ class DownloadManager:
 
     def _next_job(self) -> dict | None:
         with self._lock:
+            now = time.time()
+            for j in self.jobs.values():
+                if j["status"] == "premiere" and (j.get("wait_until") or 0) <= now:
+                    j["status"] = "queued"  # time to look again (keeps its place at the front)
             queued = [j for j in self.jobs.values() if j["status"] == "queued"]
             if queued and any(j.get("auto") for j in queued) and (self._space_locked()["near"] or not self.auto_window_open()):
                 queued = [j for j in queued if not j.get("auto")]  # automatic ones wait for space and for the night
@@ -691,7 +768,16 @@ class DownloadManager:
                 job["speed"] = (d.get("_speed_str") or "").strip()
                 job["eta"] = (d.get("_eta_str") or "").strip()
 
+        def not_out_yet(info, *, incomplete=False):
+            # A premiere or stream that is playing right now (or just ended and still being
+            # processed) would be recorded live: wait for the finished video instead.
+            status = info.get("live_status")
+            if status in ("is_live", "post_live", "is_upcoming"):
+                raise NotOutYet(status, info.get("release_timestamp"))
+            return None
+
         opts = {
+            "match_filter": not_out_yet,
             "format": format_for(min(int(self._setting("max_height", 1080)), int(job.get("max_height") or 99999))),
             "merge_output_format": "mp4",
             "outtmpl": str(self.download_dir / folder / "%(title).150B [%(id)s].%(ext)s"),
@@ -730,11 +816,24 @@ class DownloadManager:
                 self._store_description(job, info.get("description") or "")
                 self._save()
             self.enforce_space()
+        except NotOutYet as e:
+            kind = {"is_live": "live", "post_live": "processing"}.get(e.live_status, "upcoming")
+            with self._lock:
+                if job.get("cancel"):
+                    self.jobs.pop(job["id"], None)
+                else:
+                    self._wait_for_premiere(job, kind, e.starts_at)
+                self._save()
         except Exception as e:  # noqa: BLE001 - any failure is shown to the user
+            msg = str(e).replace("ERROR: ", "").split("; please report this issue")[0]
+            probe = self._probe_start(job["video_id"]) if _NOT_YET.search(msg) and not job.get("cancel") else (None, None)
             with self._lock:
                 if job.get("cancel"):
                     self._remove_files(job)
                     self.jobs.pop(job["id"], None)
+                elif probe[0] in ("is_upcoming", "is_live", "post_live") or (_NOT_YET.search(msg) and probe[0] is None):
+                    kind = {"is_live": "live", "post_live": "processing"}.get(probe[0], "upcoming")
+                    self._wait_for_premiere(job, kind, probe[1], msg)
                 else:
                     msg = str(e).replace("ERROR: ", "").split("; please report this issue")[0]
                     job.update(status="failed", error=msg[:300], speed="", eta="")
