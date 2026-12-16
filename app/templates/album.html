@@ -4,7 +4,7 @@
 {% block usage %}data-usage="scroll"{% endblock %}
 {% block content %}
 <div class="playlist-page album-page">
-  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/search')"><svg><use href="#i-back"/></svg>{{ album.artist if album and album.artist else "Back" }}</a>
+  <a class="back" href="javascript:goBack('/search')"><svg><use href="#i-back"/></svg>{{ album.artist if album and album.artist else "Back" }}</a>
 
   {% if error %}
   <div class="notice error">{{ error }}</div>
