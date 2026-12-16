@@ -5,7 +5,7 @@
 {% block usage %}data-usage="scroll"{% if cid %} data-channel="{{ cid }}"{% endif %}{% endblock %}
 {% block content %}
 <div class="playlist-page">
-  <a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('{{ '/channel/' ~ cid ~ '#playlists' if cid else '/' }}')"><svg><use href="#i-back"/></svg>{{ channel or "Back" }}</a>
+  <a class="back" href="javascript:goBack('{{ '/channel/' ~ cid ~ '#playlists' if cid else '/' }}')"><svg><use href="#i-back"/></svg>{{ channel or "Back" }}</a>
 
   {% if msg %}<div class="notice ok"><svg><use href="#i-check"/></svg>{{ msg }}</div>{% endif %}
   {% if error %}

@@ -95,8 +95,9 @@
 
       if (!pop) {
         history.replaceState({...(history.state || {}), kp: 1, scroll: scrollY}, '');
-        if (replace) history.replaceState({kp: 1}, '', final.href);
-        else history.pushState({kp: 1}, '', final.href);
+        const depth = history.state?.kpDepth || 0;  // how many swapped-in pages sit behind this one
+        if (replace) history.replaceState({kp: 1, kpDepth: depth}, '', final.href);
+        else history.pushState({kp: 1, kpDepth: depth + 1}, '', final.href);
       }
       const y = keepScroll ? scrollY : pop ? (history.state?.scroll || 0) : 0;
       swap(doc);
@@ -190,6 +191,19 @@
   window.go = (url, replace = false) => {
     if (on()) return navigate(url, {replace});
     if (replace) location.replace(url); else location.href = url;
+  };
+  // The ‹ Back links on pages. history.back() is only safe while the page behind this one was
+  // swapped in too; if it was a normal page load (e.g. the song was started on this page), going
+  // back would load it fresh and stop the music. Then open the page we came from in place instead.
+  window.goBack = (fallback = '/') => {
+    if (!on()) return history.length > 1 ? history.back() : location.assign(fallback);
+    if ((history.state?.kpDepth || 0) > 0) return history.back();
+    let to = fallback;
+    try {
+      const r = new URL(document.referrer);
+      if (r.origin === location.origin && r.pathname + r.search !== here() && !SKIP.test(r.pathname)) to = r.href;
+    } catch {}
+    navigate(to);
   };
   window.reloadPage = () => (on() ? navigate(location.href, {replace: true, keepScroll: true}) : location.reload());
 
