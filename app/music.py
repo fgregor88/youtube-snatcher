@@ -1209,7 +1209,7 @@ class Music:
                 row = {k: v for k, v in a.items() if k not in ("tracks", "prev")}
                 row["failed_count"] = len(a.get("failed") or [])
                 row["link"] = a.get("browse_id") or pid
-                row["href"] = "/library?tab=music" if a.get("kind") == "song" else f"/music/album/{row['link']}"
+                row["href"] = "/library?tab=music" if a.get("kind") == "song" else f"/music/album/{row['link']}?from=library"
                 out.append(row)
         return sorted(out, key=lambda a: a.get("added_at") or 0)
 

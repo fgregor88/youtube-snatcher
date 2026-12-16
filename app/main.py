@@ -1356,7 +1356,9 @@ async def music_album_page(request: Request, aid: str):
             error = "Couldn't reach YouTube for this album right now."
     return templates.TemplateResponse(request, "album.html", {
         "aid": aid, "album": album, "error": error, "place": _music_place(), "folder_ok": music.folder_ready(),
-        "mixes": music.mix_list()})
+        "mixes": music.mix_list(),
+        # Opened from Snatched › Music: keep Snatched lit in the tab bar; from anywhere else, Search.
+        "section": "library" if request.query_params.get("from") == "library" else "search"})
 
 
 @app.post("/api/music/album/{aid}/download")
