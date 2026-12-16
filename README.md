@@ -107,6 +107,7 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **MP3**: Settings › Music › Sound format. M4A (as YouTube sends it) stays the default; MP3 is converted (VBR about 190 kbit/s) with ID3 tags and the cover. Applies to new downloads.
 - **Your own playlists**: + next to a song on an album page (or Add to playlist for the whole album). Playlists show in Snatched › Music, play in the app, can be reordered and renamed, and are saved as `.m3u8` files in `<music>/Playlists` with relative paths, so Audio Station can read them.
 - **Keeps playing**: while music plays, moving between tabs doesn't stop it; the music bar stays at the bottom. Tap the cover to go back to the album or playlist; hold ⏮/⏭ to rewind or fast-forward. Opening a video pauses the song. When paused, a small ✕ on the bar closes it.
+- **Popped-out videos keep playing too**: pop a video out (⧉ under the video, or the browser's own picture-in-picture) and you can move between tabs while its little window keeps playing. Closing the little window stops it; "back to tab" opens the video's page again where it is. Opening another video closes it.
 - Music is separate from videos and is never deleted automatically (not by the Temps tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
 
 ## Downloads: Snatched and Downloading

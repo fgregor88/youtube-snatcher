@@ -1680,3 +1680,9 @@ body.vc-cinema .vc-cinema-exit { display: block; }
   body.vc-cinema .tabs { display: none; }
   body.vc-cinema .player video { width: 100%; max-height: none; }
 }
+
+/* A popped-out video whose page is gone (keep-playing.js): kept in the page, but out of sight. */
+.kp-parked {
+  position: fixed !important; left: 0; bottom: 0; width: 1px; height: 1px;
+  overflow: hidden; opacity: 0; pointer-events: none; z-index: -1;
+}
