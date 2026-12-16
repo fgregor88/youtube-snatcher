@@ -40,7 +40,11 @@
           <svg><use href="#i-download"/></svg><span id="album-download-text">{% if album.playable %}Get {{ missing_n }} missing song{{ "s" if missing_n != 1 }}{% else %}Download album{% if album.size_mb %} · about {{ album.size_mb }} MB{% endif %}{% endif %}</span>
         </button>
         {% endif %}
+        {% if album.source_playlist %}
+        <a class="btn" href="https://www.youtube.com/playlist?list={{ album.source_playlist }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube</a>
+        {% else %}
         <a class="btn" href="https://music.youtube.com/playlist?list={{ album.playlist_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube Music</a>
+        {% endif %}
       </div>
 
       <div class="album-where muted small">

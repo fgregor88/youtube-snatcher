@@ -687,6 +687,8 @@ async def playlist_page(request: Request, pid: str, ch: str = "", download: str 
             "next_start": 1 + playlists_mod.PAGE_SIZE,
             "linked_url": _downloads_url("keep", cat=linked["id"]) if (linked := categories.for_playlist(pid)) else "",
             "following": bool(followed),
+            "music_following": bool((music.saved_playlist(pid) or {}).get("following")),
+            "music_url": f"/music/album/{music_mod.playlist_key(pid)}" if music.saved_playlist(pid) else "",
             "new_parts": new_parts,
             "open_download": download == "1" and bool(pl and pl["videos"]),
             "msg": msg[:200],
@@ -757,6 +759,7 @@ async def playlist_plan(request: Request, pid: str):
         "parent": (linked or {}).get("parent") or "",
         "linked": {"id": linked["id"], "crumbs": _crumbs(linked["id"])} if linked else None,
         "following": bool(follows.get(pid)),
+        "music": await asyncio.to_thread(music.playlist_plan, pid, pl),
     }
 
 
@@ -764,7 +767,9 @@ async def playlist_plan(request: Request, pid: str):
 async def playlist_download(request: Request, pid: str):
     """Download every video of a playlist you don't have yet, in playlist order.
     Send {"where": "keep", "name": "…", "parent": category id or ""} or {"where": "once"}.
-    Add "follow": true to download new parts automatically later (false stops following)."""
+    Add "follow": true to download new parts automatically later (false stops following).
+    {"where": "music", "artist": "…", "album": "…", "year": "…"} saves it to Music instead: sound only,
+    as an album (for bands that aren't on YouTube Music). "follow" then brings new songs into Music."""
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     if not playlists_mod.PLAYLIST_ID_RE.fullmatch(pid):
@@ -777,6 +782,15 @@ async def playlist_download(request: Request, pid: str):
         return JSONResponse({"error": "youtube"}, status_code=502)
     if not pl["videos"]:
         return JSONResponse({"error": "empty"}, status_code=400)
+    if body.get("where") == "music":
+        if not music.folder_ready():
+            return JSONResponse({"error": "music folder"}, status_code=409)
+        job, new = await asyncio.to_thread(
+            music.save_playlist, pid, pl, str(body.get("artist") or ""), str(body.get("album") or ""),
+            str(body.get("year") or ""), body.get("follow") is True)
+        return {"added": [], "music": {"new": new, "status": job.get("status", ""),
+                                       "url": f"/music/album/{music_mod.playlist_key(pid)}"},
+                "following": bool(follows.get(pid)) or body.get("follow") is True}
     status = download_manager.status_by_video()
     videos = pl["videos"] if keep else [v for v in pl["videos"] if status.get(v["id"]) in (None, "failed")]
     cat = None
@@ -816,6 +830,7 @@ async def playlist_unfollow(request: Request, pid: str):
     if not _logged_in(request):
         return JSONResponse({"error": "login"}, status_code=401)
     await asyncio.to_thread(follows.unfollow, pid)
+    await asyncio.to_thread(music.unfollow_playlist, pid)  # saved to Music and followed there too
     return {"following": False}
 
 

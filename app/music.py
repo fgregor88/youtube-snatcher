@@ -61,7 +61,60 @@ def album_from_link(text: str) -> str:
 
 
 def album_id_ok(aid: str) -> bool:
-    return bool(BROWSE_ID_RE.fullmatch(aid or "") or ALBUM_PLAYLIST_RE.fullmatch(aid or ""))
+    return bool(BROWSE_ID_RE.fullmatch(aid or "") or ALBUM_PLAYLIST_RE.fullmatch(aid or "")
+                or PLAYLIST_KEY_RE.fullmatch(aid or ""))
+
+
+# A normal YouTube playlist saved as an album (a band that isn't on YouTube Music): its key on the
+# music list is "pl-" + the playlist ID, so it never mixes with real albums or the video side.
+PLAYLIST_KEY_RE = re.compile(r"pl-[0-9A-Za-z_-]{10,64}")
+
+
+def playlist_key(pid: str) -> str:
+    return "pl-" + pid
+
+
+# Bits of video titles that aren't part of the song's name: "(Official Video)", "[Lyric Video]", "| HD"…
+_TITLE_NOISE = re.compile(
+    r"\s*[\(\[][^\)\]]*\b(?:official|video|videospot|audio|lyrics?|visuali[sz]er|hd|hq|4k|mv|m/v|music\s+video)\b[^\)\]]*[\)\]]",
+    re.IGNORECASE)
+_TITLE_TAIL = re.compile(r"\s*[|｜]\s*[^|｜]*\b(?:official|video|audio|lyrics?|hd|4k)\b[^|｜]*$", re.IGNORECASE)
+_DASHES = r"\s+[-–—]\s+|\s*:\s+"
+
+
+def _name_key(name: str) -> str:
+    """A band name for comparing: "Kavarna Luna", "KAVARNA LUNA" and "KavarnaLunaOfficial" match."""
+    key = re.sub(r"\W+", "", (name or "").casefold())
+    return re.sub(r"(?:official|music|band|vevo|topic)+$", "", key) or key
+
+
+def tidy_song_title(raw: str, *artists: str) -> str:
+    """A song's name from a video title: "Band - Song (Official Video)" → "Song".
+    The band's name in front is taken off only when it's one of the given names."""
+    title = _TITLE_TAIL.sub("", _TITLE_NOISE.sub("", raw or "")).strip()
+    title = re.sub(r"\s+(?:4k|hd|hq)$", "", title, flags=re.IGNORECASE)
+    names = {_name_key(a) for a in artists} - {""}
+    parts = re.split(_DASHES, title, maxsplit=1)
+    if len(parts) == 2 and _name_key(parts[0]) in names and parts[1].strip():
+        title = parts[1].strip()
+    title = title.strip(" -–—|").strip()
+    if len(title) > 2 and title[0] in "\"“'‘" and title[-1] in "\"”'’":
+        title = title[1:-1].strip()
+    return title or (raw or "").strip() or "Song"
+
+
+def guess_album(playlist_title: str, *artists: str) -> tuple[str, str]:
+    """(album name, year) from a playlist's name: "Band - First album (2024)" → ("First album", "2024")."""
+    title = (playlist_title or "").strip()
+    year = ""
+    m = re.search(r"\s*[\(\[]((?:19|20)\d\d)[\)\]]\s*$", title)
+    if m:
+        year, title = m.group(1), title[:m.start()].strip()
+    names = {_name_key(a) for a in artists} - {""}
+    parts = re.split(_DASHES, title, maxsplit=1)
+    if len(parts) == 2 and _name_key(parts[0]) in names and parts[1].strip():
+        title = parts[1].strip()
+    return title or (playlist_title or "").strip() or "Playlist", year
 
 
 SONG_KEY_RE = re.compile(r"song-[0-9A-Za-z_-]{11}")
@@ -73,7 +126,8 @@ MIX_FOLDER = "Playlists"
 
 
 def job_id_ok(key: str) -> bool:
-    """An album (OLAK5uy_…/MPREb_…) or a single song (song-<video id>) on the music list."""
+    """An album (OLAK5uy_…/MPREb_…, or pl-<playlist ID> for a saved playlist) or a single song
+    (song-<video id>) on the music list."""
     return album_id_ok(key) or bool(SONG_KEY_RE.fullmatch(key or ""))
 
 
@@ -499,6 +553,8 @@ class Music:
 
     def album(self, aid: str) -> dict:
         """Everything the album page shows: details, songs in order, missing songs, size, status."""
+        if PLAYLIST_KEY_RE.fullmatch(aid):
+            return self.playlist_album(aid)
         pid = self._playlist_id(aid)
         pl = self.playlists.whole(pid)
         with self._lock:
@@ -585,7 +641,7 @@ class Music:
                 "artist": album["artist"],
                 "artist_id": album.get("artist_id", ""),
                 "year": album.get("year", ""),
-                "cover": album.get("cover", ""),
+                "cover": album.get("cover", "") if str(album.get("cover", "")).startswith("http") else "",
                 "tracks": [{"id": t["id"], "title": t["title"], "pos": t["pos"]} for t in album["tracks"]],
                 "total": len(album["tracks"]),
                 "done": 0,
@@ -594,13 +650,16 @@ class Music:
                 "status": "queued",
                 "step": "",
                 "error": "",
-                "folder": (a or {}).get("folder") or "",
+                "folder": (a or {}).get("folder") or album.get("folder") or "",
                 "size": 0,
                 "size_mb": album.get("size_mb") or 0,
                 "added_at": time.time(),
                 "format": self.format(),
                 "auto": auto,
             }
+            for k in ("source_playlist", "channel_id", "follow", "checked"):  # a saved YouTube playlist
+                if k in album or k in (a or {}):
+                    self.albums[pid][k] = album[k] if k in album else a[k]
             if prev:
                 self.albums[pid]["prev"] = prev
             self._save()
@@ -680,8 +739,11 @@ class Music:
                 with self._lock:
                     job["step"] = "cover"
                 cover = self._cover(job, info, folder, tmp)
-            title = info.get("track") or t["title"]
-            artists = info.get("artists") or ([info["artist"]] if info.get("artist") else [])
+            if job.get("source_playlist"):  # a normal playlist: the names you saw (and set) in the app
+                title, artists = t["title"], []
+            else:
+                title = info.get("track") or t["title"]
+                artists = info.get("artists") or ([info["artist"]] if info.get("artist") else [])
             tags = {
                 "title": title,
                 "artist": ", ".join(artists) or job["artist"],
@@ -798,6 +860,136 @@ class Music:
             self.prefs["format"] = fmt if fmt in FORMATS else "m4a"
             self._save()
 
+    # ------------------------------------------------------------------ YouTube playlists saved as albums
+
+    def saved_playlist(self, pid: str) -> dict | None:
+        """A YouTube playlist you saved to Music: its names, songs and whether you follow it."""
+        with self._lock:
+            a = self.albums.get(playlist_key(pid))
+            if not a:
+                return None
+            return {"key": playlist_key(pid), "artist": a.get("artist", ""), "title": a.get("title", ""),
+                    "year": a.get("year", ""), "following": bool(a.get("follow")), "status": a.get("status", ""),
+                    "ids": [t["id"] for t in a.get("tracks") or []]}
+
+    def playlist_plan(self, pid: str, pl: dict) -> dict:
+        """What "Music, sound only" in the Download playlist panel would do (pl = playlists.whole())."""
+        saved = self.saved_playlist(pid)
+        channel = pl.get("channel") or ""
+        if saved:
+            artist, title, year = saved["artist"], saved["title"], saved["year"]
+        else:
+            artist = _artist_from_channel(channel) or "Unknown artist"
+            title, year = guess_album(pl.get("title", ""), artist, channel)
+        have = set(saved["ids"]) if saved else set()
+        new = [v for v in pl["videos"] if v["id"] not in have]
+        secs = [v.get("seconds") or 0 for v in new]
+        known = bool(secs) and all(secs)
+        return {
+            "artist": artist, "album": title, "year": year,
+            "saved": bool(saved), "following": bool(saved and saved["following"]),
+            "busy": bool(saved and saved["status"] in ("queued", "downloading")),
+            "total": len(pl["videos"]), "new": len(new),
+            "minutes": round(sum(secs) / 60) if known else 0,
+            "size_mb": round(sum(secs) * BYTES_PER_SECOND / 1e6) if known else 0,
+            "songs": [tidy_song_title(v["title"], artist, channel) for v in pl["videos"][:3]],
+            "ready": self.folder_ready(),
+            "url": f"/music/album/{playlist_key(pid)}",
+        }
+
+    def save_playlist(self, pid: str, pl: dict, artist: str = "", title: str = "", year: str = "",
+                      follow: bool = False, auto: bool = False) -> tuple[dict, int]:
+        """Save a normal YouTube playlist to Music as an album: sound only, tidy song names, your
+        artist/album/year (set the first time; later saves keep them). Songs it had before keep
+        their track numbers; new ones are added at the end. Returns (the job, how many songs are new)."""
+        key = playlist_key(pid)
+        channel = pl.get("channel") or ""
+        with self._lock:
+            a = self.albums.get(key)
+            old = [dict(t) for t in (a or {}).get("tracks") or []]
+            if a:
+                artist, title, year = a.get("artist", ""), a.get("title", ""), a.get("year", "")
+        artist = (artist or "").strip()[:100] or _artist_from_channel(channel) or "Unknown artist"
+        guessed, guessed_year = guess_album(pl.get("title", ""), artist, channel)
+        title = (title or "").strip()[:100] or guessed
+        year = (year or "").strip()
+        if not re.fullmatch(r"(?:19|20)\d\d", year):
+            year = "" if a or title != guessed else guessed_year
+        known = {t["id"] for t in old}
+        tracks, pos = list(old), max((t["pos"] for t in old), default=0)
+        for v in pl["videos"]:
+            if v["id"] not in known:
+                known.add(v["id"])
+                pos += 1
+                tracks.append({"id": v["id"], "title": tidy_song_title(v["title"], artist, channel), "pos": pos})
+        if not tracks:
+            raise ValueError("The playlist has no songs")
+        new = len(tracks) - len(old)
+        if a and (not new and a.get("status") == "done" or a.get("status") in ("queued", "downloading")):
+            with self._lock:  # nothing to fetch now: only the follow switch changes
+                a["follow"], a["checked"] = bool(follow), time.time()
+                self._save()
+                return dict(a), 0
+        secs = {v["id"]: v.get("seconds") or 0 for v in pl["videos"]}
+        job = self.add({
+            "playlist_id": key, "title": title, "artist": artist, "year": year, "tracks": tracks,
+            "folder": album_folder(artist, title, year),
+            "size_mb": round(sum(secs.get(t["id"], 0) for t in tracks) * BYTES_PER_SECOND / 1e6),
+            "source_playlist": pid, "channel_id": pl.get("channel_id") or "", "follow": bool(follow), "checked": time.time(),
+        }, auto=auto)
+        return job, new
+
+    def unfollow_playlist(self, pid: str) -> bool:
+        with self._lock:
+            a = self.albums.get(playlist_key(pid))
+            if not a or not a.get("follow"):
+                return False
+            a["follow"] = False
+            self._save()
+            return True
+
+    def playlist_album(self, key: str) -> dict:
+        """The album page for a saved playlist, from what's saved here (its names are yours, not YouTube's)."""
+        out = self.album_offline(key)
+        if not out:
+            raise LookupError("This playlist isn't in your music")
+        with self._lock:
+            src = (self.albums.get(key) or {}).get("source_playlist", "")
+        out.update(offline=False, source_playlist=src)
+        return out
+
+    def _check_playlists(self, force: bool = False) -> int:
+        """Followed playlists in Music: songs the band added since go into the same album (overnight)."""
+        now = time.time()
+        with self._lock:
+            due = [(k, a["source_playlist"]) for k, a in self.albums.items()
+                   if a.get("follow") and a.get("source_playlist")
+                   and (force or now - (a.get("checked") or 0) > FOLLOW_CHECK_HOURS * 3600)]
+        queued = 0
+        for key, src in due:
+            try:
+                pl = self.playlists.whole(src, fresh=True)
+            except Exception as e:  # noqa: BLE001 - try again next time
+                log.warning("music: checking playlist %s failed: %s", src, e)
+                with self._lock:
+                    if key in self.albums:
+                        self.albums[key]["checked"] = time.time()
+                        self._save()
+                continue
+            with self._lock:
+                a = self.albums.get(key)
+                if not a or not a.get("follow"):
+                    continue
+                have = {t["id"] for t in a.get("tracks") or []}
+            if any(v["id"] not in have for v in pl["videos"]):
+                _, new = self.save_playlist(src, pl, follow=True, auto=True)
+                queued += bool(new)
+            else:
+                with self._lock:
+                    a["checked"] = time.time()
+                    self._save()
+        return queued
+
     # ------------------------------------------------------------------ following bands
 
     def follow(self, cid: str, name: str = "") -> dict:
@@ -857,7 +1049,7 @@ class Music:
                                 self._save()
                 except Exception as e:  # noqa: BLE001
                     log.warning("music: new release %s failed: %s", r["id"], e)
-        return queued
+        return queued + self._check_playlists(force)
 
     def _follow_loop(self):
         time.sleep(120)  # let the app start first
