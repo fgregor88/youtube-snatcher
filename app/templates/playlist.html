@@ -31,12 +31,13 @@
         {% if pl.videos %}<button type="button" class="btn-primary" id="pl-download"><svg><use href="#i-download"/></svg>Download playlist</button>{% endif %}
         <a class="btn" href="https://www.youtube.com/playlist?list={{ pid }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>Open on YouTube</a>
       </div>
-      <div class="pl-follow" id="pl-follow" {% if not following %}hidden{% endif %}>
+      <div class="pl-follow" id="pl-follow" {% if not (following or music_following) %}hidden{% endif %}>
         <svg><use href="#i-check"/></svg>
-        <span><b>Following</b><span class="muted small" id="pl-follow-text">{% if new_parts %}{{ new_parts }} new part{{ "s" if new_parts != 1 }} downloaded since you last looked.{% else %}New parts download by themselves.{% endif %}</span></span>
+        <span><b>Following</b><span class="muted small" id="pl-follow-text">{% if new_parts %}{{ new_parts }} new part{{ "s" if new_parts != 1 }} downloaded since you last looked.{% elif music_following and not following %}New songs come into Music by themselves.{% else %}New parts download by themselves.{% endif %}</span></span>
         <button type="button" class="btn-ghost small" id="pl-unfollow">Stop following</button>
       </div>
       <a class="btn btn-ghost pl-in-library" id="pl-in-library" href="{{ linked_url or '' }}" {% if not linked_url %}hidden{% endif %}><svg><use href="#i-folder"/></svg>Open in Keepers</a>
+      <a class="btn btn-ghost pl-in-library" id="pl-in-music" href="{{ music_url or '' }}" {% if not music_url %}hidden{% endif %}><svg><use href="#i-music"/></svg>Open in Music</a>
     </aside>
 
     <section class="playlist-videos">
@@ -80,11 +81,23 @@
       <input type="radio" name="where" value="once">
       <span><b>Temps</b><span class="muted small" id="pls-once-text">Each one cleans itself up after you watch it, like any other download.</span></span>
     </label>
+    <label class="check-row pls-choice">
+      <input type="radio" name="where" value="music">
+      <span><b><svg class="ic"><use href="#i-music"/></svg> Music, sound only</b>
+        <span class="muted small">Saved as an album in your Music folder, like your other albums. Song names are tidied up.</span>
+        <span class="pls-cat" id="pls-music">
+          <span class="pls-field"><span class="muted small">Artist</span><input type="text" id="pls-artist" maxlength="100" autocomplete="off"></span>
+          <span class="pls-field"><span class="muted small">Album</span><input type="text" id="pls-album" maxlength="100" autocomplete="off"></span>
+          <span class="pls-field pls-year"><span class="muted small">Year (optional)</span><input type="text" id="pls-year" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="e.g. 2024"></span>
+          <span class="muted small" id="pls-music-note"></span>
+        </span>
+      </span>
+    </label>
     <label class="check-row pls-follow">
       <input type="checkbox" id="pls-follow" {% if following %}checked{% endif %}>
-      <span><b>Follow this playlist</b><span class="muted small">When the channel adds new videos to it, they download by themselves into the same place. The app checks every few hours.</span></span>
+      <span><b>Follow this playlist</b><span class="muted small" id="pls-follow-text">When the channel adds new videos to it, they download by themselves into the same place. The app checks every few hours.</span></span>
     </label>
-    <p class="muted small pls-order"><svg class="ic"><use href="#i-list"/></svg> Downloads in playlist order, part 1 first, so you can start watching while the rest come in.</p>
+    <p class="muted small pls-order"><svg class="ic"><use href="#i-list"/></svg> <span id="pls-order-text">Downloads in playlist order, part 1 first, so you can start watching while the rest come in.</span></p>
   </form>
   <div class="sheet-actions">
     <button type="button" class="btn" id="pls-cancel">Cancel</button>
@@ -132,14 +145,43 @@ document.addEventListener('submit', async e => {
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const pathText = crumbs => crumbs.map(c => (c.emoji ? c.emoji + ' ' : '') + c.name).join(' › ');
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  let plan = null, busy = false;
+  let plan = null, busy = false, lastWhere = '';
+  const followBox = document.getElementById('pls-follow'), musicBox = document.getElementById('pls-music');
+  const artistIn = document.getElementById('pls-artist'), albumIn = document.getElementById('pls-album'), yearIn = document.getElementById('pls-year');
+  const followText = document.getElementById('pls-follow-text'), orderText = document.getElementById('pls-order-text');
+  const texts = {follow: followText.textContent, order: orderText.textContent};
 
   const where = () => form.querySelector('input[name=where]:checked').value;
+  // "Music, sound only": the playlist becomes an album in your Music folder.
+  function refreshMusic() {
+    const m = plan.music, following = followBox.checked;
+    followText.textContent = 'When the band adds new songs to this playlist, they come into this album by themselves, at night like other automatic downloads.';
+    orderText.textContent = m.saved ? 'New songs are added at the end of the album.' : `Songs are saved in playlist order, as tracks 1 to ${m.total}.`;
+    if (!m.ready) { goText.textContent = 'Music folder isn’t ready'; go.disabled = true; }
+    else if (m.busy && following === m.following) { goText.textContent = 'Already saving to Music'; go.disabled = true; }
+    else if (m.new) { goText.textContent = m.saved ? `Save ${plural(m.new, 'new song')} to Music` : 'Save to Music'; go.disabled = busy; }
+    else if (following !== m.following) { goText.textContent = following ? 'Follow' : 'Stop following'; go.disabled = busy; }
+    else { goText.textContent = 'Nothing new to save'; go.disabled = true; }
+    const parts = [m.saved ? (m.new ? `${plural(m.new, 'new song')} since you saved it` : 'Every song is already in your Music') : plural(m.total, 'song')];
+    if (m.new && m.minutes) parts.push(`${m.minutes} min`);
+    if (m.new && m.size_mb) parts.push(`about ${m.size_mb} MB`);
+    let text = parts.join(' · ') + '.';
+    if (plan.cut_off) text += ` Only the first ${plan.max} are saved.`;
+    summary.textContent = text;
+  }
   function refresh() {
     if (!plan) return;
-    const keep = where() === 'keep';
+    const keep = where() === 'keep', toMusic = where() === 'music';
+    if (where() !== lastWhere) {  // each place remembers whether you follow the playlist there
+      if (lastWhere) followBox.checked = toMusic ? plan.music.following : plan.following;
+      lastWhere = where();
+    }
     catBox.classList.toggle('off', !keep);
     nameIn.disabled = parentSel.disabled = !keep;
+    musicBox.classList.toggle('off', !toMusic);
+    artistIn.disabled = albumIn.disabled = yearIn.disabled = !toMusic || plan.music.saved;
+    if (toMusic) return refreshMusic();
+    followText.textContent = texts.follow; orderText.textContent = texts.order;
     if (plan.new) { goText.textContent = `Download ${plural(plan.new, 'video')}`; go.disabled = busy; }
     else if (keep && plan.have) { goText.textContent = 'Add to Keepers'; go.disabled = busy; }
     else if (document.getElementById('pls-follow').checked !== plan.following) { goText.textContent = document.getElementById('pls-follow').checked ? 'Follow' : 'Stop following'; go.disabled = busy; }
@@ -172,7 +214,15 @@ document.addEventListener('submit', async e => {
         .map(c => `<option value="${c.id}">${esc(pathText(c.crumbs))}</option>`).join('');
     parentSel.value = plan.parent || '';
     nameIn.value = plan.name;
-    document.getElementById('pls-follow').checked = plan.following;
+    const m = plan.music;
+    artistIn.value = m.artist; albumIn.value = m.album; yearIn.value = m.year;
+    const songs = m.songs.map(t => `“${t}”`).join(', ') + (m.total > m.songs.length ? '…' : '');
+    document.getElementById('pls-music-note').textContent = m.saved
+      ? `Already in your Music as ${m.artist} › ${m.album}${m.year ? ' (' + m.year + ')' : ''}. New songs go there too.`
+      : `Songs: ${songs}`;
+    if (m.saved && !plan.linked) form.querySelector('input[name=where][value=music]').checked = true;
+    lastWhere = where();
+    followBox.checked = where() === 'music' ? m.following : plan.following;
     linkedEl.hidden = !plan.linked;
     if (plan.linked) linkedEl.textContent = `You downloaded this playlist before into ${pathText(plan.linked.crumbs)}. New videos go there too.`;
     form.hidden = false;
@@ -188,18 +238,33 @@ document.addEventListener('submit', async e => {
 
   go.onclick = async () => {
     if (!plan || busy) return;
-    const keep = where() === 'keep';
+    const keep = where() === 'keep', toMusic = where() === 'music';
     if (keep && !nameIn.value.trim()) { nameIn.focus(); return; }
+    if (toMusic && !plan.music.saved) {
+      if (!artistIn.value.trim()) { artistIn.focus(); return; }
+      if (!albumIn.value.trim()) { albumIn.focus(); return; }
+    }
     busy = true; go.disabled = true; goText.textContent = 'Starting…';
     try {
       const r = await fetch('/api/playlist/{{ pid }}/download', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(Object.assign(keep ? {where: 'keep', name: nameIn.value.trim(), parent: parentSel.value} : {where: 'once'},
-                                           {follow: document.getElementById('pls-follow').checked})),
+        body: JSON.stringify(Object.assign(
+          keep ? {where: 'keep', name: nameIn.value.trim(), parent: parentSel.value}
+          : toMusic ? {where: 'music', artist: artistIn.value.trim(), album: albumIn.value.trim(), year: yearIn.value.trim()}
+          : {where: 'once'},
+          {follow: followBox.checked})),
       });
       if (r.status === 401) { location.href = '/login'; return; }
       if (!r.ok) throw new Error();
       const res = await r.json();
+      if (res.music) {
+        const l = document.getElementById('pl-in-music'); l.href = res.music.url; l.hidden = false;
+        window.showFollowing?.(res.following, followBox.checked);
+        d.close();
+        toast(res.music.new ? `Saving ${plural(res.music.new, 'song')} to Music` : followBox.checked ? 'Following this playlist' : 'Stopped following');
+        window.watchDownloads?.();
+        return;
+      }
       const added = new Set(res.added);
       for (const row of document.querySelectorAll('.pl-row')) {
         const f = row.querySelector('.dl-form');
@@ -223,9 +288,9 @@ document.addEventListener('submit', async e => {
 // "Following": stop it here. What's downloaded stays.
 (function () {
   const box = document.getElementById('pl-follow');
-  window.showFollowing = on => {
+  window.showFollowing = (on, music) => {
     box.hidden = !on;
-    if (on) document.getElementById('pl-follow-text').textContent = 'New parts download by themselves.';
+    if (on) document.getElementById('pl-follow-text').textContent = music ? 'New songs come into Music by themselves.' : 'New parts download by themselves.';
     document.getElementById('pls-follow').checked = !!on;
   };
   document.getElementById('pl-unfollow').onclick = async e => {
