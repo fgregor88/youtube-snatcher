@@ -6,7 +6,7 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <div class="title-row"><h1>Snatched</h1><a class="hist-open" href="/history" title="What you watched and played"><svg><use href="#i-clock"/></svg>History</a></div>
+    <div class="title-row"><h1>Snatched</h1><a class="hist-open" href="{{ via('/history') }}" title="What you watched and played"><svg><use href="#i-clock"/></svg>History</a></div>
     {% if tab == "music" %}
     <div class="sub muted">{{ music_count }} album{{ "s" if music_count != 1 }} · {{ music_artists }} artist{{ "s" if music_artists != 1 }} · {{ used_music|size }} of music</div>
     {% else %}
@@ -55,7 +55,7 @@
 {% macro dl_card(j, tab, tags=none, where=false) %}
   {% set c = cleanup.get(j.id) %}
   <article class="card">
-    <a href="/watch/{{ j.id }}" class="thumb">
+    <a href="{{ via('/watch/' ~ j.id) }}" class="thumb">
       <img src="{{ j.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
       <span class="play-overlay"><span><svg><use href="#i-play"/></svg></span></span>
       {% if j.id in new_ids %}<span class="badge new">NEW</span>{% endif %}
@@ -65,9 +65,9 @@
     </a>
     <div class="card-body">
       {% set jcid = j.channel_id or channel_id_for(j.channel) %}
-      {% if jcid %}<a href="/channel/{{ jcid }}" class="avatar-link">{{ avatar(j.channel, jcid) }}</a>{% else %}{{ avatar(j.channel) }}{% endif %}
+      {% if jcid %}<a href="{{ via('/channel/' ~ jcid) }}" class="avatar-link">{{ avatar(j.channel, jcid) }}</a>{% else %}{{ avatar(j.channel) }}{% endif %}
       <div class="card-text">
-        <h3 class="card-title"><a href="/watch/{{ j.id }}">{{ j.title }}</a></h3>
+        <h3 class="card-title"><a href="{{ via('/watch/' ~ j.id) }}">{{ j.title }}</a></h3>
         <div class="card-meta">{% if sort == "order" and j.playlist_pos %}Part {{ j.playlist_pos }} · {% endif %}{{ j.channel }}<br>{{ (j.size or 0)|size }}{% if j.height %} · {{ j.height }}p{% endif %}</div>
         {% if where or tags %}
         <div class="chips">{% if where %}{% if j.kept %}<span class="chip where-tag kept"><svg><use href="#i-star-fill"/></svg>Keepers</span>{% else %}<span class="chip where-tag">Temps</span>{% endif %}{% endif %}{% for t in tags or [] %}<a class="chip filed-tag" href="/library?cat={{ t[-1].id }}" title="Filed in {% for c in t %}{{ c.name }}{% if not loop.last %} › {% endif %}{% endfor %}"><svg><use href="#i-folder"/></svg>{{ trail(t) }}</a>{% endfor %}</div>

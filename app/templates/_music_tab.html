@@ -8,7 +8,7 @@
   <div class="grid album-grid">
     {% for m in music_mixes %}
     <div class="album-item" data-hay="{{ m.name|lower }}">
-      <a class="album-tile" href="/music/mix/{{ m.id }}">
+      <a class="album-tile" href="{{ via('/music/mix/' ~ m.id) }}">
         <div class="album-cover mix-cover{% if m.covers|length >= 4 %} four{% endif %}">
           {% for c in (m.covers[:4] if m.covers|length >= 4 else m.covers[:1]) %}<img src="/music/cover/{{ c }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">{% else %}<svg><use href="#i-music"/></svg>{% endfor %}
         </div>
@@ -30,7 +30,7 @@
       {% if a.kind == "song" %}
       <button type="button" class="album-tile song-tile" data-song="{{ a.playlist_id }}" data-play-key="{{ a.playlist_id }}:1" data-title="{{ a.title }}" data-artist="{{ a.artist }}" {% if not a.found %}disabled{% endif %}>
       {% else %}
-      <a class="album-tile" href="{{ a.href or '/library?tab=music' }}">
+      <a class="album-tile" href="{{ via(a.href) if a.href else '/library?tab=music' }}">
       {% endif %}
         <div class="album-cover">
           {% if a.has_cover or a.cover_url %}<img src="/music/cover/{{ a.playlist_id }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}

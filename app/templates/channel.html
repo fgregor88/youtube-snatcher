@@ -22,7 +22,7 @@
         {% if subscribed %}
           <button type="button" class="btn subscribed-btn" id="unsub-open" title="Unsubscribe"><svg><use href="#i-check"/></svg><span class="when-idle">Subscribed</span><span class="when-hover">Unsubscribe</span></button>
         {% else %}
-          <form method="post" action="/channel/{{ cid }}/subscribe"><button class="btn-primary">Add to my feed</button></form>
+          <form method="post" action="{{ via('/channel/' ~ cid ~ '/subscribe') }}"><button class="btn-primary">Add to my feed</button></form>
         {% endif %}
         {% if subscribed %}
         <button type="button" class="icon-btn btn fav-btn{% if favourite %} on{% endif %}" id="fav-btn" data-cid="{{ cid }}" aria-pressed="{{ 'true' if favourite else 'false' }}" title="{% if favourite %}Remove from favourites{% else %}Add to favourites{% endif %}" aria-label="Favourite"><svg><use href="#i-heart{% if favourite %}-fill{% endif %}"/></svg></button>
@@ -52,7 +52,7 @@
 
   {% if subscribed %}
   <dialog class="sheet" id="unsub-dialog">
-    <form method="post" action="/channel/{{ cid }}/unsubscribe">
+    <form method="post" action="{{ via('/channel/' ~ cid ~ '/unsubscribe') }}">
       <h3>Unsubscribe from {{ title }}?</h3>
       <p class="muted">It's removed from your feed and your channel list right away. Its YouTube link goes on the “Still to unsubscribe on YouTube” list on the Channels page, so you can unsubscribe there too.</p>
       {% if local.count %}
@@ -227,7 +227,7 @@ document.getElementById('fav-btn')?.addEventListener('click', async e => {
       const res = await r.json().catch(() => ({}));
       if (r.status === 409) { btn.disabled = false; toast('Tick “I know” first, then Save.'); if (tick) tick.focus(); return; }
       if (!r.ok) { btn.disabled = false; toast(res.error || 'Couldn’t save. Try again.'); return; }
-      go(location.pathname + '?msg=' + encodeURIComponent(msg));
+      go(location.pathname + '?' + (new URLSearchParams(location.search).get('from') ? 'from=' + encodeURIComponent(new URLSearchParams(location.search).get('from')) + '&' : '') + 'msg=' + encodeURIComponent(msg));
     } catch { btn.disabled = false; toast('Couldn’t save. Try again.'); }
   }
   document.getElementById('auto-form').onsubmit = e => {

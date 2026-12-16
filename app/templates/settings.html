@@ -235,7 +235,7 @@
 
   <div class="panel" id="history" style="margin-bottom:16px">
     <h3>🕘 History</h3>
-    <p class="muted small" style="margin:2px 0 6px">Videos you watched and songs you played, on the <a class="link" href="/history">History</a> page (Snatched › History). Stays on your NAS only.</p>
+    <p class="muted small" style="margin:2px 0 6px">Videos you watched and songs you played, on the <a class="link" href="{{ via('/history') }}">History</a> page (Snatched › History). Stays on your NAS only.</p>
     <form method="post" action="/history/settings">
       <div class="setting">
         <label class="label" for="history_on"><strong>Remember what I watch and play</strong><span>Turn off to pause the history. Nothing new is added; what's there stays.</span></label>
@@ -294,7 +294,7 @@
         <div class="follow-list">
           {% for f in music.following %}
           <div class="follow-row">
-            <a class="link-plain" href="/music/artist/{{ f.id }}?name={{ f.name|urlencode }}"><b>{{ f.name }}</b></a>
+            <a class="link-plain" href="{{ via('/music/artist/' ~ f.id ~ '?name=' ~ f.name|urlencode) }}"><b>{{ f.name }}</b></a>
             <span class="muted small">since {{ f.since|ago }}{% if f.got %} · {{ f.got }} new release{{ "s" if f.got != 1 }} downloaded{% endif %}</span>
             <form method="post" action="/music/unfollow/{{ f.id }}"><button class="btn btn-ghost small-btn">Stop following</button></form>
           </div>
@@ -388,7 +388,7 @@
       <div class="auto-tr auto-th"><span>Channel</span><span>Rules</span><span>Goes to</span><span>Last 30 days</span><span></span></div>
       {% for r in auto.rows %}
       <div class="auto-tr{% if not r.on %} off{% endif %}">
-        <a class="auto-ch" href="/channel/{{ r.cid }}">{{ avatar(r.title, r.cid) }}<strong>{{ r.title }}</strong></a>
+        <a class="auto-ch" href="{{ via('/channel/' ~ r.cid) }}">{{ avatar(r.title, r.cid) }}<strong>{{ r.title }}</strong></a>
         <span class="auto-rules-cell">{{ r.rules }}</span>
         <span>{% if r.dest %}☆ {{ r.dest }}{% else %}Temps{% endif %}</span>
         <span>{{ r.came }} came · <b>{{ r.opened }} watched</b>
@@ -419,7 +419,7 @@
     <h4 class="auto-sub">Followed playlists <span class="muted">· {{ auto.playlists|length }}</span></h4>
     {% for p in auto.playlists %}
     <div class="auto-tr auto-pl">
-      <a class="auto-ch" href="/playlist/{{ p.pid }}"><span><strong>{{ p.title }}</strong>{% if p.channel %}<br><span class="muted small">{{ p.channel }}</span>{% endif %}</span></a>
+      <a class="auto-ch" href="{{ via('/playlist/' ~ p.pid) }}"><span><strong>{{ p.title }}</strong>{% if p.channel %}<br><span class="muted small">{{ p.channel }}</span>{% endif %}</span></a>
       <span class="muted">{% if p.checked %}Checked {{ p.checked|ago_short }}{% else %}Not checked yet{% endif %}{% if p.error %} · YouTube didn't answer{% endif %}</span>
       <span>{% if p.dest %}☆ {{ p.dest }}{% else %}Temps{% endif %}</span>
       <span>{% if p.new %}<span class="chip auto-chip">Following · {{ p.new }} new</span>{% endif %}</span>

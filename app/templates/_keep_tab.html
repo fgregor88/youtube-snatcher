@@ -113,7 +113,7 @@
     <h2 class="section-title">Continue watching</h2>
     <div class="practise-row">
       {% for j in practising %}
-      <a class="practise" href="/watch/{{ j.id }}">
+      <a class="practise" href="{{ via('/watch/' ~ j.id) }}">
         <span class="thumb">
           <img src="{{ j.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
           {% if j.duration %}<span class="badge">{{ j.duration }}</span>{% endif %}

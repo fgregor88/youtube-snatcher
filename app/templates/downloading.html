@@ -138,12 +138,12 @@
   {% endfor %}
   {% for j in finished %}
     <div class="job">
-      <a href="/watch/{{ j.id }}" class="job-thumb"><img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer" loading="lazy"></a>
+      <a href="{{ via('/watch/' ~ j.id) }}" class="job-thumb"><img src="{{ j.thumbnail }}" alt="" referrerpolicy="no-referrer" loading="lazy"></a>
       <div class="job-info">
-        <a href="/watch/{{ j.id }}" class="job-title">{{ j.title }}</a>
+        <a href="{{ via('/watch/' ~ j.id) }}" class="job-title">{{ j.title }}</a>
         <div class="job-sub"><span class="ready"><svg><use href="#i-check"/></svg>Ready</span> · in {{ "Keepers" if j.kept else "Temps" }} · {{ (j.size or 0)|size }}</div>
       </div>
-      <a href="/watch/{{ j.id }}" class="btn job-play" title="Watch" aria-label="Watch"><svg><use href="#i-play"/></svg><span class="hide-narrow">Watch</span></a>
+      <a href="{{ via('/watch/' ~ j.id) }}" class="btn job-play" title="Watch" aria-label="Watch"><svg><use href="#i-play"/></svg><span class="hide-narrow">Watch</span></a>
     </div>
   {% endfor %}
   </div>

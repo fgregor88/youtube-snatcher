@@ -10,11 +10,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from jinja2 import pass_context
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -110,6 +111,55 @@ templates.env.globals["channel_id_for"] = _channel_id_for
 favourites = favourites_mod.Favourites(DATA_DIR / "favourites.json")
 searcher = search_mod.Search(DATA_DIR)
 templates.env.globals["is_favourite"] = favourites.has
+
+# Which top tab is lit. Pages without a tab of their own (a channel, playlist, album, artist, music
+# playlist, History, a video) light the tab you opened them from: links to them go through via(),
+# which adds ?from=<tab>. Opened with no ?from (typed in, an old bookmark), the page's own default.
+TOP_TABS = ("search", "feed", "library", "channels", "settings", "time", "downloading")
+_TAB_OF_PATH = (("/search", "search"), ("/library", "library"), ("/history", "library"), ("/music/mix/", "library"),
+                ("/watch/", "library"), ("/channels", "channels"), ("/channel/", "feed"), ("/playlist/", "feed"),
+                ("/music/", "search"), ("/settings", "settings"), ("/time", "time"), ("/downloading", "downloading"))
+
+
+def _tab_of_url(url: str) -> str:
+    u = urlparse(url or "")
+    tab = (parse_qs(u.query).get("from") or [""])[0]
+    if tab in TOP_TABS:
+        return tab
+    return next((t for prefix, t in _TAB_OF_PATH if u.path.startswith(prefix)), "feed" if u.path == "/" else "")
+
+
+@pass_context
+def _here(ctx) -> str:
+    """The tab this page lights: its ?from, else the page's own section. A piece of a page that its
+    script loads (search results, a channel's playlists) has neither: it takes the page it lands on."""
+    req = ctx.get("request")
+    tab = req.query_params.get("from", "") if req else ""
+    if tab in TOP_TABS:
+        return tab
+    if ctx.get("section") in TOP_TABS:
+        return ctx.get("section")
+    return _tab_of_url(req.headers.get("referer", "")) if req else ""
+
+
+@pass_context
+def _via(ctx, url: str) -> str:
+    """A link to another page that keeps this page's tab lit there."""
+    tab = _here(ctx)
+    if not url or not tab:
+        return url or ""
+    base, hash_, frag = url.partition("#")
+    return f"{base}{'&' if '?' in base else '?'}from={tab}{hash_}{frag}"
+
+
+def _from_kept(request: Request, url: str) -> str:
+    """Where a form sends you back to, still lighting the tab the page was opened from."""
+    tab = request.query_params.get("from", "")
+    return f"{url}{'&' if '?' in url else '?'}from={tab}" if tab in TOP_TABS else url
+
+
+templates.env.globals["lit_tab"] = _here
+templates.env.globals["via"] = _via
 templates.env.globals["active_downloads"] = lambda: sum(
     1 for s in download_manager.status_by_video().values() if s in ("queued", "downloading")
 ) + sum(1 for a in music.jobs() if a.get("status") in ("queued", "downloading"))  # albums and songs count too
@@ -692,8 +742,6 @@ async def playlist_page(request: Request, pid: str, ch: str = "", download: str 
             "new_parts": new_parts,
             "open_download": download == "1" and bool(pl and pl["videos"]),
             "msg": msg[:200],
-            # Opened from Search › Playlists: keep Search lit in the tab bar, like album pages do.
-            "section": "search" if request.query_params.get("from") == "search" else "feed",
         },
     )
 
@@ -1640,7 +1688,7 @@ async def subscribe_channel(request: Request, cid: str):
         channel_store.add([{"id": cid, "title": title}])
         unsubs.forget([cid])
         _invalidate_feed()
-    return RedirectResponse(f"/channel/{cid}", status_code=303)
+    return RedirectResponse(_from_kept(request, f"/channel/{cid}"), status_code=303)
 
 
 def _local_time(ts: float) -> str:
@@ -1687,7 +1735,7 @@ async def unsubscribe_channel(request: Request, cid: str, delete_videos: str = F
     if deleted:
         msg += f"Deleted {deleted} downloaded video{'s' if deleted != 1 else ''}. "
     msg += "It's on the “Still to unsubscribe on YouTube” list on the Channels page."
-    return RedirectResponse(f"/channel/{cid}?" + urlencode({"msg": msg}), status_code=303)
+    return RedirectResponse(_from_kept(request, f"/channel/{cid}?" + urlencode({"msg": msg})), status_code=303)
 
 
 @app.post("/refresh")

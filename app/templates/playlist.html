@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import avatar %}
+{% set section = "feed" %}
 {% block title %}{{ pl.title }} · YT Snatcher{% endblock %}
 {% block usage %}data-usage="scroll"{% if cid %} data-channel="{{ cid }}"{% endif %}{% endblock %}
 {% block content %}
@@ -18,7 +19,7 @@
         {% if pl.count is not none %}<span class="badge">{{ pl.count }} video{{ "s" if pl.count != 1 }}</span>{% endif %}
       </div>
       <h1>{{ pl.title }}</h1>
-      {% if cid %}<a class="playlist-channel" href="/channel/{{ cid }}">{{ avatar(channel, cid) }}<span>{{ channel }}</span></a>{% elif channel %}<div class="playlist-channel"><span>{{ channel }}</span></div>{% endif %}
+      {% if cid %}<a class="playlist-channel" href="{{ via('/channel/' ~ cid) }}">{{ avatar(channel, cid) }}<span>{{ channel }}</span></a>{% elif channel %}<div class="playlist-channel"><span>{{ channel }}</span></div>{% endif %}
       <div class="muted small">
         {%- if pl.count is not none %}{{ pl.count }} video{{ "s" if pl.count != 1 }}{% endif %}
         {%- if pl.updated %}{% if pl.count is not none %} · {% endif %}updated {{ pl.updated }}{% endif %}
@@ -36,7 +37,7 @@
         <button type="button" class="btn-ghost small" id="pl-unfollow">Stop following</button>
       </div>
       <a class="btn btn-ghost pl-in-library" id="pl-in-library" href="{{ linked_url or '' }}" {% if not linked_url %}hidden{% endif %}><svg><use href="#i-folder"/></svg>Open in Keepers</a>
-      <a class="btn btn-ghost pl-in-library" id="pl-in-music" href="{{ music_url or '' }}" {% if not music_url %}hidden{% endif %}><svg><use href="#i-music"/></svg>Open in Music</a>
+      <a class="btn btn-ghost pl-in-library" id="pl-in-music" href="{{ via(music_url) }}" {% if not music_url %}hidden{% endif %}><svg><use href="#i-music"/></svg>Open in Music</a>
     </aside>
 
     <section class="playlist-videos">
@@ -257,7 +258,7 @@ document.addEventListener('submit', async e => {
       if (!r.ok) throw new Error();
       const res = await r.json();
       if (res.music) {
-        const l = document.getElementById('pl-in-music'); l.href = res.music.url; l.hidden = false;
+        const l = document.getElementById('pl-in-music'); l.href = res.music.url + '?from={{ lit_tab() }}'; l.hidden = false;
         window.showFollowing?.(res.following, followBox.checked);
         d.close();
         toast(res.music.new ? `Saving ${plural(res.music.new, 'song')} to Music` : followBox.checked ? 'Following this playlist' : 'Stopped following');
