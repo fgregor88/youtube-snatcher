@@ -690,6 +690,8 @@ async def playlist_page(request: Request, pid: str, ch: str = "", download: str 
             "new_parts": new_parts,
             "open_download": download == "1" and bool(pl and pl["videos"]),
             "msg": msg[:200],
+            # Opened from Search › Playlists: keep Search lit in the tab bar, like album pages do.
+            "section": "search" if request.query_params.get("from") == "search" else "feed",
         },
     )
 

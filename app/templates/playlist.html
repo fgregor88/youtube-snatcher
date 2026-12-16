@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from "_macros.html" import avatar %}
-{% set section = "feed" %}
 {% block title %}{{ pl.title }} · YT Snatcher{% endblock %}
 {% block usage %}data-usage="scroll"{% if cid %} data-channel="{{ cid }}"{% endif %}{% endblock %}
 {% block content %}
