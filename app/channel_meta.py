@@ -40,7 +40,6 @@ CURSOR_KEEP_SECONDS = 1800
 CURSOR_MAX = 8
 BATCH_KEEP_SECONDS = 600
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-_LENGTH_SECONDS = re.compile(r'"lengthSeconds":"(\d+)"')
 _OG_IMAGE = re.compile(r'<meta property="og:image" content="([^"]+)"')
 _JSON_AVATAR = re.compile(r'"channelMetadataRenderer":\{.{0,4000}?"avatar":\{"thumbnails":\[\{"url":"(https://yt3[^"]+)"', re.S)
 
@@ -81,6 +80,18 @@ def _sized(url: str, size: int) -> str:
 
 def _fmt_duration(sec: int) -> str:
     return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60}:{sec % 60:02d}"
+
+
+def _video_details(html: str) -> dict:
+    """The "videoDetails" part of a watch page: this video's own length and live/upcoming flags."""
+    i = html.find('"videoDetails":{')
+    if i < 0:
+        return {}
+    try:
+        details, _ = json.JSONDecoder().raw_decode(html, i + len('"videoDetails":'))
+    except ValueError:
+        return {}
+    return details if isinstance(details, dict) and details.get("lengthSeconds") is not None else {}
 
 
 def _video_from_entry(entry: dict, channel_id: str, channel_title: str) -> dict | None:
@@ -132,6 +143,9 @@ class ChannelMeta:
         except (OSError, ValueError):
             self.durations = {}
         self._dtried: dict[str, float] = {}  # channel id -> last Videos-tab read for lengths
+        # channel id -> videos waiting on that channel's Videos-tab read; any it doesn't list
+        # (live stream replays, members-first uploads, more than ~30 new ones) are then looked up one by one.
+        self._dwaiting: dict[str, set[str]] = {}
         self._vtried: dict[str, tuple[float, int]] = {}  # video id -> (last try, tries)
         self._vqueue: deque[str] = deque()
         self._vqueued: set[str] = set()
@@ -184,6 +198,7 @@ class ChannelMeta:
         """
         now = time.time()
         scan, single = [], []
+        waiting: dict[str, set[str]] = {}
         for vid, cid, published in missing:
             if vid in self.durations:
                 continue
@@ -198,9 +213,13 @@ class ChannelMeta:
             if cid and self.get(cid).get("fetched_at", 0) < pub and now - self._dtried.get(cid, 0) >= DURATION_RETRY_SECONDS:
                 self._dtried[cid] = now
                 scan.append(cid)
-            elif cid not in scan:
+            if cid in scan:
+                waiting.setdefault(cid, set()).add(vid)
+            else:
                 single.append(vid)
         with self._lock:
+            for cid, vids in waiting.items():
+                self._dwaiting.setdefault(cid, set()).update(vids)
             for cid in reversed(scan):
                 if cid in self._queued:
                     try:
@@ -209,14 +228,9 @@ class ChannelMeta:
                         pass
                 self._queued.add(cid)
                 self._queue.appendleft(cid)
-            for vid in single:
-                if vid not in self._vqueued:
-                    self._vqueued.add(vid)
-                    self._vqueue.append(vid)
         if scan:
             self._wake.set()
-        if single:
-            self._vwake.set()
+        self._single_lookups(single)
 
     def _video_worker(self):
         while True:
@@ -237,20 +251,44 @@ class ChannelMeta:
             time.sleep(AVATAR_PAUSE)
 
     def fetch_video_duration(self, vid: str) -> str:
-        """Read one video's length from its watch page. Empty while it's live or not out yet."""
+        """Read one video's length from its watch page (or yt-dlp when the page doesn't say).
+
+        Empty while it's live or not out yet. Only the video's own details count: the page also
+        lists other videos (some live or upcoming), which must not hide this one's length.
+        """
         req = urllib.request.Request(
             f"https://www.youtube.com/watch?v={vid}",
             headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9", "Cookie": "SOCS=CAI; CONSENT=YES+cb"},
         )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            html = resp.read(6_000_000).decode("utf-8", "replace")
-        m = _LENGTH_SECONDS.search(html)
-        if not m or int(m.group(1)) <= 0 or '"isLiveContent":true' in html and '"isLive":true' in html or '"isUpcoming":true' in html:
+        details = {}
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                details = _video_details(resp.read(6_000_000).decode("utf-8", "replace"))
+        except OSError as e:
+            log.info("watch page for %s failed: %s", vid, e)
+        if details:
+            if details.get("isLive") or details.get("isUpcoming"):
+                log.info("no length yet for video %s (live or upcoming)", vid)
+                return ""
+            secs = int(details.get("lengthSeconds") or 0)
+        else:
+            secs = self._ydl_length(vid)
+        if secs <= 0:
             log.info("no length yet for video %s", vid)
             return ""
-        dur = _fmt_duration(int(m.group(1)))
+        dur = _fmt_duration(secs)
         self._remember_durations([{"id": vid, "duration": dur}])
         return dur
+
+    @staticmethod
+    def _ydl_length(vid: str) -> int:
+        """Fallback when the watch page had no video details (e.g. YouTube showed a check page)."""
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False, process=False) or {}
+        if info.get("live_status") in ("is_live", "is_upcoming"):
+            return 0
+        return int(info.get("duration") or 0)
 
     # ------------------------------------------------------------ background filling
 
@@ -292,7 +330,21 @@ class ChannelMeta:
             finally:
                 with self._lock:
                     self._queued.discard(cid)
+                with self._lock:
+                    left = [v for v in self._dwaiting.pop(cid, ()) if v not in self.durations]
+                self._single_lookups(left)
             time.sleep(PAUSE_SECONDS)
+
+    def _single_lookups(self, vids: list[str]):
+        """Queue these videos for a look-up on their own watch page."""
+        if not vids:
+            return
+        with self._lock:
+            for vid in vids:
+                if vid not in self._vqueued:
+                    self._vqueued.add(vid)
+                    self._vqueue.append(vid)
+        self._vwake.set()
 
     def want_avatars(self, channel_ids, front: bool = False):
         """Queue channels that have no picture yet (quick path, see fetch_avatar)."""
