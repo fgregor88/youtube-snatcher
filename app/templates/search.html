@@ -161,7 +161,7 @@
     const text = input.value.trim();
     if (!text) return;
     e.preventDefault();
-    location.href = `/search?${new URLSearchParams({q: text})}#${view}`;
+    go(`/search?${new URLSearchParams({q: text})}#${view}`);  // go() keeps the music playing
   });
   document.getElementById('recent-chips').addEventListener('click', e => {
     const a = e.target.closest('a');
@@ -203,7 +203,7 @@
         if (name === view && side.state === 'idle') load(side);
       }
     }
-    history.replaceState(null, '', location.pathname + location.search + (view === 'videos' ? '' : '#' + view));
+    history.replaceState(history.state, '', location.pathname + location.search + (view === 'videos' ? '' : '#' + view));
   }
   sw.addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.view); });
   if (location.hash.slice(1) in sides) show(location.hash.slice(1));
