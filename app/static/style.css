@@ -1507,6 +1507,11 @@ html.kp-loading::before {
 .mp-text input[type=range] { width: 100%; margin: 4px 0 0; accent-color: var(--music); height: 16px; }
 .mini-player .icon-btn svg { width: 20px; height: 20px; }
 .mini-player .mp-play { background: var(--music); color: #fff; border-radius: 50%; width: 42px; height: 42px; }
+/* Radio after the album: + on the bar while a radio song plays. */
+.mini-player .mp-keep { flex-shrink: 0; }
+.mini-player .mp-keep[hidden] { display: none; }
+.mp-keep.kept, .radio-keep.kept { color: var(--ok); opacity: 1; }
+.mini-player.slim .mp-keep { display: none; }
 body.has-player main { padding-bottom: calc(120px + var(--tabbar-h) + env(safe-area-inset-bottom)); }
 
 /* ---------- music: follow, songs, playlists, format ---------- */
@@ -1770,3 +1775,12 @@ body.vc-cinema .vc-cinema-exit { display: block; }
   .review-sealed { grid-template-columns: auto 1fr; }
   .review-sealed-btn { grid-column: 1 / -1; margin-top: 8px; min-height: 46px; }
 }
+
+/* ---------- music: radio after the album (album page) ---------- */
+.radio-card { display: flex; align-items: center; gap: 16px; padding: 14px 16px; margin-bottom: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.radio-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.radio-next[hidden] { display: none; }
+.radio-next .section-title .muted { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.radio-list .track-no { font-size: 1.05rem; }
+.radio-wait { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.radio-wait .spinner { width: 16px; height: 16px; }

@@ -862,6 +862,15 @@ class Music:
             self.prefs["format"] = fmt if fmt in FORMATS else "m4a"
             self._save()
 
+    def radio_on(self) -> bool:
+        """Radio after the album (album page switch): on unless switched off."""
+        return (self.prefs or {}).get("radio", True) is not False
+
+    def set_radio(self, on: bool):
+        with self._lock:
+            self.prefs["radio"] = bool(on)
+            self._save()
+
     # ------------------------------------------------------------------ YouTube playlists saved as albums
 
     def saved_playlist(self, pid: str) -> dict | None:
