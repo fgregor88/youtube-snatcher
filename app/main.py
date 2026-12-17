@@ -372,7 +372,7 @@ async def _refresh_feed():
         _feed["per_channel"] = {cid: v for cid, v in _feed["per_channel"].items() if cid in ids}
         _feed["failed"] = failed
     finally:
-        _feed.update(running=False, loaded_at=time.time(), fetched_at=time.strftime("%Y-%m-%d %H:%M"))
+        _feed.update(running=False, loaded_at=time.time(), fetched_at=datetime.now(youtube.LOCAL_TZ).strftime("%Y-%m-%d %H:%M"))
         await asyncio.to_thread(_save_feed_cache)
 
 

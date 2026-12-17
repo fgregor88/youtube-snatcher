@@ -278,6 +278,13 @@ def set_timezone(name: str):
         LOCAL_TZ = ZoneInfo(name)
     except Exception:  # noqa: BLE001 - unknown zone name
         LOCAL_TZ = timezone.utc
+        name = "UTC"
+    # Make the whole process use the same zone, so any plain "local time"
+    # (time.strftime, datetime.now(), log lines) matches the app's setting
+    # instead of the container's UTC clock.
+    os.environ["TZ"] = name
+    if hasattr(time, "tzset"):
+        time.tzset()
 
 
 def _day(iso: str, now: datetime) -> dict:
