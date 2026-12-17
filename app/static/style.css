@@ -130,6 +130,7 @@ main {
   box-shadow: 0 0 0 2px var(--bg);
 }
 .pill.new-pill { background: var(--ok); color: #fff; }
+.pill.warn-pill { background: #e08a00; color: #fff; }
 .pill[hidden], .corner-badge[hidden] { display: none; }
 .logout { margin: 0; }
 
@@ -156,6 +157,8 @@ main {
   .tab-icon svg { width: 25px; height: 25px; }
   /* the "new" number sits just right of the small label, without shifting it off-centre */
   .tab .pill { position: absolute; top: 34px; left: calc(50% + 31px); min-width: 15px; height: 15px; font-size: .6rem; padding: 0 4px; }
+  /* the Backup "!" sits on the gear's corner (Settings is the last tab: no room right of its label) */
+  .tab .pill.warn-pill { top: 4px; left: calc(50% + 6px); box-shadow: 0 0 0 2px var(--bg); }
   .logout { margin-left: auto; }
 }
 
@@ -1688,3 +1691,22 @@ body.vc-cinema .vc-cinema-exit { display: block; }
   position: fixed !important; left: 0; bottom: 0; width: 1px; height: 1px;
   overflow: hidden; opacity: 0; pointer-events: none; z-index: -1;
 }
+
+/* Settings › Backup and the Restore page */
+.backup-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.backup-actions input[type=file] { max-width: 100%; font-size: .85rem; }
+.backup-actions select { max-width: 100%; }
+.backup-kind { width: 18px; text-align: center; color: var(--muted); }
+.backup-gone { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.setting .label .backup-gone span { margin-top: 1px; }
+.backup-report { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; margin: 8px 0 4px; border-radius: 12px; background: var(--accent-soft); }
+.backup-report.done { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.backup-report span { font-size: .88rem; }
+.backup-gone-names { margin: 2px 0 0 18px; padding: 0; font-size: .85rem; }
+.restore-page .check-row { accent-color: var(--accent); }
+.restore-page .check-row input { accent-color: var(--accent); }
+.restore-page .pls-choice:has(input:checked) { border-color: var(--accent); }
+.restore-cat { margin-top: 8px; max-width: 100%; }
+.restoring { text-align: center; padding: 32px 20px; }
+.restoring-spin { width: 36px; height: 36px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: restore-spin 1s linear infinite; }
+@keyframes restore-spin { to { transform: rotate(360deg); } }

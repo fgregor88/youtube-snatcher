@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{#- Restore: what's in a restore file, which parts to bring back. See backup.py. -#}
+{% set section = "settings" %}
+{% block title %}Restore · YT Snatcher{% endblock %}
+{% block content %}
+<div class="settings restore-page">
+  <a class="back" href="/settings#backup"><svg><use href="#i-back"/></svg>Settings</a>
+  <div class="page-head"><div><h1>Restore</h1>
+    <div class="sub muted">Restore file from {{ made.strftime("%a %d %b %Y, %H:%M") }}{% if file.source %} · {{ file.source }}{% endif %}</div></div></div>
+
+  <form method="post" action="/settings/restore/start" data-full-load class="panel" id="restore-form">
+    <h3>What to bring back</h3>
+    <p class="muted small" style="margin:2px 0 12px">Nothing already here is deleted. Videos and albums whose files are missing download again from YouTube, one after another (see Downloading). Files that are still in the folders are used as they are.</p>
+
+    <label class="check-row pls-choice"><input type="checkbox" name="parts" value="keepers" checked>
+      <span><b>⭐ Keepers and their categories</b>
+        <span class="muted small">{{ sum.keepers }} kept video{{ "s" if sum.keepers != 1 }}{% if sum.keepers_size %} (about {{ sum.keepers_size|size }}){% endif %} in {{ sum.categories }} categor{{ "ies" if sum.categories != 1 else "y" }}, with where you stopped watching and their descriptions. Here now: {{ here.keepers }}.</span>
+        {% if cats %}
+        <select name="category" aria-label="Which categories" class="restore-cat">
+          <option value="">All categories</option>
+          {% for c in cats %}<option value="{{ c.id }}">{{ "\u2003" * c.depth }}{{ (c.emoji ~ " ") if c.emoji }}{{ c.name }} only</option>{% endfor %}
+        </select>
+        {% endif %}
+      </span></label>
+
+    <label class="check-row pls-choice"><input type="checkbox" name="parts" value="music" {% if sum.albums or sum.songs or sum.mixes %}checked{% endif %}>
+      <span><b>♪ Music</b>
+        <span class="muted small">{{ sum.albums }} album{{ "s" if sum.albums != 1 }} and {{ sum.songs }} song{{ "s" if sum.songs != 1 }}{% if sum.music_size %} (about {{ sum.music_size|size }}){% endif %}, {{ sum.mixes }} music playlist{{ "s" if sum.mixes != 1 }}, {{ sum.bands }} band{{ "s" if sum.bands != 1 }} you follow. Same folders, names and tags as before. Here now: {{ here.albums }}.</span></span></label>
+
+    <label class="check-row pls-choice"><input type="checkbox" name="parts" value="other" {% if not here.channels %}checked{% endif %}>
+      <span><b>⚙️ Everything else</b>
+        <span class="muted small">{{ sum.channels }} channels, favourites, {{ sum.followed_playlists }} followed playlist{{ "s" if sum.followed_playlists != 1 }}, automation rules, settings, reminders and budgets, watch history and Your time. <b>Replaces</b> what's here now{% if here.channels %} ({{ here.channels }} channels){% endif %}. Your login password stays as it is.</span></span></label>
+
+    <label class="check-row pls-choice"><input type="checkbox" name="parts" value="watch_once">
+      <span><b>Watch once videos too</b>
+        <span class="muted small">{{ sum.watch_once }} video{{ "s" if sum.watch_once != 1 }}{% if sum.watch_once_size %} (about {{ sum.watch_once_size|size }}){% endif %} that weren't kept. Usually not worth downloading again. They get a fresh clock, so nothing is tidied up straight away.</span></span></label>
+
+    <p class="muted small">The app restarts for a few seconds to do this. A copy of how things are right now is saved first, so you can go back with Settings › Backup › Restore.</p>
+    <div class="save-bar"><button class="btn-primary" id="restore-go">Restore</button></div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const f = document.getElementById('restore-form');
+  const parts = () => [...f.querySelectorAll('[name=parts]:checked')];
+  const cat = f.querySelector('.restore-cat'), keep = f.querySelector('[value=keepers]');
+  const sync = () => {
+    document.getElementById('restore-go').disabled = !parts().length;
+    if (cat) cat.disabled = !keep.checked;
+  };
+  f.addEventListener('change', sync); sync();
+  f.addEventListener('submit', e => {
+    if (!confirm('Restore now? The app restarts for a few seconds.')) e.preventDefault();
+  });
+})();
+</script>
+{% endblock %}
