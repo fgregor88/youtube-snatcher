@@ -10,6 +10,8 @@ Where picks come from (only YouTube, read the same way the rest of the app does)
 
 Never picked: anything in your feed, downloaded (or deleted from Snatched), in your history,
 already shown as a pick, or marked "Not for me". A channel you said "Never suggest" stays out.
+Never politics or news: a pick whose title or channel sounds like it is dropped, and every pick's
+YouTube category is checked before it's kept ("News & Politics" is dropped, with its channel).
 """
 
 import json
@@ -39,10 +41,20 @@ PAUSE = 2.5  # seconds between YouTube requests, so the nightly run stays gentle
 SEEN_KEEP_DAYS = 120  # a shown pick isn't picked again for this long
 CHANNEL_REST_DAYS = 14  # a new channel that was shown isn't suggested again for this long
 MIN_SECONDS = 120  # no Shorts or tiny clips
+MAX_CATEGORY_CHECKS = 150  # video pages read per night to check for politics
 COOKIES = "SOCS=CAI; CONSENT=YES+cb"
 CHANNEL_RE = re.compile(r"UC[0-9A-Za-z_-]{22}")
 VIDEO_RE = re.compile(r"[0-9A-Za-z_-]{11}")
 DURATION_RE = re.compile(r"^\d{1,2}(:\d\d){1,2}$")
+# Never politics or news (Filip searches for news himself). A quick word check first, then
+# YouTube's own category label from the video's page.
+BLOCKED_CATEGORIES = {"News & Politics"}
+POLITICS_RE = re.compile(
+    r"\b(news|politic\w*|election\w*|elect|vote|voters?|voting|president\w*|prime minister|parliament\w*|congress\w*|"
+    r"senat\w*|government|minister|campaign|democrat\w*|republican\w*|liberal|conservative|left[- ]wing|right[- ]wing|"
+    r"trump|biden|harris|putin|zelensk\w*|netanyahu|white house|kremlin|brexit|nato|geopolitic\w*|propaganda|"
+    r"protest\w*|war in|breaking|headlines|debate)\b", re.I)
+_CATEGORY_RE = re.compile(r'"category":"((?:[^"\\]|\\.)*)"')
 
 
 # ------------------------------------------------------------------ reading YouTube pages
@@ -169,6 +181,25 @@ def featured_from_html(html: str, own: str) -> list[dict]:
     return out
 
 
+def looks_political(v: dict) -> bool:
+    return bool(POLITICS_RE.search(f"{v.get('title', '')} {v.get('channel', '')}"))
+
+
+def category_from_html(html: str) -> str:
+    """YouTube's category label for the video ("Education", "News & Politics", ...)."""
+    m = _CATEGORY_RE.search(html)
+    if not m:
+        return ""
+    try:
+        return json.loads(f'"{m.group(1)}"')
+    except ValueError:
+        return m.group(1)
+
+
+def fetch_category(vid: str) -> str:
+    return category_from_html(_get(f"https://www.youtube.com/watch?v={vid}"))
+
+
 def fetch_related(vid: str) -> list[dict]:
     return related_from_html(_get(f"https://www.youtube.com/watch?v={vid}"), vid)
 
@@ -274,7 +305,8 @@ class Picks:
 
     def available(self, mood: str) -> list[dict]:
         hidden = set(self.hidden)
-        return [p for p in self.moods.get(mood) or [] if p["id"] not in hidden and p["channel_id"] not in self.never]
+        return [p for p in self.moods.get(mood) or []
+                if p["id"] not in hidden and p["channel_id"] not in self.never and not looks_political(p)]
 
     def shown_today(self, mood: str) -> int:
         return int(self.shown.get(mood, 0)) if self.shown.get("day") == self._today() else 0
@@ -366,8 +398,33 @@ class Picks:
         result: dict[str, list[dict]] = {}
         moods = ctx["moods"]
 
+        political: set = set()  # channels dropped tonight for politics or news
+        checks = [0]
+
+        def fresh(v: dict) -> bool:
+            return not (v["id"] in exclude or v["id"] in used_vids or v["channel_id"] in used_chans or v["channel_id"] in political)
+
         def ok(v: dict) -> bool:
-            return v["id"] not in exclude and v["id"] not in used_vids and v["channel_id"] not in used_chans
+            """Not seen, not political. Asks YouTube for the category, so call it only on a likely pick."""
+            if not fresh(v):
+                return False
+            if looks_political(v):
+                political.add(v["channel_id"])
+                return False
+            if checks[0] >= MAX_CATEGORY_CHECKS:
+                return False
+            checks[0] += 1
+            try:
+                cat = fetch_category(v["id"])
+            except Exception as e:  # noqa: BLE001 - can't check it: leave it out to be safe
+                log.info("category of %s failed: %s", v["id"], e)
+                return False
+            finally:
+                time.sleep(PAUSE)
+            if cat in BLOCKED_CATEGORIES:
+                political.add(v["channel_id"])
+                return False
+            return True
 
         def take(v: dict, new: bool, why: dict) -> dict:
             used_vids.add(v["id"])
@@ -443,7 +500,7 @@ class Picks:
                         continue
                     finally:
                         time.sleep(PAUSE)
-                    best = max((v for v in videos if ok(v)), key=lambda v: v["view_count"], default=None)
+                    best = next((v for v in sorted(videos, key=lambda v: v["view_count"], reverse=True)[:3] if ok(v)), None)
                     if best:
                         best.update(views=f"{_compact(best['view_count'])} views" if best["view_count"] else "", ago=_ago(best["ts"]),
                                     subscribers=_compact(info["subscribers"]) if info.get("subscribers") else "")
@@ -469,7 +526,8 @@ class Picks:
                 finally:
                     time.sleep(PAUSE)
                 month_ago = time.time() - 30 * 86400
-                best = max((v for v in videos if ok(v) and v["ts"] and v["ts"] < month_ago), key=lambda v: v["view_count"], default=None)
+                older_ones = sorted((v for v in videos if v["ts"] and v["ts"] < month_ago and fresh(v)), key=lambda v: v["view_count"], reverse=True)
+                best = next((v for v in older_ones[:3] if ok(v)), None)
                 if best:
                     best.update(views=f"{_compact(best['view_count'])} views" if best["view_count"] else "", ago=_ago(best["ts"]))
                     older.append(take(best, False, {"kind": "older", "title": ""}))
