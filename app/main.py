@@ -6,32 +6,36 @@ import logging
 import re
 import os
 import secrets
+import signal
 import time
 from datetime import datetime
 from pathlib import Path
 
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import pass_context
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads")))
+APP_VERSION = os.environ.get("APP_VERSION", "dev")[:7]
+# A restore asked for in Settings › Backup is merged into the data folder now, before anything loads it.
+backup_mod.apply_pending(DATA_DIR, DOWNLOAD_DIR, music_mod.music_dir(DATA_DIR)[0], APP_VERSION)
 
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 settings = settings_mod.Settings(DATA_DIR / "settings.json")
 if not APP_PASSWORD and not settings.password_set_here:
     raise SystemExit("APP_PASSWORD environment variable must be set.")
 youtube.set_timezone(settings["timezone"])
-APP_VERSION = os.environ.get("APP_VERSION", "dev")[:7]
 
 
 def _secret_key() -> str:
@@ -85,9 +89,7 @@ unsubs = unsubscribe.Unsubscribes(DATA_DIR)
 # so nothing already downloaded is deleted right after updating.
 if settings["cleanup_floor"] is None:
     settings.update({"cleanup_floor": time.time()})
-download_manager = downloads.DownloadManager(
-    DATA_DIR, Path(os.environ.get("DOWNLOAD_DIR", str(DATA_DIR / "downloads"))), settings
-)
+download_manager = downloads.DownloadManager(DATA_DIR, DOWNLOAD_DIR, settings)
 categories = categories_mod.Categories(DATA_DIR / "categories.json")
 templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
@@ -95,6 +97,7 @@ playlists = playlists_mod.Playlists(DATA_DIR)
 music = music_mod.Music(DATA_DIR, playlists)
 music.may_auto = download_manager.auto_window_open  # new releases of bands you follow wait for the night window
 follows = follows_mod.Follows(DATA_DIR)
+backups = backup_mod.Backups(DATA_DIR, music.root, music.place, lambda: youtube.LOCAL_TZ, APP_VERSION)
 autodl = autodl_mod.AutoDownloads(DATA_DIR)
 templates.env.globals["has_avatar"] = channel_meta.has_avatar
 
@@ -183,6 +186,48 @@ video_types = usage_mod.VideoTypes(DATA_DIR / "video_types.json")
 reminders = reminders_mod.Reminders(DATA_DIR / "reminders.json", settings, lambda: youtube.LOCAL_TZ)
 # Watch history: videos watched and songs played, kept apart (see history.py).
 history = history_mod.History(DATA_DIR / "history.json", lambda: youtube.LOCAL_TZ, settings)
+
+
+def _backup_items() -> dict:
+    """What the weekly "still on YouTube?" check looks at: kept videos and every downloaded song."""
+    out = {}
+    for j in download_manager.list():
+        if j.get("kept") and j["status"] == "done":
+            out[j["video_id"]] = {"title": j.get("title") or j["video_id"], "kind": "video", "where": j.get("channel") or ""}
+    with music._lock:
+        albums = [a if a.get("status") == "done" else a.get("prev") or {} for a in music.albums.values()]
+    for a in albums:
+        if a.get("status") != "done":
+            continue
+        failed = {f.get("pos") for f in a.get("failed") or []}
+        for t in a.get("tracks") or []:
+            if t.get("id") and t.get("pos") not in failed:
+                where = a.get("artist") or ""
+                if a.get("kind") != "song" and a.get("title"):
+                    where = f"{where} · {a['title']}" if where else a["title"]
+                out.setdefault(t["id"], {"title": (a.get("title") if a.get("kind") == "song" else t.get("title")) or "Song",
+                                         "kind": "song", "where": where})
+    return out
+
+
+yt_check = backup_mod.YouTubeCheck(DATA_DIR, _backup_items, lambda: youtube.LOCAL_TZ)
+
+
+def _backup_alert() -> str:
+    """Why the Settings tab shows a dot: "gone" (new videos gone from YouTube) or "old" (no restore
+    file saved to a device for a month, while there's something to protect). "" = all fine."""
+    seen = settings["backup_seen_at"] or 0
+    with yt_check._lock:
+        if any(st.get("gone") and (st.get("since") or 0) > seen for st in yt_check.state.values()):
+            return "gone"
+    saved = settings["backup_saved_at"]
+    if (not saved or time.time() - saved > backup_mod.SAVED_WARN_DAYS * 86400) and time.time() - seen > 7 * 86400:
+        if any(j.get("kept") and j["status"] == "done" for j in download_manager.list()) or music.library():
+            return "old"
+    return ""
+
+
+templates.env.globals["backup_alert"] = _backup_alert
 
 
 def _category_type(cat_id: str) -> tuple[dict, dict | None]:
@@ -2566,6 +2611,7 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
             "hours": [f"{h:02d}:00" for h in range(24)],
         },
         "status": _budget_status(),
+        "backup": _backup_context(),
         "auto": _automation_summary(),
         "space": _space_summary(),
         "music": _music_summary(),
@@ -2585,7 +2631,155 @@ def _settings_context(request: Request, msg: str = "", err: str = "") -> dict:
 async def settings_page(request: Request, msg: str = "", err: str = ""):
     if not _logged_in(request):
         return _login_redirect()
-    return templates.TemplateResponse(request, "settings.html", _settings_context(request, msg, err))
+    ctx = _settings_context(request, msg, err)
+    settings.update({"backup_seen_at": time.time()})  # the Settings tab dot goes once you've seen the Backup panel
+    return templates.TemplateResponse(request, "settings.html", ctx)
+
+
+# ---------------------------------------------------------------------- Settings › Backup
+
+
+def _backup_context() -> dict:
+    saved = settings["backup_saved_at"]
+    nightly = backups.nightly()
+    last_nightly = next((r for r in nightly if not r["before_restore"]), None)
+    report = backups.report()
+    if report:
+        jobs = {j["video_id"]: j for j in download_manager.list()}
+        with music._lock:
+            albums = {k: dict(a) for k, a in music.albums.items()}
+        v_status = [(jobs.get(v) or {}).get("status", "gone") for v in report["videos"]]
+        a_status = [(albums.get(k) or {}).get("status", "gone") for k in report["albums"]]
+        report = dict(report,
+                      v_done=v_status.count("done"), v_failed=sum(1 for x in v_status if x in ("failed", "gone")),
+                      a_done=a_status.count("done"), a_failed=sum(1 for x in a_status if x in ("failed", "gone")),
+                      failed_titles=[(jobs.get(v) or {}).get("title") or v for v, st in zip(report["videos"], v_status)
+                                     if st in ("failed", "gone")][:30]
+                      + [((albums.get(k) or {}).get("artist", "") + " · " + (albums.get(k) or {}).get("title", "")).strip(" ·") or k
+                         for k, st in zip(report["albums"], a_status) if st in ("failed", "gone")][:30])
+        report["v_waiting"] = len(report["videos"]) - report["v_done"] - report["v_failed"]
+        report["a_waiting"] = len(report["albums"]) - report["a_done"] - report["a_failed"]
+        report["finished"] = not report["v_waiting"] and not report["a_waiting"]
+    kept = [j for j in download_manager.list() if j.get("kept") and j["status"] == "done"]
+    return {
+        "saved": saved,
+        "saved_old": not saved or time.time() - saved > backup_mod.SAVED_WARN_DAYS * 86400,
+        "nightly": nightly[:20],
+        "last_nightly": last_nightly,
+        "nightly_count": sum(1 for r in nightly if not r["before_restore"]),
+        "music_copy": backups.music_dir is not None,
+        "check": yt_check.summary(),
+        "report": report,
+        "keepers": len(kept),
+        "keepers_size": sum(j.get("size") or 0 for j in kept),
+        "albums": len(music.library()),
+        "music_size": music.used(),
+    }
+
+
+@app.get("/settings/backup/file")
+async def backup_file(request: Request):
+    """Save a restore file to this device (PC or iPhone)."""
+    if not _logged_in(request):
+        return _login_redirect()
+    data = await asyncio.to_thread(backup_mod.build, DATA_DIR, APP_VERSION)
+    settings.update({"backup_saved_at": time.time()})
+    name = f"yt-snatcher-restore-{datetime.now(youtube.LOCAL_TZ):%Y-%m-%d}.json"
+    return Response(json.dumps(data, ensure_ascii=False, indent=1), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@app.get("/settings/backup/nightly/{name}")
+async def backup_nightly_file(request: Request, name: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    path = backups.nightly_path(name)
+    if not path:
+        return RedirectResponse("/settings?err=" + quote("That restore file isn't there any more.") + "#backup", status_code=303)
+    settings.update({"backup_saved_at": time.time()})
+    return FileResponse(path, media_type="application/json", filename=f"yt-snatcher-{name}")
+
+
+@app.post("/settings/backup/check-now")
+async def backup_check_now(request: Request):
+    if not _logged_in(request):
+        return _login_redirect()
+    yt_check.check_now()
+    return RedirectResponse("/settings?msg=" + quote("Checking now, a few seconds per video. Come back in a while.") + "#backup", status_code=303)
+
+
+@app.post("/settings/backup/have-copy/{video_id}")
+async def backup_have_copy(request: Request, video_id: str):
+    if not _logged_in(request):
+        return _login_redirect()
+    yt_check.forget(video_id)
+    return RedirectResponse("/settings?msg=" + quote("Taken off the list.") + "#backup", status_code=303)
+
+
+@app.post("/settings/restore/upload")
+async def restore_upload(request: Request, file: UploadFile = File(...)):
+    if not _logged_in(request):
+        return _login_redirect()
+    raw = await file.read(50 * 1024 * 1024)
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError):
+        data = None
+    err = backups.stage(data, file.filename or "uploaded file") if data is not None else "That isn't a YT Snatcher restore file."
+    if err:
+        return RedirectResponse("/settings?err=" + quote(err) + "#backup", status_code=303)
+    return RedirectResponse("/settings/restore", status_code=303)
+
+
+@app.post("/settings/restore/pick")
+async def restore_pick(request: Request, name: str = Form(...)):
+    if not _logged_in(request):
+        return _login_redirect()
+    path = backups.nightly_path(name)
+    data = json.loads(path.read_text(encoding="utf-8")) if path else None
+    err = backups.stage(data, name) if data else "That restore file isn't there any more."
+    if err:
+        return RedirectResponse("/settings?err=" + quote(err) + "#backup", status_code=303)
+    return RedirectResponse("/settings/restore", status_code=303)
+
+
+@app.get("/settings/restore", response_class=HTMLResponse)
+async def restore_page(request: Request):
+    if not _logged_in(request):
+        return _login_redirect()
+    data = backups.staged()
+    if not data:
+        return RedirectResponse("/settings#backup", status_code=303)
+    s = data.get("summary") or backup_mod.summarize(data["files"])
+    here_jobs = download_manager.list()
+    here = {
+        "keepers": sum(1 for j in here_jobs if j.get("kept") and j["status"] == "done"),
+        "albums": len(music.library()),
+        "channels": len(channel_store.all()),
+    }
+    return templates.TemplateResponse(request, "restore.html", {
+        "section": "settings", "file": data, "sum": s, "here": here,
+        "cats": backups.categories_in(data), "made": datetime.fromtimestamp(data.get("made_at") or 0, youtube.LOCAL_TZ),
+    })
+
+
+@app.post("/settings/restore/start", response_class=HTMLResponse)
+async def restore_start(request: Request, parts: list[str] = Form([]), category: str = Form("")):
+    if not _logged_in(request):
+        return _login_redirect()
+    if not backups.request(parts, category):
+        return RedirectResponse("/settings/restore?err=1", status_code=303)
+    # The restore is merged in while the app starts again (Docker starts it by itself).
+    asyncio.get_running_loop().call_later(1.5, lambda: os.kill(os.getpid(), signal.SIGTERM))
+    return templates.TemplateResponse(request, "restoring.html", {"section": "settings"})
+
+
+@app.post("/settings/restore/report/close")
+async def restore_report_close(request: Request):
+    if not _logged_in(request):
+        return _login_redirect()
+    backups.dismiss_report()
+    return RedirectResponse("/settings#backup", status_code=303)
 
 
 def _pick(value, choices, default):

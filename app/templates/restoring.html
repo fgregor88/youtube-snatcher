@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% set section = "settings" %}
+{% block title %}Restoring · YT Snatcher{% endblock %}
+{% block content %}
+<div class="settings restore-page">
+  <div class="panel restoring">
+    <div class="restoring-spin" aria-hidden="true"></div>
+    <h3>Restoring…</h3>
+    <p>The app is restarting to bring everything back. This page opens Settings › Backup by itself when it's done, usually within half a minute.</p>
+    <p class="muted small" id="restore-slow" hidden>Taking longer than usual. If nothing happens within a few minutes, open Container Manager on the NAS and check that the youtube-snatcher project is running (Action › Start).</p>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const t0 = Date.now();
+  let wentDown = false;
+  async function poll() {
+    try {
+      const r = await fetch('/health', {cache: 'no-store'});
+      if (r.ok && (wentDown || Date.now() - t0 > 8000)) { location.href = '/settings#backup'; return; }
+      if (!r.ok) wentDown = true;
+    } catch { wentDown = true; }
+    if (Date.now() - t0 > 90000) document.getElementById('restore-slow').hidden = false;
+    setTimeout(poll, 1500);
+  }
+  setTimeout(poll, 2500);
+})();
+</script>
+{% endblock %}

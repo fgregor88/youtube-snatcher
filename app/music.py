@@ -768,6 +768,7 @@ class Music:
                 job.update(status="done", step="", size=size, finished_at=time.time(), error="")
                 job.pop("prev", None)
             self._save()
+        self._refresh_mixes(job["playlist_id"])
 
     def _run_song(self, job: dict):
         """One song into <music>/Artist/Singles/Title.m4a (tags from YouTube, cover embedded)."""
@@ -805,6 +806,7 @@ class Music:
                        folder=str(out.parent.relative_to(self.root)), file=out.name)
             job.pop("prev", None)
             self._save()
+        self._refresh_mixes(job["playlist_id"])
 
     def add_song(self, video_id: str, title: str = "", artist: str = "", cover: str = "") -> dict:
         """Queue one song (from Search › Music › Songs, or a pasted music.youtube.com song link)."""
@@ -1130,6 +1132,14 @@ class Music:
         if action != "delete":
             self._write_mix(mid)
         return True
+
+    def _refresh_mixes(self, pid: str):
+        """An album or song (re)arrived: write again the playlist files it's in, so their songs are
+        listed (after a restore, the playlists come back before their songs do)."""
+        with self._lock:
+            mids = [mid for mid, m in self.mixes.items() if any(it.get("pid") == pid for it in m.get("items") or [])]
+        for mid in mids:
+            self._write_mix(mid)
 
     def _write_mix(self, mid: str):
         """Save the playlist as an .m3u8 file in <music>/Playlists, with paths relative to it, so

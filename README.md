@@ -110,6 +110,14 @@ Set up in **Settings → Budgets and goals** and **Settings → Worth it and int
 - **Popped-out videos keep playing too**: pop a video out (⧉ under the video, or the browser's own picture-in-picture) and you can move between tabs while its little window keeps playing. Closing the little window stops it; "back to tab" opens the video's page again where it is. Opening another video closes it.
 - Music is separate from videos and is never deleted automatically (not by the Temps tidy-up, nor by the storage limit). The app keeps its list in `data/music.json`.
 
+## Backup and restore
+
+Settings › Backup keeps your Keepers and Music safe from a disaster (NAS broken, data folder lost):
+
+- **Restore file**: one small JSON file with everything the app knows (kept videos, the category tree and filing, music albums, songs, music playlists, followed bands and playlists, channels, settings, history). Never the password. Saved every night to `data/backups` (and `<music>/_Restore files` when the music share is mounted), last 14 kept. **Save restore file** downloads one to your PC or phone; Settings shows an orange `!` when that hasn't happened for a month.
+- **Restore**: on a fresh install, open the file in Settings › Backup, pick the parts (Keepers, optionally one category; Music; everything else; Watch once), press Restore. The app restarts once, rebuilds categories and playlists straight away, and downloads missing videos and albums again from YouTube. Files still in the folders (or copied back) are reused. A copy from just before the restore is saved, so it can be undone.
+- **Only on your NAS**: once a week at night every kept video and downloaded song is looked up on YouTube. Ones that are gone (deleted, private) are listed, with an orange `!` on Settings, because a restore can't download them again: keep a copy of those files elsewhere.
+
 ## Downloads: Snatched and Downloading
 
 - **Download** from a feed card, a channel page, a search result or a playlist, or paste a YouTube link on the **Downloading** page (the ⬇ button in the top bar, with a count of what's running or waiting). A pasted playlist link opens its playlist page; a pasted album link opens its album page.

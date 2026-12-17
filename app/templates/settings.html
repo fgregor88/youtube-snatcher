@@ -348,6 +348,98 @@
     </details>
   </div>
 
+  <div class="panel" id="backup">
+    {% set b = backup %}
+    <h3>💾 Backup</h3>
+    <p class="muted small" style="margin:2px 0 6px">Everything the app knows about your Keepers and Music (which videos you kept, your categories, albums, music playlists, bands and playlists you follow, settings) fits in one small restore file. If the NAS or the app's data is ever lost, install the app again, load the file here, and it rebuilds your categories and downloads everything again from YouTube. The file never holds your password.</p>
+
+    {% if b.report %}{% set r = b.report %}
+    <div class="backup-report{% if r.finished %} done{% endif %}">
+      <strong>{% if r.finished %}✓ Restore finished{% else %}Restoring…{% endif %}</strong>
+      <span>From the restore file of {{ r.made_at|ago }}{% if r.category %}, only “{{ r.category }}”{% endif %}.
+        {% if r.categories_added %}{{ r.categories_added }} categor{{ "ies" if r.categories_added != 1 else "y" }} back.{% endif %}
+        {% if r.other %}Settings, channels and the rest are back.{% endif %}</span>
+      {% if r.videos %}<span><b>Videos:</b> {{ r.v_done }} of {{ r.videos|length }} downloaded again{% if r.v_waiting %}, {{ r.v_waiting }} still coming (see <a class="link" href="/downloading">Downloading</a>){% endif %}{% if r.v_failed %}, <b>{{ r.v_failed }} couldn't</b>{% endif %}.{% if r.videos_here %} {{ r.videos_here }} {{ 'was' if r.videos_here == 1 else 'were' }} already here.{% endif %}</span>
+      {% elif r.videos_here %}<span><b>Videos:</b> all {{ r.videos_here }} were already here.</span>{% endif %}
+      {% if r.albums %}<span><b>Music:</b> {{ r.a_done }} of {{ r.albums|length }} albums and songs downloaded again{% if r.a_waiting %}, {{ r.a_waiting }} still coming{% endif %}{% if r.a_failed %}, <b>{{ r.a_failed }} couldn't</b>{% endif %}.{% if r.albums_here %} {{ r.albums_here }} {{ 'was' if r.albums_here == 1 else 'were' }} already here.{% endif %}</span>
+      {% elif r.albums_here %}<span><b>Music:</b> all {{ r.albums_here }} were already here.</span>{% endif %}
+      {% if r.failed_titles %}<span>Couldn't come back (most likely gone from YouTube; get them from a copy of the files if you have one):</span>
+      <ul class="backup-gone-names">{% for t in r.failed_titles %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+      <form method="post" action="/settings/restore/report/close" style="margin:6px 0 0"><button class="btn btn-ghost small-btn">{% if r.finished %}Done{% else %}Hide{% endif %}</button></form>
+    </div>
+    {% endif %}
+
+    <div class="setting setting-wide">
+      <div class="label"><strong>Restore file on your PC or phone</strong>
+        {% if b.saved and not b.saved_old %}
+        <span class="music-state ok">✓ Last saved to a device {{ b.saved|ago }}</span>
+        {% elif b.saved %}
+        <span class="music-state warn">Last saved to a device {{ b.saved|ago }}. Save a fresh one, so it has what you kept since.</span>
+        {% else %}
+        <span class="music-state warn">Not saved to a device yet. The nightly copies live on the NAS, so if the NAS breaks they go with it.</span>
+        {% endif %}
+        <span>{{ b.keepers }} kept video{{ "s" if b.keepers != 1 }}{% if b.keepers %} ({{ b.keepers_size|size }}){% endif %} · {{ b.albums }} album{{ "s" if b.albums != 1 }} or song{{ "s" if b.albums != 1 }}{% if b.albums %} ({{ b.music_size|size }}){% endif %}. The file itself is small, a few hundred KB.</span>
+        <div class="backup-actions"><a class="btn" href="/settings/backup/file" download><svg><use href="#i-download"/></svg>Save restore file</a></div>
+      </div>
+    </div>
+
+    <div class="setting setting-wide">
+      <div class="label"><strong>Nightly copies on the NAS</strong>
+        {% if b.last_nightly %}
+        <span>Saved by itself every night. Last one {{ b.last_nightly.at|ago }} · {{ b.nightly_count }} on the NAS now (the last 14 are kept){% if b.music_copy %} · also in the music folder (<code>YT Snatcher/_Restore files</code>){% endif %}.</span>
+        {% else %}
+        <span>The first one is saved tonight (after 03:00), then one every night. The last 14 are kept{% if b.music_copy %}, in the data folder and in the music folder (<code>YT Snatcher/_Restore files</code>){% endif %}.</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="setting setting-wide" id="only-on-nas">
+      <div class="label"><strong>Only on your NAS</strong>
+        {% set c = b.check %}
+        {% if c.gone %}
+        <span class="music-state warn">{% if c.videos %}{{ c.videos }} kept video{{ "s" if c.videos != 1 }}{% endif %}{% if c.videos and c.songs %} and {% endif %}{% if c.songs %}{{ c.songs }} song{{ "s" if c.songs != 1 }}{% endif %} {{ "are" if c.gone|length != 1 else "is" }} gone from YouTube.</span>
+        <span>A restore can't download {{ "these" if c.gone|length != 1 else "this" }} again, so your NAS has the only copy. Copy the file{{ "s" if c.gone|length != 1 }} somewhere else (your PC, a USB drive), then tap “I have a copy”.</span>
+        <div class="follow-list">
+          {% for g in c.gone %}
+          <div class="follow-row">
+            <span class="backup-kind">{{ "♪" if g.kind == "song" else "▶" }}</span>
+            <span class="backup-gone"><b>{{ g.title }}</b><span class="muted small">{{ g.where }}{% if g.since %} · noticed {{ g.since|ago }}{% endif %}{% if g.why %} · YouTube says: {{ g.why }}{% endif %}</span></span>
+            <form method="post" action="/settings/backup/have-copy/{{ g.id }}"><button class="btn btn-ghost small-btn">I have a copy</button></form>
+          </div>
+          {% endfor %}
+        </div>
+        {% elif c.checked %}
+        <span class="music-state ok">✓ Everything you kept is still on YouTube</span>
+        <span>{{ c.checked }} of {{ c.total }} kept videos and songs checked{% if c.last %}, last {{ c.last|ago }}{% endif %}. A restore can download all of them again.</span>
+        {% else %}
+        <span>Once a week, at night, the app checks that every kept video and every downloaded song is still on YouTube. Anything YouTube deleted or made private shows up here, so you know to keep a copy of it somewhere else.{% if c.total %} The first check runs tonight.{% endif %}</span>
+        {% endif %}
+        <form method="post" action="/settings/backup/check-now" class="backup-actions">
+          <button class="btn btn-ghost small-btn" {% if c.running or not c.total %}disabled{% endif %}>{% if c.running %}Checking…{% else %}Check now{% endif %}</button>
+          <span class="muted small">A few seconds per video, so YouTube isn't bothered.</span>
+        </form>
+      </div>
+    </div>
+
+    <div class="setting setting-wide">
+      <div class="label"><strong>Restore</strong>
+        <span>Brings back what's in a restore file. Nothing here is deleted; you choose which parts on the next page.</span>
+        <form method="post" action="/settings/restore/upload" enctype="multipart/form-data" class="backup-actions">
+          <input type="file" name="file" accept=".json,application/json" required>
+          <button class="btn">Restore from this file</button>
+        </form>
+        {% if b.nightly %}
+        <form method="post" action="/settings/restore/pick" class="backup-actions">
+          <select name="name" aria-label="A restore file saved on the NAS">
+            {% for f in b.nightly %}<option value="{{ f.name }}">{% if f.before_restore %}Before the restore of {% else %}Night of {% endif %}{{ f.at|local_time }} · {{ f.size|size }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-ghost">Open</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
   <div class="panel" id="automation">
     <h3>⚡ Automation</h3>
     <p class="muted small" style="margin:2px 0 6px">Everything that downloads by itself, in one place. New videos are noticed when the feed checks your channels; the downloads run {% if s.auto_window %}at night, {{ auto.window }}{% else %}right away{% endif %}.</p>
