@@ -1,16 +1,21 @@
 {% extends "base.html" %}
 {% from "_macros.html" import avatar %}
 {% set section = "feed" %}
-{% block title %}Picks for you · YT Snatcher{% endblock %}
+{% block title %}{% if weekly %}This week's picks{% else %}Picks for you{% endif %} · YT Snatcher{% endblock %}
 {% block content %}
 <a class="back" href="javascript:goBack('/')"><svg><use href="#i-back"/></svg>Feed</a>
-{% set head_emoji = current.emoji if current else "🎲" %}
+{% set head_emoji = "✉️" if weekly else (current.emoji if current else "🎲") %}
 <div class="page-head">
   <div>
+    {% if weekly %}
+    <h1>{{ head_emoji }} This week's picks</h1>
+    <div class="sub muted">Opened because you tapped it{% if picks %} · {{ new_count }} of {{ picks|length }} from channels you don't follow{% endif %}</div>
+    {% else %}
     <h1>{{ head_emoji }} Picks for you</h1>
     <div class="sub muted">
       {{ current.name if current else "Surprise" }}{% if made %} · {{ made }}{% endif %}{% if picks %} · {{ new_count }} of {{ picks|length }} from channels you don't follow{% endif %}
     </div>
+    {% endif %}
   </div>
   {% if moods %}
   <div class="page-actions">
@@ -43,7 +48,7 @@
           {%- if p.subscribed %}<span class="sub-mark"><svg><use href="#i-check"/></svg>{% if p.new_channel %}Added{% else %}Subscribed{% endif %}</span>
           {%- elif p.new_channel %}<span class="new-tag">New channel</span>{% endif %}<br>
           {%- if p.subscribers and not p.subscribed %}{{ p.subscribers }} subscribers{% if p.meta %} · {% endif %}{% endif %}{{ p.meta }}
-          {%- if mood == 'surprise' and types.get(pmood) %}{% if p.meta or p.subscribers %} · {% endif %}{{ types[pmood].emoji }} {{ types[pmood].name }}{% endif %}
+          {%- if mood in ('surprise', 'week') and types.get(pmood) %}{% if p.meta or p.subscribers %} · {% endif %}{{ types[pmood].emoji }} {{ types[pmood].name }}{% endif %}
         </div>
         <p class="pick-why">
           {%- if p.why.kind == "kept" %}Because you kept <b>{{ p.why.title }}</b>
@@ -75,9 +80,13 @@
   {% endfor %}
 </div>
 <div class="feed-end">
-  {% if has_more %}<a class="btn" href="/picks?mood={{ mood }}&more=1">Show 5 more</a>
+  {% if weekly %}<span>{% if held_note %}{{ held_note }} {% endif %}That's this week's picks. New ones come next Monday.</span>
+  {% elif has_more %}<a class="btn" href="/picks?mood={{ mood }}&more=1">Show 5 more</a>
   {% else %}<span>That's all for today. New picks come tomorrow morning.</span>{% endif %}
 </div>
+{% elif weekly %}
+  <div class="empty"><svg><use href="#i-search"/></svg><h3>No picks this week</h3>
+  <p>{% if held_note %}{{ held_note }}{% else %}There's nothing to open this week. New picks come next Monday.{% endif %}</p></div>
 {% elif running %}
   <div class="empty" id="picks-making"><span class="spinner"></span><h3>Making your picks…</h3><p>This takes a few minutes. The page fills in by itself when they're ready.</p></div>
 {% elif not ever %}

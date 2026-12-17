@@ -192,6 +192,11 @@
       toast(msg);
       return;
     }
+    if (e.target.closest('[data-sealed-preview]')) {  // a preview never opens the real picks
+      e.preventDefault();
+      toast('Preview: the picks stay sealed. Open them from the real review on Monday.');
+      return;
+    }
     const b = e.target.closest('[data-review]');
     if (!b) return;
     const action = b.dataset.review;

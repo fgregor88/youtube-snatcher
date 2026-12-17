@@ -3502,6 +3502,7 @@ def _weekly_review(preview: bool = False) -> dict | None:
         "top": top, "back": 0 if so_far else 1,
         "suggestion": _suggestion(s, nights - off),
         "auto": _review_auto(dates),
+        "weekly": picks.weekly_now(),  # sealed: only how many, never what
     }
 
 
@@ -4016,12 +4017,20 @@ async def _make_picks():
     channel_meta.want(picks.channel_ids())  # pictures and subscriber counts of the new channels
 
 
+async def _make_weekly_picks():
+    ctx = await asyncio.to_thread(_picks_context)
+    await asyncio.to_thread(picks.make_weekly, ctx)
+    channel_meta.want(picks.channel_ids())
+
+
 async def _picks_loop():
     await asyncio.sleep(PICKS_FIRST_WAIT)
     while True:
         try:
             if channel_store.all() and _feed["loaded_at"] and picks.due(reminders._now()):
                 await _make_picks()
+            elif channel_store.all() and _feed["loaded_at"] and picks.weekly_due(reminders._now()):
+                await _make_weekly_picks()
         except Exception as e:  # noqa: BLE001 - try again next round
             log.warning("picks round failed: %s", e)
         await asyncio.sleep(PICKS_LOOP_SECONDS)
@@ -4096,6 +4105,32 @@ async def picks_page(request: Request, mood: str = "", more: int = 0):
         "picks": items, "has_more": len(pool) > len(shown), "new_count": sum(1 for p in items if p["new_channel"]),
         "made": picks.made_label(), "running": picks.running, "ever": bool(picks.made_at), "types": types,
         "dl_status": download_manager.status_by_video(), "error": picks.last_error,
+    })
+
+
+@app.get("/picks/week", response_class=HTMLResponse)
+async def weekly_picks_page(request: Request):
+    """This week's sealed picks. Opening this page is what unseals them (from the weekly review's
+    "Open picks"). Picks of a mood that's off right now (bedtime, Strict, budget) wait until it's on."""
+    if not _logged_in(request):
+        return _login_redirect()
+    moods = {m["id"]: m for m in await asyncio.to_thread(_pick_moods)}
+    pool = await asyncio.to_thread(picks.open_weekly)
+    shown = [p for p in pool if not (moods.get(p.get("mood")) or {}).get("off")]
+    held = [p for p in pool if p not in shown]
+    held_note = ""
+    if held:
+        offs = sorted({moods[p["mood"]]["off"] for p in held})
+        names = sorted({f"{moods[p['mood']]['emoji']} {moods[p['mood']]['name']}" for p in held})
+        held_note = f"{len(held)} {' and '.join(names)} pick{'s' if len(held) != 1 else ''} wait{'s' if len(held) == 1 else ''} until later: {'; '.join(o[0].lower() + o[1:] for o in offs)}."
+    subscribed = {c["id"] for c in channel_store.all()}
+    items = [_pick_view(p, subscribed) for p in shown]
+    types = {t["id"]: t for t in video_types.all()}
+    return templates.TemplateResponse(request, "picks.html", {
+        "weekly": True, "moods": [], "mood": "week", "current": None, "off": "", "held_note": held_note,
+        "picks": items, "has_more": False, "new_count": sum(1 for p in items if p["new_channel"]),
+        "made": "", "running": False, "ever": True, "types": types,
+        "dl_status": download_manager.status_by_video(), "error": "",
     })
 
 

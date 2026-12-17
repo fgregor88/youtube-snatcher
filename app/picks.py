@@ -12,6 +12,10 @@ Never picked: anything in your feed, downloaded (or deleted from Snatched), in y
 already shown as a pick, or marked "Not for me". A channel you said "Never suggest" stays out.
 "More like this" on a video's page (see more_like below) follows the same rules, but is read
 from YouTube right when you tap it, for that one video.
+Sealed weekly picks: once a week (Monday night) a separate short list of about 8 videos is made
+the same way, from the most recent things you kept, finished or rated worth it. It stays sealed:
+the Monday weekly review card only says it's there, and the picks show only if you tap
+"Open picks". Unopened picks are replaced the next Monday and never shown.
 Never politics or news: a pick whose title or channel sounds like it is dropped, and every pick's
 YouTube category is checked before it's kept ("News & Politics" is dropped, with its channel).
 """
@@ -45,6 +49,9 @@ SEEN_KEEP_DAYS = 120  # a shown pick isn't picked again for this long
 CHANNEL_REST_DAYS = 14  # a new channel that was shown isn't suggested again for this long
 MIN_SECONDS = 120  # no Shorts or tiny clips
 MAX_CATEGORY_CHECKS = 150  # video pages read per night to check for politics
+WEEKLY_COUNT = 8  # sealed weekly picks
+WEEKLY_FOLLOWED = 1  # at most this many from channels you already follow
+WEEKLY_SEEDS = 12  # only the most recent kept / finished / worth-it videos feed the weekly picks
 COOKIES = "SOCS=CAI; CONSENT=YES+cb"
 CHANNEL_RE = re.compile(r"UC[0-9A-Za-z_-]{22}")
 VIDEO_RE = re.compile(r"[0-9A-Za-z_-]{11}")
@@ -278,6 +285,8 @@ class Picks:
         self.hidden: list[str] = data.get("hidden") or []  # "Not for me" videos
         self.never: dict[str, str] = data.get("never") or {}  # channel id -> name: never suggest
         self.last_error: str = data.get("last_error") or ""
+        # Sealed weekly picks: {"week": Monday "YYYY-MM-DD", "made_at", "picks": [...], "opened_at": 0}
+        self.weekly: dict = data.get("weekly") or {}
 
     def _save(self):
         cutoff = time.time() - SEEN_KEEP_DAYS * 86400
@@ -287,7 +296,7 @@ class Picks:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"made_at": self.made_at, "moods": self.moods, "shown": self.shown, "seen": self.seen,
                                    "seen_channels": self.seen_channels, "hidden": self.hidden, "never": self.never,
-                                   "last_error": self.last_error}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                                   "last_error": self.last_error, "weekly": self.weekly}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         tmp.replace(self.path)
 
     def _today(self) -> str:
@@ -305,6 +314,52 @@ class Picks:
         if (today - made.date()).days == 1:
             return "made yesterday"
         return f"made {made:%d %b}"
+
+    def _monday(self, now: datetime | None = None) -> str:
+        from datetime import timedelta
+        d = (now or datetime.now(self._tz())).date()
+        return (d - timedelta(days=d.weekday())).isoformat()
+
+    def weekly_now(self) -> dict | None:
+        """This week's sealed picks, or None (none made yet this week, or all hidden).
+        {"count", "new_count", "new_channels", "opened"}. Says nothing about what the picks are."""
+        w = self.weekly
+        if not w or w.get("week") != self._monday():
+            return None
+        picks = self.weekly_available()
+        if not picks:
+            return None
+        new = [p for p in picks if p["new_channel"]]
+        return {"count": len(picks), "new_count": len(new), "new_channels": len({p["channel_id"] for p in new}),
+                "opened": bool(w.get("opened_at")), "week": w["week"]}
+
+    def weekly_available(self) -> list[dict]:
+        hidden = set(self.hidden)
+        if not self.weekly or self.weekly.get("week") != self._monday():
+            return []
+        return [p for p in self.weekly.get("picks") or []
+                if p["id"] not in hidden and p["channel_id"] not in self.never and not looks_political(p)]
+
+    def open_weekly(self) -> list[dict]:
+        """Unseal this week's picks: from now on they count as shown."""
+        picks = self.weekly_available()
+        with self._lock:
+            if picks and not self.weekly.get("opened_at"):
+                self.weekly["opened_at"] = time.time()
+                now = time.time()
+                for p in picks:
+                    self.seen.setdefault(p["id"], now)
+                    if p.get("new_channel"):
+                        self.seen_channels.setdefault(p["channel_id"], now)
+                self._save()
+        return picks
+
+    def _sealed(self) -> tuple[set, set]:
+        """Video and channel ids of this week's unopened picks, so the daily picks don't repeat them."""
+        if not self.weekly or self.weekly.get("opened_at"):
+            return set(), set()
+        ps = self.weekly.get("picks") or []
+        return {p["id"] for p in ps}, {p["channel_id"] for p in ps}
 
     def available(self, mood: str) -> list[dict]:
         hidden = set(self.hidden)
@@ -379,6 +434,13 @@ class Picks:
         made = datetime.fromtimestamp(self.made_at, self._tz())
         return 3 <= now.hour < 6 and made.date() != now.date()
 
+    def weekly_due(self, now: datetime) -> bool:
+        """Once a week: the first round on or after Monday 03:00 (the NAS may have been off), as long
+        as there's still time to see it in the Monday-to-Wednesday review."""
+        if self.running or now.weekday() >= 3 or (now.weekday() == 0 and now.hour < 3):
+            return False
+        return (self.weekly or {}).get("week") != self._monday(now)
+
     def make(self, ctx: dict):
         """Make tonight's picks. ctx (gathered by main.py from the app's own data):
         moods: [mood id]; seeds: {mood: [{vid, title, cid, kind}]} newest first;
@@ -401,12 +463,66 @@ class Picks:
                 self.progress = ""
                 self._save()
 
+    def make_weekly(self, ctx: dict):
+        """Make this week's sealed picks (same ctx as make). Last week's, opened or not, are replaced."""
+        with self._lock:
+            if self.running:
+                return
+            self.running = True
+        week = self._monday()
+        try:
+            daily = {p["id"] for lst in self.moods.values() for p in lst}
+            daily_chans = {p["channel_id"] for lst in self.moods.values() for p in lst}
+            seeds = {m: lst[:WEEKLY_SEEDS] for m, lst in (ctx["seeds"] or {}).items()}
+            per_mood = -(-WEEKLY_COUNT // max(1, len(ctx["moods"]))) + 1
+            result = self._gather({**ctx, "seeds": seeds}, per_mood, daily, daily_chans, "this week")
+            lists = [[dict(p, mood=m) for p in result.get(m) or []] for m in ctx["moods"]]
+            new_ones = [[p for p in lst if p["new_channel"]] for lst in lists]
+            followed = [p for lst in lists for p in lst if not p["new_channel"]]
+            n_followed = min(WEEKLY_FOLLOWED, len(followed))
+            out, i = [], 0
+            while any(new_ones) and len(out) < WEEKLY_COUNT - n_followed:  # take turns between moods
+                lst = new_ones[i % len(new_ones)]
+                if lst:
+                    out.append(lst.pop(0))
+                i += 1
+            out += followed[:n_followed]
+            out += followed[n_followed:][:max(0, WEEKLY_COUNT - len(out))]  # too few new channels: fill up
+            with self._lock:
+                self.weekly = {"week": week, "made_at": time.time(), "picks": out[:WEEKLY_COUNT], "opened_at": 0}
+            log.info("weekly picks: %d (%d from new channels)", len(self.weekly["picks"]),
+                     sum(1 for p in self.weekly["picks"] if p["new_channel"]))
+        except Exception as e:  # noqa: BLE001 - no picks this week; nothing is shown
+            log.warning("making weekly picks failed: %s", e)
+            self.weekly = {"week": week, "made_at": time.time(), "picks": [], "opened_at": 0}
+        finally:
+            with self._lock:
+                self.running = False
+                self.progress = ""
+                self._save()
+
     def _make(self, ctx: dict):
+        sealed, sealed_chans = self._sealed()
+        result = self._gather(ctx, PER_MOOD, sealed, sealed_chans, "")
+        moods = ctx["moods"]
+        with self._lock:
+            # A mood that found nothing tonight keeps what it had, minus what was shown already.
+            for mood in moods:
+                if result.get(mood):
+                    self.moods[mood] = result[mood]
+                else:
+                    self.moods[mood] = [p for p in self.moods.get(mood) or [] if p["id"] not in self.seen]
+            self.moods = {m: v for m, v in self.moods.items() if m in moods}
+            self.shown = {"day": self._today()}
+
+    def _gather(self, ctx: dict, per_mood: int, skip_vids: set, skip_chans: set, label: str) -> dict[str, list[dict]]:
+        """Up to per_mood picks for each mood: {mood: [pick]}. Nothing in skip_vids or from skip_chans."""
+        PER_MOOD = per_mood  # noqa: N806 - the counts below are per mood
         subscribed: set = ctx["subscribed"]
         names: dict = ctx.get("names") or {}
         hidden = set(self.hidden)
-        exclude = set(ctx["exclude"]) | set(self.seen) | hidden
-        rested = set(self.seen_channels) | set(self.never)
+        exclude = set(ctx["exclude"]) | set(self.seen) | hidden | skip_vids
+        rested = set(self.seen_channels) | set(self.never) | skip_chans
         used_vids: set = set()
         used_chans: set = set()  # one pick per channel across all moods tonight
         result: dict[str, list[dict]] = {}
@@ -449,7 +565,7 @@ class Picks:
                     "subscribers": v.get("subscribers") or "", "new_channel": new, "why": why}
 
         for n, mood in enumerate(moods):
-            self.progress = f"{mood} ({n + 1} of {len(moods)})"
+            self.progress = f"{label + ': ' if label else ''}{mood} ({n + 1} of {len(moods)})"
             new_picks: list[dict] = []
             older: list[dict] = []
             followed_related: list[tuple[dict, dict]] = []
@@ -563,18 +679,10 @@ class Picks:
             log.info("picks for %s: %d (%d from new channels)", mood, len(result[mood]),
                      sum(1 for p in result[mood] if p["new_channel"]))
 
-        with self._lock:
-            # A mood that found nothing tonight keeps what it had, minus what was shown already.
-            for mood in moods:
-                if result.get(mood):
-                    self.moods[mood] = result[mood]
-                else:
-                    self.moods[mood] = [p for p in self.moods.get(mood) or [] if p["id"] not in self.seen]
-            self.moods = {m: v for m, v in self.moods.items() if m in moods}
-            self.shown = {"day": self._today()}
+        return result
 
     def channel_ids(self) -> set[str]:
-        return {p["channel_id"] for lst in self.moods.values() for p in lst}
+        return {p["channel_id"] for lst in [*self.moods.values(), (self.weekly or {}).get("picks") or []] for p in lst}
 
 
 
