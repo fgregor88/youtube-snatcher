@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import os
+import random
 import secrets
 import signal
 import time
@@ -20,7 +21,7 @@ from jinja2 import pass_context
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, picks as picks_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -120,7 +121,7 @@ templates.env.globals["is_favourite"] = favourites.has
 # which adds ?from=<tab>. Opened with no ?from (typed in, an old bookmark), the page's own default.
 TOP_TABS = ("search", "feed", "library", "channels", "settings", "time", "downloading")
 _TAB_OF_PATH = (("/search", "search"), ("/library", "library"), ("/history", "library"), ("/music/mix/", "library"),
-                ("/watch/", "library"), ("/channels", "channels"), ("/channel/", "feed"), ("/playlist/", "feed"),
+                ("/watch/", "library"), ("/channels", "channels"), ("/channel/", "feed"), ("/playlist/", "feed"), ("/picks", "feed"),
                 ("/music/", "search"), ("/settings", "settings"), ("/time", "time"), ("/downloading", "downloading"))
 
 
@@ -349,6 +350,7 @@ async def _start_refresher():
     _spawn(_refresh_loop())
     _spawn(_follow_loop())
     _spawn(_auto_loop())
+    _spawn(_picks_loop())
     if not history.backfilled:
         jobs = {j["video_id"]: j for j in [*download_manager.deleted, *download_manager.list()]}
         await asyncio.to_thread(history.backfill, usage.days, jobs)
@@ -536,6 +538,7 @@ async def feed_page(request: Request, shorts: bool | None = None, fav: bool | No
             "review": _weekly_review(preview=review == "preview"),
             "caught_mark": int(caught_mark),
             "type_filter": type_filter,
+            "picks_ready": any(picks.available(m) for m in PICK_MOODS),
         },
     )
 
@@ -3937,3 +3940,215 @@ def _remove_item(request: Request, table: str, item_id: str):
         return _login_redirect()
     settings.update({table: [dict(x) for x in settings[table] if x["id"] != item_id]})
     return _budgets_back(msg="Budget removed." if table == "budgets" else "Goal removed.")
+
+
+# ---------------------------------------------------------------- picks for you (💡 Suggest on the feed)
+#
+# A few videos, mostly from channels you don't follow, made at night (see picks.py). Nothing is
+# shown until you tap Suggest and choose a mood. Moods follow bedtime, Strict mode and budgets.
+
+PICK_MOODS = ("learn", "hobby", "fun")
+picks = picks_mod.Picks(DATA_DIR / "picks.json", lambda: youtube.LOCAL_TZ)
+PICKS_FIRST_WAIT = 180  # after a start, give the feed a moment before the very first picks
+PICKS_LOOP_SECONDS = 600
+
+
+def _picks_context() -> dict:
+    """What the nightly picks are made from: only the app's own data, nothing leaves the NAS."""
+    moods = [t["id"] for t in video_types.all() if t["id"] in PICK_MOODS]
+    subscribed = {c["id"] for c in channel_store.all()}
+    names = {c["id"]: c.get("title") or "" for c in channel_store.all()}
+    jobs = download_manager.list()
+    by_vid = {j["video_id"]: j for j in [*download_manager.deleted, *jobs]}
+
+    # Seeds: videos you kept, rated worth it, or finished. Newest first.
+    cand = []
+    for j in jobs:
+        cid = j.get("channel_id") or _channel_id_for(j.get("channel") or "")
+        if j.get("kept") and j["status"] == "done":
+            cand.append((j.get("kept_at") or j.get("finished_at") or 0, j["video_id"], j.get("title") or "", cid, "kept"))
+        elif j.get("watched"):
+            cand.append((j.get("finished_at") or 0, j["video_id"], j.get("title") or "", cid, "finished"))
+    for vid, r in usage.ratings.items():
+        if r.get("r") == 1:
+            try:
+                ts = datetime.fromisoformat(r.get("day", "")).timestamp() + 86399
+            except ValueError:
+                ts = 0
+            cand.append((ts, vid, r.get("t") or "", r.get("cid") or "", "worth"))
+    for row in history.videos:
+        if row.get("done"):
+            cand.append((row.get("ts") or 0, row["vid"], row.get("t") or "", row.get("cid") or "", "finished"))
+    seeds: dict[str, list[dict]] = {m: [] for m in moods}
+    seen = set()
+    for _, vid, title, cid, kind in sorted(cand, key=lambda c: c[0], reverse=True):
+        if vid in seen or not title:
+            continue
+        seen.add(vid)
+        tid = _video_type(vid, cid, (by_vid.get(vid) or {}).get("yt_category") or "")["type"]["id"]
+        if tid in seeds:
+            seeds[tid].append({"vid": vid, "title": title, "cid": cid, "kind": kind})
+
+    # Your channels per mood, the ones you watch most first (last 60 days), then favourites.
+    secs: dict[str, float] = {}
+    for day in sorted(usage.days)[-60:]:
+        d = usage.days[day]
+        for v in (d.get("videos") or {}).values():
+            if v.get("cid"):
+                secs[v["cid"]] = secs.get(v["cid"], 0) + v.get("s", 0)
+        for cid, e in (d.get("yt") or {}).items():
+            secs[cid] = secs.get(cid, 0) + 300 * e.get("n", 0)  # an open on YouTube counts as about 5 minutes
+    watched: dict[str, list[str]] = {}
+    for m in moods:
+        mine = [cid for cid in subscribed if video_types.channels.get(cid) == m]
+        random.shuffle(mine)
+        mine.sort(key=lambda cid: (secs.get(cid, 0), favourites.has(cid)), reverse=True)
+        watched[m] = mine
+
+    exclude = {v["id"] for vids in _feed["per_channel"].values() for v in vids}
+    exclude |= set(by_vid) | {r["vid"] for r in history.videos} | set(usage.ratings)
+    return {"moods": moods, "seeds": seeds, "watched": watched, "subscribed": subscribed, "exclude": exclude, "names": names}
+
+
+async def _make_picks():
+    ctx = await asyncio.to_thread(_picks_context)
+    await asyncio.to_thread(picks.make, ctx)
+    channel_meta.want(picks.channel_ids())  # pictures and subscriber counts of the new channels
+
+
+async def _picks_loop():
+    await asyncio.sleep(PICKS_FIRST_WAIT)
+    while True:
+        try:
+            if channel_store.all() and _feed["loaded_at"] and picks.due(reminders._now()):
+                await _make_picks()
+        except Exception as e:  # noqa: BLE001 - try again next round
+            log.warning("picks round failed: %s", e)
+        await asyncio.sleep(PICKS_LOOP_SECONDS)
+
+
+def _pick_moods() -> list[dict]:
+    """The moods on the Suggest sheet, each on or off right now (bedtime, Strict mode, budgets)."""
+    now = reminders._now()
+    bed = reminders._bed_now(now)
+    strict = reminders.strictness(now) == "strict"
+    allowed = {t["id"] for t in _allowed_types()}
+    over = {b["what"]: b for b in _budget_status()["budgets"] if b["over"]}
+    out = []
+    for t in video_types.all():
+        if t["id"] not in PICK_MOODS:
+            continue
+        off = ""
+        if bed and t["id"] not in allowed:
+            off = f"Off after {settings['bedtime_start']} (bedtime)"
+        elif strict and t["id"] not in allowed:
+            off = "Off in Strict mode"
+        elif "type:" + t["id"] in over:
+            off = f"{t['name']} budget used up {over['type:' + t['id']].get('period', '')}".strip()
+        n = len(picks.available(t["id"]))
+        out.append({**t, "off": off, "count": n, "page": min(picks_mod.PAGE, n)})
+    return out
+
+
+def _pick_view(p: dict, subscribed: set) -> dict:
+    meta = channel_meta.get(p["channel_id"])
+    subs = p.get("subscribers") or (_compact(meta["subscribers"]) if meta.get("subscribers") else "")
+    return {**p, "url": f"https://www.youtube.com/watch?v={p['id']}", "thumbnail": f"https://i.ytimg.com/vi/{p['id']}/hqdefault.jpg",
+            "channel": p["channel"] or meta.get("title") or "Channel", "subscribed": p["channel_id"] in subscribed,
+            "subscribers": subs}
+
+
+@app.get("/api/picks/sheet", response_class=HTMLResponse)
+async def picks_sheet(request: Request):
+    """The mood choice that opens from 💡 Suggest."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    moods = await asyncio.to_thread(_pick_moods)
+    return templates.TemplateResponse(request, "_picks_sheet.html", {
+        "moods": moods, "made": picks.made_label(), "running": picks.running,
+        "surprise": sum(m["count"] for m in moods if not m["off"]),
+    })
+
+
+@app.get("/picks", response_class=HTMLResponse)
+async def picks_page(request: Request, mood: str = "", more: int = 0):
+    if not _logged_in(request):
+        return _login_redirect()
+    moods = await asyncio.to_thread(_pick_moods)
+    on = [m for m in moods if not m["off"]]
+    current = next((m for m in moods if m["id"] == mood), None)
+    surprise = mood == "surprise" or current is None
+    off = "" if surprise else current["off"]
+    if surprise:
+        pool = picks.surprise([m["id"] for m in on])
+    else:
+        pool = [] if off else picks.available(mood)
+    key = "surprise" if surprise else mood
+    count = picks_mod.PER_MOOD if more else max(picks_mod.PAGE, picks.shown_today(key))
+    shown = pool[:count]
+    if shown:
+        await asyncio.to_thread(picks.show, key, shown, len(shown))
+    subscribed = {c["id"] for c in channel_store.all()}
+    items = [_pick_view(p, subscribed) for p in shown]
+    types = {t["id"]: t for t in video_types.all()}
+    return templates.TemplateResponse(request, "picks.html", {
+        "moods": on, "mood": key, "current": current if not surprise else None, "off": off,
+        "picks": items, "has_more": len(pool) > len(shown), "new_count": sum(1 for p in items if p["new_channel"]),
+        "made": picks.made_label(), "running": picks.running, "ever": bool(picks.made_at), "types": types,
+        "dl_status": download_manager.status_by_video(), "error": picks.last_error,
+    })
+
+
+@app.get("/api/picks/status")
+async def picks_status(request: Request):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    return {"running": picks.running, "made": picks.made_label()}
+
+
+@app.post("/api/picks/make")
+async def picks_make(request: Request):
+    """Make picks now. Only offered before the very first night's picks exist."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not picks.running and channel_store.all():
+        _spawn(_make_picks())
+    return {"running": True}
+
+
+@app.post("/api/picks/channel")
+async def picks_add_channel(request: Request):
+    """Add channel: {cid, name, mood}. The channel joins your feed with the pick's mood as its type."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    cid = str(body.get("cid") or "")
+    if not CHANNEL_ID_RE.fullmatch(cid):
+        return JSONResponse({"error": "bad channel"}, status_code=400)
+    name = str(body.get("name") or "")[:200] or channel_meta.get(cid).get("title") or cid
+    channel_store.add([{"id": cid, "title": name}])
+    unsubs.forget([cid])
+    mood = str(body.get("mood") or "")
+    if mood in PICK_MOODS and not video_types.of_channel(cid)["id"]:
+        await asyncio.to_thread(video_types.set_channel, cid, mood)
+    channel_meta.want([cid], front=True)
+    _invalidate_feed()
+    return {"ok": True}
+
+
+@app.post("/api/picks/hide")
+async def picks_hide(request: Request):
+    """Not for me: {vid}, or {vid, cid, name, never: true} to never suggest that channel again.
+    {undo: true} takes it back."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    vid = str(body.get("vid") or "")
+    vid = vid if re.fullmatch(r"[0-9A-Za-z_-]{11}", vid) else ""
+    cid = str(body.get("cid") or "") if body.get("never") else ""
+    cid = cid if CHANNEL_ID_RE.fullmatch(cid) else ""
+    if body.get("undo"):
+        await asyncio.to_thread(picks.unhide, vid, cid)
+    else:
+        await asyncio.to_thread(picks.hide, vid, cid, str(body.get("name") or ""))
+    return {"ok": True}

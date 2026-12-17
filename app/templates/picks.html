@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% set section = "feed" %}
+{% block title %}Picks for you · YT Snatcher{% endblock %}
+{% block content %}
+<a class="back" href="javascript:goBack('/')"><svg><use href="#i-back"/></svg>Feed</a>
+{% set head_emoji = current.emoji if current else "🎲" %}
+<div class="page-head">
+  <div>
+    <h1>{{ head_emoji }} Picks for you</h1>
+    <div class="sub muted">
+      {{ current.name if current else "Surprise" }}{% if made %} · {{ made }}{% endif %}{% if picks %} · {{ new_count }} of {{ picks|length }} from channels you don't follow{% endif %}
+    </div>
+  </div>
+  {% if moods %}
+  <div class="page-actions">
+    <div class="segmented" role="group" aria-label="Mood">
+      {% for m in moods %}<a href="/picks?mood={{ m.id }}" class="{% if m.id == mood %}on{% endif %}">{{ m.emoji }} {{ m.name }}</a>{% endfor %}
+      <a href="/picks?mood=surprise" class="{% if mood == 'surprise' %}on{% endif %}">🎲 Surprise</a>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{% if off %}
+  <div class="empty"><svg><use href="#i-clock"/></svg><h3>{{ current.name }} picks are off right now</h3><p>{{ off }}.{% if moods %} Pick another mood above.{% endif %}</p></div>
+{% elif picks %}
+<div class="grid feed-grid picks-grid" id="picks">
+  {% for p in picks %}
+  {% set st = dl_status.get(p.id) %}
+  {% set pmood = p.mood or mood %}
+  <article class="card pick" data-id="{{ p.id }}" data-cid="{{ p.channel_id }}" data-name="{{ p.channel }}" data-mood="{{ pmood }}">
+    <a href="{{ p.url }}" target="_blank" rel="noopener" class="thumb">
+      <img src="{{ p.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      {% if p.duration %}<span class="badge">{{ p.duration }}</span>{% endif %}
+    </a>
+    <div class="card-body">
+      <a href="{{ via('/channel/' ~ p.channel_id) }}" class="avatar-link" aria-label="{{ p.channel }}">{{ avatar(p.channel, p.channel_id) }}</a>
+      <div class="card-text">
+        <h3 class="card-title"><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.title }}</a></h3>
+        <div class="card-meta">
+          <a href="{{ via('/channel/' ~ p.channel_id) }}">{{ p.channel }}</a>
+          {%- if p.subscribed %}<span class="sub-mark"><svg><use href="#i-check"/></svg>{% if p.new_channel %}Added{% else %}Subscribed{% endif %}</span>
+          {%- elif p.new_channel %}<span class="new-tag">New channel</span>{% endif %}<br>
+          {%- if p.subscribers and not p.subscribed %}{{ p.subscribers }} subscribers{% if p.meta %} · {% endif %}{% endif %}{{ p.meta }}
+          {%- if mood == 'surprise' and types.get(pmood) %}{% if p.meta or p.subscribers %} · {% endif %}{{ types[pmood].emoji }} {{ types[pmood].name }}{% endif %}
+        </div>
+        <p class="pick-why">
+          {%- if p.why.kind == "kept" %}Because you kept <b>{{ p.why.title }}</b>
+          {%- elif p.why.kind == "worth" %}Because you rated <b>{{ p.why.title }}</b> worth it
+          {%- elif p.why.kind == "finished" %}Because you watched <b>{{ p.why.title }}</b> to the end
+          {%- elif p.why.kind == "featured" %}{% if p.why.title %}<b>{{ p.why.title }}</b> recommends this channel{% else %}Recommended by a channel you watch a lot{% endif %}
+          {%- else %}An older favourite from a channel you watch a lot{% endif -%}
+        </p>
+        <div class="pick-actions">
+          {% if p.new_channel and not p.subscribed %}<button type="button" class="btn-primary" data-act="add"><svg><use href="#i-plus"/></svg>Add channel</button>{% endif %}
+          <button type="button" data-act="hide">Not for me</button>
+        </div>
+      </div>
+      {% if st == "done" %}
+        <a class="btn dl-btn done" href="/library" title="Downloaded" aria-label="Downloaded"><svg><use href="#i-check"/></svg></a>
+      {% elif st in ("queued", "downloading", "premiere") %}
+        <a class="btn dl-btn queued" href="/downloading" title="Downloading" aria-label="Downloading"><span class="spinner"></span></a>
+      {% else %}
+        <form method="post" action="/download" class="dl-form" style="margin:0">
+          <input type="hidden" name="video_id" value="{{ p.id }}">
+          <input type="hidden" name="title" value="{{ p.title }}">
+          <input type="hidden" name="channel" value="{{ p.channel }}">
+          <input type="hidden" name="thumbnail" value="{{ p.thumbnail }}">
+          <button class="dl-btn" title="Download" aria-label="Download"><svg><use href="#i-download"/></svg></button>
+        </form>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+<div class="feed-end">
+  {% if has_more %}<a class="btn" href="/picks?mood={{ mood }}&more=1">Show 5 more</a>
+  {% else %}<span>That's all for today. New picks come tomorrow morning.</span>{% endif %}
+</div>
+{% elif running %}
+  <div class="empty" id="picks-making"><span class="spinner"></span><h3>Making your picks…</h3><p>This takes a few minutes. The page fills in by itself when they're ready.</p></div>
+{% elif not ever %}
+  <div class="empty"><svg><use href="#i-search"/></svg><h3>No picks yet</h3><p>Picks are made at night. Want the first ones now? It takes a few minutes.</p><button type="button" class="btn-primary" id="picks-make">Make picks now</button></div>
+{% else %}
+  <div class="empty"><svg><use href="#i-search"/></svg><h3>No {{ current.name if current else "" }} picks today</h3>
+  <p>{% if error %}YouTube couldn't be reached last night. New picks come tomorrow morning.{% else %}Picks come from videos you keep, finish or rate worth it, and from channels you watch a lot. Mark a few channels {{ current.emoji if current else "" }} {{ current.name if current else "with a type" }} and more picks show up tomorrow.{% endif %}</p></div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+
+  document.getElementById('picks')?.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const card = b.closest('.pick');
+    const vid = card.dataset.id, cid = card.dataset.cid, name = card.dataset.name;
+    if (b.dataset.act === 'add') {
+      b.disabled = true;
+      const r = await post('/api/picks/channel', {cid, name, mood: card.dataset.mood}).catch(() => null);
+      if (!r || !r.ok) { b.disabled = false; toast('Couldn’t add the channel'); return; }
+      b.outerHTML = '<span class="sub-mark big"><svg><use href="#i-check"/></svg>In your feed</span>';
+      card.querySelector('.new-tag')?.remove();
+      toast(`${name} is in your feed now`);
+    } else if (b.dataset.act === 'hide') {
+      const r = await post('/api/picks/hide', {vid}).catch(() => null);
+      if (!r || !r.ok) { toast('Couldn’t hide it'); return; }
+      const isNew = !!card.querySelector('[data-act=add]');
+      const note = document.createElement('div');
+      note.className = 'card pick-hidden';
+      note.innerHTML = `<p><b>Hidden.</b> It won't be picked again.</p><div class="pick-actions">
+        <button type="button" data-act="undo">Undo</button>
+        ${isNew ? `<button type="button" data-act="never">Never suggest ${esc(name)}</button>` : ''}</div>`;
+      card.hidden = true;
+      card.after(note);
+      note.addEventListener('click', async ev => {
+        const x = ev.target.closest('button[data-act]');
+        if (!x) return;
+        if (x.dataset.act === 'undo') {
+          await post('/api/picks/hide', {vid, undo: true}).catch(() => null);
+          note.remove(); card.hidden = false;
+        } else {
+          x.disabled = true;
+          const r2 = await post('/api/picks/hide', {vid, cid, name, never: true}).catch(() => null);
+          if (!r2 || !r2.ok) { x.disabled = false; toast('Couldn’t save that'); return; }
+          note.querySelector('p').innerHTML = `<b>Got it.</b> Nothing from ${esc(name)} will be suggested.`;
+          x.remove();
+        }
+      });
+    }
+  });
+
+  // Download buttons.
+  document.addEventListener('submit', async e => {
+    const f = e.target.closest('.dl-form');
+    if (!f || !f.closest('#picks')) return;
+    e.preventDefault();
+    const b = f.querySelector('button');
+    b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
+    try {
+      const r = await fetch('/download', {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const a = document.createElement('a');
+      a.className = 'btn dl-btn queued'; a.href = '/downloading'; a.title = 'Downloading';
+      a.innerHTML = '<span class="spinner"></span>';
+      f.replaceWith(a); toast('Added to downloads'); window.watchDownloads?.();
+    } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>'; toast('Couldn’t add the download'); }
+  });
+
+  // First picks, made on request: wait for them, then show the page again.
+  const make = document.getElementById('picks-make');
+  async function wait() {
+    try {
+      const s = await (await fetch('/api/picks/status', {cache: 'no-store'})).json();
+      if (!s.running) { window.reloadPage ? reloadPage() : location.reload(); return; }
+    } catch {}
+    setTimeout(wait, 5000);
+  }
+  make?.addEventListener('click', async () => {
+    make.disabled = true;
+    await post('/api/picks/make', {}).catch(() => null);
+    make.closest('.empty').innerHTML = '<span class="spinner"></span><h3>Making your picks…</h3><p>This takes a few minutes. The page fills in by itself when they’re ready.</p>';
+    setTimeout(wait, 5000);
+  });
+  if (document.getElementById('picks-making')) setTimeout(wait, 5000);
+})();
+</script>
+{% endblock %}
