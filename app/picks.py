@@ -10,6 +10,8 @@ Where picks come from (only YouTube, read the same way the rest of the app does)
 
 Never picked: anything in your feed, downloaded (or deleted from Snatched), in your history,
 already shown as a pick, or marked "Not for me". A channel you said "Never suggest" stays out.
+"More like this" on a video's page (see more_like below) follows the same rules, but is read
+from YouTube right when you tap it, for that one video.
 Never politics or news: a pick whose title or channel sounds like it is dropped, and every pick's
 YouTube category is checked before it's kept ("News & Politics" is dropped, with its channel).
 """
@@ -21,6 +23,7 @@ import re
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -339,6 +342,17 @@ class Picks:
                     self.seen_channels.setdefault(p["channel_id"], now)
             self._save()
 
+    def remember(self, items: list[dict]):
+        """Videos shown under More like this: the nightly picks won't offer them (or a new channel
+        among them) again soon."""
+        with self._lock:
+            now = time.time()
+            for p in items:
+                self.seen.setdefault(p["id"], now)
+                if p.get("new_channel"):
+                    self.seen_channels.setdefault(p["channel_id"], now)
+            self._save()
+
     def hide(self, vid: str, cid: str = "", channel: str = ""):
         with self._lock:
             if vid and vid not in self.hidden:
@@ -562,3 +576,67 @@ class Picks:
     def channel_ids(self) -> set[str]:
         return {p["channel_id"] for lst in self.moods.values() for p in lst}
 
+
+
+# ------------------------------------------------------------------ More like this (on a video's page)
+
+MORE_MAX = 8  # videos shown under More like this
+MORE_FOLLOWED = 2  # at most this many from channels you already follow, so most are new channels
+MORE_CHECKS = 14  # related videos whose category is checked (for politics), at most
+MORE_CACHE_SECONDS = 6 * 3600
+_more_cache: dict[str, tuple[float, list[dict]]] = {}  # video id -> (when, related videos)
+_category_cache: dict[str, str] = {}  # video id -> YouTube category ("" = couldn't be read)
+_more_lock = threading.Lock()
+
+
+def _related_cached(vid: str) -> list[dict]:
+    with _more_lock:
+        hit = _more_cache.get(vid)
+    if hit and time.time() - hit[0] < MORE_CACHE_SECONDS:
+        return hit[1]
+    related = fetch_related(vid)
+    with _more_lock:
+        if len(_more_cache) > 200:
+            _more_cache.clear()
+        _more_cache[vid] = (time.time(), related)
+    return related
+
+
+def _category_cached(vid: str) -> str:
+    if vid in _category_cache:
+        return _category_cache[vid]
+    try:
+        cat = fetch_category(vid)
+    except Exception as e:  # noqa: BLE001 - can't check it: it's left out to be safe
+        log.info("category of %s failed: %s", vid, e)
+        return ""
+    if len(_category_cache) > 3000:
+        _category_cache.clear()
+    _category_cache[vid] = cat
+    return cat
+
+
+def more_like(vid: str, exclude: set, subscribed: set, never: set) -> list[dict]:
+    """Videos like this one, read from YouTube now (only when you tap More like this).
+
+    Leaves out anything in exclude (feed, Snatched, history, "Not for me"), channels you said
+    "Never suggest", and politics or news. Mostly from channels you don't follow: at most
+    MORE_FOLLOWED from your own channels, after the new ones."""
+    related = _related_cached(vid)
+    new, followed, chans = [], [], set()
+    for v in related:
+        if v["id"] in exclude or v["channel_id"] in never or v["channel_id"] in chans or looks_political(v):
+            continue
+        chans.add(v["channel_id"])  # one video per channel
+        (followed if v["channel_id"] in subscribed else new).append(v)
+    cands = new[:MORE_CHECKS - MORE_FOLLOWED] + followed[:MORE_FOLLOWED]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        cats = list(pool.map(lambda v: _category_cached(v["id"]), cands))
+    ok = [v for v, cat in zip(cands, cats) if cat and cat not in BLOCKED_CATEGORIES]  # unreadable: left out to be safe
+    out_new = [v for v in ok if v["channel_id"] not in subscribed]
+    out_old = [v for v in ok if v["channel_id"] in subscribed]
+    n_old = min(len(out_old), 1 if len(out_new) >= MORE_MAX - 1 else MORE_FOLLOWED)
+    picked = out_new[:MORE_MAX - n_old] + out_old[:n_old]
+    return [{"id": v["id"], "title": v["title"][:300], "channel": v.get("channel", "")[:200], "channel_id": v["channel_id"],
+             "duration": v.get("duration", ""), "meta": " · ".join(x for x in (v.get("views", ""), v.get("ago", "")) if x),
+             "new_channel": v["channel_id"] not in subscribed} for v in picked]

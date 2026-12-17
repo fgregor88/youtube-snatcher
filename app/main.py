@@ -4136,6 +4136,35 @@ async def picks_add_channel(request: Request):
     return {"ok": True}
 
 
+@app.get("/api/more-like/{video_id}", response_class=HTMLResponse)
+async def more_like_this(request: Request, video_id: str, mood: str = ""):
+    """More like this on a video's page: similar videos, read from YouTube only when you tap it.
+    Same rules as the picks: nothing from your feed, Snatched or history, mostly new channels,
+    never politics or news."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not re.fullmatch(r"[0-9A-Za-z_-]{11}", video_id):
+        return JSONResponse({"error": "bad video id"}, status_code=400)
+    subscribed = {c["id"] for c in channel_store.all()}
+    exclude = {v["id"] for vids in _feed["per_channel"].values() for v in vids}
+    exclude |= {j["video_id"] for j in [*download_manager.deleted, *download_manager.list()]}
+    exclude |= {r["vid"] for r in history.videos} | set(usage.ratings) | set(picks.hidden) | {video_id}
+    error = False
+    try:
+        found = await asyncio.to_thread(picks_mod.more_like, video_id, exclude, subscribed, set(picks.never))
+    except Exception as e:  # noqa: BLE001 - YouTube couldn't be reached
+        log.info("more like %s failed: %s", video_id, e)
+        found, error = [], True
+    if found:
+        await asyncio.to_thread(picks.remember, found)
+        channel_meta.want({p["channel_id"] for p in found})
+    items = [_pick_view(p, subscribed) for p in found]
+    return templates.TemplateResponse(request, "_more_like.html", {
+        "picks": items, "new_count": sum(1 for p in items if p["new_channel"]), "error": error,
+        "mood": mood if mood in PICK_MOODS else "", "dl_status": download_manager.status_by_video(),
+    })
+
+
 @app.post("/api/picks/hide")
 async def picks_hide(request: Request):
     """Not for me: {vid}, or {vid, cid, name, never: true} to never suggest that channel again.

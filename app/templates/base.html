@@ -212,7 +212,7 @@
       // A feed video opened on youtube.com: the time spent there can't be seen, so count the visit.
       function openedOnYouTube(e) {
         const a = e.target.closest && e.target.closest('a[href]');
-        if (!a || a.closest('.watch')) return;  // the YouTube button under a downloaded video doesn't count
+        if (!a || (a.closest('.watch') && !a.closest('.more-like'))) return;  // the YouTube button under a downloaded video doesn't count
         const m = a.href.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})/);
         if (!m) return;
         const card = a.closest('[data-id], .hist-row');

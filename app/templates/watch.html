@@ -65,6 +65,7 @@
     </button>
     <a class="btn" href="/media/{{ job.id }}?save=1"><svg><use href="#i-save"/></svg>Save to device</a>
     <a class="btn" href="https://www.youtube.com/watch?v={{ job.video_id }}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
+    <button type="button" class="btn" id="more-like-btn" aria-expanded="false" aria-controls="more-like">💡 More like this</button>
     <form method="post" action="/downloads/{{ job.id }}/delete" onsubmit="return confirm('Delete this video from the NAS?')" style="margin:0"><button class="btn-danger"><svg><use href="#i-trash"/></svg>Delete</button></form>
   </div>
   <div class="chips filed-in" id="filed-in" {% if not (job.kept and filed) %}hidden{% endif %}>{% for f in filed %}<a class="chip filed-tag" href="/library?cat={{ f.id }}"><svg><use href="#i-folder"/></svg>{{ trail(f.crumbs) }}</a>{% endfor %}</div>
@@ -101,6 +102,7 @@
   </section>
   <p class="muted small pl-next-note">Nothing plays by itself. You choose when to start the next part.</p>
   {% endif %}
+  <section class="card more-like" id="more-like" data-vid="{{ job.video_id }}" data-mood="{{ video_type.type.id }}" hidden></section>
   {% if description.strip() %}
   <div class="description" id="description">
     <div class="description-text" id="description-text">{{ description.strip()|description_html }}</div>
@@ -114,6 +116,93 @@
 
 {% block scripts %}
 {% include "_keep_sheet.html" %}
+<script>
+// More like this: similar videos are only asked for when you tap the button, never before.
+(function () {
+  const btn = document.getElementById('more-like-btn'), box = document.getElementById('more-like');
+  if (!btn || !box) return;
+  const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+  let loaded = false;
+  const close = () => { box.hidden = true; btn.setAttribute('aria-expanded', 'false'); btn.hidden = false; };
+
+  btn.addEventListener('click', async () => {
+    box.hidden = false; btn.hidden = true; btn.setAttribute('aria-expanded', 'true');
+    box.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    if (loaded) return;
+    box.innerHTML = '<div class="more-like-loading"><span class="spinner"></span>Looking for similar videos…</div>';
+    try {
+      const r = await fetch(`/api/more-like/${box.dataset.vid}?mood=${encodeURIComponent(box.dataset.mood || '')}`, {cache: 'no-store'});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      box.innerHTML = await r.text();
+      loaded = true;
+    } catch {
+      box.innerHTML = '<div class="more-like-head"><div><h2>More like this</h2></div><button type="button" class="icon-btn" data-act="close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div><p class="muted more-like-empty">YouTube couldn’t be reached just now. Try again in a minute.</p>';
+    }
+  });
+
+  box.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'close') { close(); return; }
+    const card = b.closest('.pick');
+    if (!card) return;
+    const vid = card.dataset.id, cid = card.dataset.cid, name = card.dataset.name;
+    if (b.dataset.act === 'add') {
+      b.disabled = true;
+      const r = await post('/api/picks/channel', {cid, name, mood: card.dataset.mood}).catch(() => null);
+      if (!r || !r.ok) { b.disabled = false; toast('Couldn’t add the channel'); return; }
+      b.outerHTML = '<span class="sub-mark big"><svg><use href="#i-check"/></svg>In your feed</span>';
+      card.querySelector('.new-tag')?.remove();
+      toast(`${name} is in your feed now`);
+    } else if (b.dataset.act === 'hide') {
+      const r = await post('/api/picks/hide', {vid}).catch(() => null);
+      if (!r || !r.ok) { toast('Couldn’t hide it'); return; }
+      const isNew = !!card.querySelector('[data-act=add]');
+      const note = document.createElement('div');
+      note.className = 'pick-hidden';
+      note.innerHTML = `<p><b>Hidden.</b> It won't be suggested again.</p><div class="pick-actions">
+        <button type="button" data-note="undo">Undo</button>
+        ${isNew ? `<button type="button" data-note="never">Never suggest ${esc(name)}</button>` : ''}</div>`;
+      card.hidden = true;
+      card.after(note);
+      note.addEventListener('click', async ev => {
+        const x = ev.target.closest('button[data-note]');
+        if (!x) return;
+        if (x.dataset.note === 'undo') {
+          await post('/api/picks/hide', {vid, undo: true}).catch(() => null);
+          note.remove(); card.hidden = false;
+        } else {
+          x.disabled = true;
+          const r2 = await post('/api/picks/hide', {vid, cid, name, never: true}).catch(() => null);
+          if (!r2 || !r2.ok) { x.disabled = false; toast('Couldn’t save that'); return; }
+          note.querySelector('p').innerHTML = `<b>Got it.</b> Nothing from ${esc(name)} will be suggested.`;
+          x.remove();
+        }
+      });
+    }
+  });
+
+  // Snatch: download without leaving the video.
+  box.addEventListener('submit', async e => {
+    const f = e.target.closest('.dl-form');
+    if (!f) return;
+    e.preventDefault();
+    const b = f.querySelector('button');
+    b.disabled = true; b.innerHTML = '<span class="spinner"></span>Snatch';
+    try {
+      const r = await fetch('/download', {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const a = document.createElement('a');
+      a.className = 'btn'; a.href = '/downloading';
+      a.innerHTML = '<span class="spinner"></span>Downloading';
+      f.replaceWith(a); toast('Added to downloads'); window.watchDownloads?.();
+    } catch { b.disabled = false; b.innerHTML = '<svg><use href="#i-download"/></svg>Snatch'; toast('Couldn’t add the download'); }
+  });
+})();
+</script>
 <script>
 // Resume playback where you left off, on any device. The position is stored on the NAS:
 // saved every few seconds while playing, on pause, on seek and when you leave the page.
