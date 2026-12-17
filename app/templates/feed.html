@@ -5,7 +5,10 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{% if type_filter %}{{ type_filter.type.emoji }} {{ type_filter.type.name }}{% elif fav %}Favourites{% else %}Subscriptions{% endif %}</h1>
+    <div class="title-row">
+      <h1>{% if type_filter %}{{ type_filter.type.emoji }} {{ type_filter.type.name }}{% elif fav %}Favourites{% else %}Subscriptions{% endif %}</h1>
+      <button type="button" class="suggest-btn" id="suggest-open" aria-haspopup="dialog" title="Suggest videos from channels you don't follow yet">{% if picks_ready %}<span class="ready-dot" aria-label="Picks are ready"></span>{% endif %}💡 Suggest</button>
+    </div>
     <div class="sub muted">
       <span id="feed-status">{% if running %}Checking {{ done }} of {{ total }} channels…{% elif fetched_at %}{% if type_filter %}{{ type_filter.ids|length }} {{ type_filter.type.name }} channel{{ "s" if type_filter.ids|length != 1 }}{% elif fav %}{{ fav_count }} favourite channel{{ "s" if fav_count != 1 }} · Shorts included{% else %}{{ channel_count }} channels{% endif %} · updated {{ fetched_at }}{% endif %}</span>
     </div>
@@ -21,6 +24,8 @@
     </form>
   </div>
 </div>
+
+<dialog class="sheet picks-sheet" id="picks-dialog" aria-label="Suggest something"></dialog>
 
 <form class="search feed-search" role="search" id="feed-search" onsubmit="return false">
   <svg><use href="#i-search"/></svg>
@@ -63,6 +68,33 @@
 
 {% block scripts %}
 <script>
+// 💡 Suggest: choose a mood, then the Picks page shows a few videos made last night.
+(function () {
+  const open = document.getElementById('suggest-open'), dlg = document.getElementById('picks-dialog');
+  if (!open || !dlg) return;
+  open.addEventListener('click', async () => {
+    try {
+      const r = await fetch('/api/picks/sheet', {cache: 'no-store'});
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw 0;
+      dlg.innerHTML = await r.text();
+    } catch { toast('Couldn’t load the picks'); return; }
+    const show = dlg.querySelector('[data-act=go]');
+    let mood = '';
+    const opts = [...dlg.querySelectorAll('.mood-opt')];
+    opts.forEach(b => b.addEventListener('click', () => {
+      opts.forEach(o => o.setAttribute('aria-checked', o === b ? 'true' : 'false'));
+      mood = b.dataset.mood; show.disabled = false;
+      const n = b.querySelector('small').textContent.match(/^(\d+) pick/);
+      show.textContent = n ? `Show ${n[1]} pick${n[1] === '1' ? '' : 's'}` : 'Show picks';
+    }));
+    dlg.querySelector('[data-act=close]').addEventListener('click', () => dlg.close());
+    show.addEventListener('click', () => { const u = '/picks?mood=' + encodeURIComponent(mood); dlg.close(); window.go ? window.go(u) : (location.href = u); });
+    dlg.showModal();
+  });
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+})();
+
 // "You're all caught up": a line where the videos you already had a chance to see begin, i.e.
 // those published before your last visit (a visit ends after half an hour away from the feed).
 (function () {

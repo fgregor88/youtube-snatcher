@@ -1710,3 +1710,28 @@ body.vc-cinema .vc-cinema-exit { display: block; }
 .restoring { text-align: center; padding: 32px 20px; }
 .restoring-spin { width: 36px; height: 36px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent); animation: restore-spin 1s linear infinite; }
 @keyframes restore-spin { to { transform: rotate(360deg); } }
+/* ---------- picks for you (💡 Suggest) ---------- */
+.title-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.suggest-btn { min-height: 38px; padding: 0 14px; background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--border); gap: 6px; }
+.suggest-btn:hover { background: var(--bg); }
+.ready-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.mood-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+.picks-sheet button.mood-opt {
+  min-height: 74px; flex-direction: column; gap: 2px; padding: 10px; border-radius: 14px;
+  background: var(--surface); border: 1.5px solid var(--border); text-align: center;
+}
+.mood-opt b { font-size: 1.02rem; }
+.mood-opt small { color: var(--muted); font-weight: 500; font-size: .82rem; line-height: 1.25; }
+.mood-opt[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); }
+.mood-opt:disabled { opacity: .45; }
+.new-tag { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: rgba(47,125,225,.13); color: #2f7de1; font-size: .72rem; font-weight: 700; vertical-align: 1px; }
+.pick-why { margin: 6px 0 0; font-size: .85rem; color: var(--muted); line-height: 1.35; }
+.pick-why b { color: var(--text); font-weight: 600; }
+.pick-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.pick-actions button { min-height: 36px; padding: 0 14px; font-size: .85rem; }
+.pick-actions svg { width: 16px; height: 16px; }
+.sub-mark.big { margin: 0; padding: 4px 10px; font-size: .82rem; }
+.pick-hidden { display: flex; flex-direction: column; justify-content: center; padding: 18px; border-radius: var(--radius); background: var(--surface-2); color: var(--muted); font-size: .9rem; }
+.pick-hidden p { margin: 0; }
+.picks-grid + .feed-end { margin-top: 24px; text-align: center; }
+.pick-hidden .pick-actions button { background: var(--surface); }

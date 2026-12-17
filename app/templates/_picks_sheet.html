@@ -1,0 +1,24 @@
+<h3>💡 Suggest something</h3>
+{% if running and not made %}
+<p class="muted">Your first picks are being made right now. This takes a few minutes. Try again soon.</p>
+{% elif not made %}
+<p class="muted">Picks are made at night. Mostly from channels you don't follow yet, never from your feed or Snatched.</p>
+{% else %}
+<p class="muted">Picks for each mood, {{ made }}. Mostly from channels you don't follow yet, never from your feed or Snatched.</p>
+{% endif %}
+<div class="mood-grid" role="radiogroup" aria-label="Mood">
+  {% for m in moods %}
+  <button type="button" class="mood-opt" role="radio" aria-checked="false" data-mood="{{ m.id }}" style="--opt-color: {{ m.color }}"{% if m.off %} disabled{% endif %}>
+    <b>{{ m.emoji }} {{ m.name }}</b>
+    <small>{% if m.off %}{{ m.off }}{% elif m.page %}{{ m.page }} pick{{ "s" if m.page != 1 }}{% else %}none yet{% endif %}</small>
+  </button>
+  {% endfor %}
+  <button type="button" class="mood-opt" role="radio" aria-checked="false" data-mood="surprise"{% if not surprise %} disabled{% endif %}>
+    <b>🎲 Surprise me</b>
+    <small>{% if surprise %}a mix of all{% else %}none yet{% endif %}</small>
+  </button>
+</div>
+<div class="sheet-actions">
+  <button type="button" class="btn-ghost" data-act="close">Not now</button>
+  <button type="button" class="btn-primary" data-act="go" disabled>Show picks</button>
+</div>
