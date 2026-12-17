@@ -1735,3 +1735,26 @@ body.vc-cinema .vc-cinema-exit { display: block; }
 .pick-hidden p { margin: 0; }
 .picks-grid + .feed-end { margin-top: 24px; text-align: center; }
 .pick-hidden .pick-actions button { background: var(--surface); }
+/* ---------- More like this (video page, only after a tap) ---------- */
+.more-like { padding: 16px; margin: 16px 0; background: var(--surface); border-radius: 16px; }
+.more-like-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.more-like-head h2 { font-size: 1.1rem; margin: 0 0 2px; }
+.more-like-list { display: flex; flex-direction: column; gap: 16px; }
+.more-like-row { display: grid; grid-template-columns: 220px 1fr; column-gap: 14px; align-items: start; }
+.more-like-row .thumb { grid-row: span 2; border-radius: 10px; }
+.more-like-row .card-text { min-width: 0; }
+.more-like-row .pick-actions { grid-column: 2; }
+.more-like .pick-actions .btn, .more-like .pick-actions form button { min-height: 36px; padding: 0 14px; font-size: .85rem; }
+.more-like .pick-actions .btn svg, .more-like .pick-actions form button svg { width: 16px; height: 16px; }
+.more-like .pick-hidden { padding: 14px; }
+.more-like-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 6px 0; }
+.more-like-empty { margin: 0; }
+@media (max-width: 720px) {
+  .more-like { padding: 14px; }
+  .more-like-row { grid-template-columns: 128px 1fr; column-gap: 12px; }
+  .more-like-row .thumb { grid-row: auto; }
+  .more-like-row .pick-actions { grid-column: 1 / -1; margin-top: 8px; }
+  .more-like .pick-actions { gap: 6px; flex-wrap: nowrap; }
+  .more-like .pick-actions .btn, .more-like .pick-actions button { padding: 0 10px; font-size: .8rem; gap: 4px; white-space: nowrap; }
+  .more-like .pick-actions svg { width: 14px; height: 14px; }
+}

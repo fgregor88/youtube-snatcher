@@ -1,0 +1,51 @@
+{# More like this: loaded into the video page only when you tap the button. #}
+<div class="more-like-head">
+  <div>
+    <h2>More like this</h2>
+    <div class="muted small">Only shown because you tapped it{% if picks %} · {% if new_count == picks|length %}all from new channels{% elif new_count == 1 %}1 new channel{% else %}{{ new_count }} new channels{% endif %}{% endif %}</div>
+  </div>
+  <button type="button" class="icon-btn" data-act="close" title="Close" aria-label="Close More like this"><svg><use href="#i-x"/></svg></button>
+</div>
+{% if picks %}
+<div class="more-like-list">
+  {% for p in picks %}
+  {% set st = dl_status.get(p.id) %}
+  <article class="pick more-like-row" data-id="{{ p.id }}" data-cid="{{ p.channel_id }}" data-name="{{ p.channel }}" data-mood="{{ mood }}">
+    <a href="{{ p.url }}" target="_blank" rel="noopener" class="thumb">
+      <img src="{{ p.thumbnail }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      {% if p.duration %}<span class="badge">{{ p.duration }}</span>{% endif %}
+    </a>
+    <div class="card-text">
+      <h3 class="card-title"><a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.title }}</a></h3>
+      <div class="card-meta">
+        <a href="{{ via('/channel/' ~ p.channel_id) }}">{{ p.channel }}</a>
+        {%- if p.subscribed %}<span class="sub-mark"><svg><use href="#i-check"/></svg>Subscribed</span>
+        {%- elif p.new_channel %}<span class="new-tag">New channel</span>{% endif %}<br>
+        {%- if p.subscribers and not p.subscribed %}{{ p.subscribers }} subscribers{% if p.meta %} · {% endif %}{% endif %}{{ p.meta }}
+      </div>
+    </div>
+    <div class="pick-actions">
+      {% if p.new_channel and not p.subscribed %}<button type="button" class="btn-primary" data-act="add"><svg><use href="#i-plus"/></svg>Add channel</button>{% endif %}
+      <button type="button" data-act="hide">Not for me</button>
+      {% if st == "done" %}
+        <a class="btn" href="/library"><svg><use href="#i-check"/></svg>Snatched</a>
+      {% elif st in ("queued", "downloading", "premiere") %}
+        <a class="btn" href="/downloading"><span class="spinner"></span>Downloading</a>
+      {% else %}
+      <form method="post" action="/download" class="dl-form" style="margin:0">
+        <input type="hidden" name="video_id" value="{{ p.id }}">
+        <input type="hidden" name="title" value="{{ p.title }}">
+        <input type="hidden" name="channel" value="{{ p.channel }}">
+        <input type="hidden" name="thumbnail" value="{{ p.thumbnail }}">
+        <button><svg><use href="#i-download"/></svg>Snatch</button>
+      </form>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% elif error %}
+<p class="muted more-like-empty">YouTube couldn't be reached just now. Try again in a minute.</p>
+{% else %}
+<p class="muted more-like-empty">Nothing new to show for this video. Everything similar is already in your feed, Snatched or history.</p>
+{% endif %}
