@@ -225,7 +225,7 @@
         {{ select("theme", s.theme, ["system", "light", "dark"], {"system": "Automatic", "light": "Light", "dark": "Dark"}) }}
       </div>
       <div class="setting">
-        <label class="label" for="timezone_name"><strong>Time zone</strong><span>Used for "Today" and "Yesterday" in the feed.</span></label>
+        <label class="label" for="timezone_name"><strong>Time zone</strong><span>Used for every time and date the app shows.</span></label>
         {{ select("timezone_name", s.timezone, choices.timezone) }}
       </div>
     </div>
