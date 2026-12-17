@@ -1758,3 +1758,15 @@ body.vc-cinema .vc-cinema-exit { display: block; }
   .more-like .pick-actions .btn, .more-like .pick-actions button { padding: 0 10px; font-size: .8rem; gap: 4px; white-space: nowrap; }
   .more-like .pick-actions svg { width: 14px; height: 14px; }
 }
+/* sealed weekly picks in the weekly review: says only that they're there, until you open them */
+.review-sealed { margin-top: 12px; padding: 16px; border-radius: 14px; border: 1.5px dashed var(--border); background: var(--surface-2);
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 16px; }
+.review-sealed-ico { font-size: 2.2rem; line-height: 1; }
+.review-sealed-text { display: flex; flex-direction: column; gap: 3px; }
+.review-sealed-text .muted { font-size: .9rem; }
+.review-sealed-btn { min-width: 160px; text-decoration: none; }
+.review-sealed.opened { border-style: solid; }
+@media (max-width: 600px) {
+  .review-sealed { grid-template-columns: auto 1fr; }
+  .review-sealed-btn { grid-column: 1 / -1; margin-top: 8px; min-height: 46px; }
+}

@@ -36,6 +36,21 @@
     <li><span class="review-ico">📺</span><span>Most watched</span><b>{% if r.top.real %}<a href="{{ via('/channel/' ~ r.top.cid) }}">{{ r.top.name }}</a>{% else %}{{ r.top.name }}{% endif %} · {{ r.top.secs|dur }}</b></li>
     {% endif %}
   </ul>
+  {% if r.weekly %}
+  <div class="review-sealed{% if r.weekly.opened %} opened{% endif %}">
+    <span class="review-sealed-ico" aria-hidden="true">{{ "📬" if r.weekly.opened else "✉️" }}</span>
+    <div class="review-sealed-text">
+      {% if r.weekly.opened %}
+      <strong>You opened this week's picks</strong>
+      <span class="muted">{{ r.weekly.count }} video{{ "s" if r.weekly.count != 1 }}. They stay here until next Monday.</span>
+      {% else %}
+      <strong>This week's picks are ready</strong>
+      <span class="muted">{{ r.weekly.count }} video{{ "s" if r.weekly.count != 1 }}{% if r.weekly.new_count %}{% if r.weekly.new_count == r.weekly.count %} from {{ r.weekly.new_channels }} channel{{ "s" if r.weekly.new_channels != 1 }} you don't follow yet{% else %}, {{ r.weekly.new_count }} from channels you don't follow yet{% endif %}{% endif %}, chosen from what you kept, finished and rated worth it. Sealed until you open them. Unopened picks go away next Monday.</span>
+      {% endif %}
+    </div>
+    <a class="{{ 'chip-btn btn' if r.weekly.opened else 'btn btn-primary' }} review-sealed-btn" href="/picks/week"{% if r.preview %} data-sealed-preview{% endif %}>{{ "See them again" if r.weekly.opened else "Open picks" }}</a>
+  </div>
+  {% endif %}
   <div class="review-next">
     {% if r.suggestion %}
     <p><strong>One thing for next week?</strong><span class="muted">{{ r.suggestion.why }}</span></p>
