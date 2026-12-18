@@ -1,0 +1,12 @@
+{#- Fans also like: related artists from YouTube Music, loaded into the artist page after it shows. -#}
+{% if fans %}
+<h2 class="section-title">Fans also like <span class="title-note">· from YouTube Music</span></h2>
+<div class="rec-row fans-row">
+  {% for f in fans %}
+  <a class="fan-tile" href="{{ via('/music/artist/' ~ f.id ~ '?name=' ~ f.name|urlencode) }}">
+    <div class="artist-avatar fan-avatar">{% if f.avatar %}<img src="{{ f.avatar }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}</div>
+    <span class="fan-name">{{ f.name }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
