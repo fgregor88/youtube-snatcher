@@ -61,6 +61,7 @@
     </aside>
 
     <section class="playlist-videos">
+      {% if album.playable %}{% include "_radio.html" %}{% endif %}
       <div class="playlist-videos-head"><h2 class="section-title">Songs</h2></div>
       {% if album.tracks %}
       <ol class="track-list">
@@ -75,6 +76,12 @@
       </ol>
       {% else %}
       <div class="empty"><svg><use href="#i-music"/></svg><h3>No songs</h3><p>None of this album's songs are available on YouTube here.</p></div>
+      {% endif %}
+      {% if album.playable %}
+      <div class="radio-next" id="radio-next" {% if not radio_on %}hidden{% endif %}>
+        <h2 class="section-title">Up next on Radio <span class="muted">· after the last song</span></h2>
+        <div id="radio-list"><div class="radio-wait muted small"><span class="spinner"></span>Finding similar songs on YouTube…</div></div>
+      </div>
       {% endif %}
     </section>
   </div>
@@ -174,6 +181,63 @@
     t.addEventListener('click', e => { if (!e.target.closest('.track-add')) go(); });
     t.addEventListener('keydown', e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } });
   });
+
+  // Radio after the album: similar songs from YouTube, shown under the songs and played after the last one.
+  const radioSwitch = document.getElementById('radio-on'), radioBox = document.getElementById('radio-next');
+  const radioList = document.getElementById('radio-list');
+  if (!radioSwitch || !radioBox) return;
+  const ids = {{ album.tracks|map(attribute="id")|list|tojson }};
+  const names = {{ album.tracks|map(attribute="title")|list|tojson }};
+  const seed = ids[ids.length - 1];
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+  let loaded = false;
+  function show(songs) {
+    if (!songs.length) {
+      radioList.innerHTML = '<div class="radio-wait muted small">YouTube didn’t give any similar songs right now, so the music stops after the album. Try again later.</div>';
+      return;
+    }
+    radioList.innerHTML = '<ol class="track-list radio-list">' + songs.map((s, n) => `
+      <li class="track playable radio-song" data-n="${n}" data-play-key="radio:${esc(s.id)}" tabindex="0" role="button" aria-label="Play ${esc(s.title)}">
+        <span class="track-no">📻</span>
+        <span class="track-title">${esc(s.title)}<span class="muted small">${esc(s.artist)}</span></span>
+        <span class="track-time muted">${esc(s.duration)}</span>
+        <button type="button" class="icon-btn track-add radio-keep" data-n="${n}" title="Keep this song in your music" aria-label="Keep ${esc(s.title)} in your music"><svg><use href="#i-plus"/></svg></button>
+      </li>`).join('') + '</ol>';
+    radioList.querySelectorAll('.radio-song').forEach(t => {
+      const go = () => player.playRadio(+t.dataset.n);
+      t.addEventListener('click', e => { if (!e.target.closest('.radio-keep')) go(); });
+      t.addEventListener('keydown', e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } });
+    });
+    radioList.querySelectorAll('.radio-keep').forEach(b => b.onclick = () => musicPlayer.keep(songs[+b.dataset.n], b));
+    musicPlayer.markNow?.();
+  }
+  async function load() {
+    if (loaded || !seed) return;
+    loaded = true;
+    try {
+      const q = new URLSearchParams({seed, skip: ids.join(','), titles: names.join('|')});
+      const r = await fetch('/api/music/radio?' + q);
+      if (r.status === 401) { location.href = '/login'; return; }
+      const d = await r.json();
+      player.setRadio(d.songs || []);
+      show(d.songs || []);
+    } catch {
+      loaded = false;
+      radioList.innerHTML = '<div class="radio-wait muted small">Couldn’t reach YouTube for similar songs. The music stops after the album.</div>';
+    }
+  }
+  radioSwitch.onchange = async () => {
+    const on = radioSwitch.checked;
+    radioBox.hidden = !on;
+    musicPlayer.radioOn(on);
+    if (on) load();
+    try {
+      await fetch('/api/music/radio/switch', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on})});
+      toast(on ? 'Radio on: similar songs play after an album' : 'Radio off: the music stops after an album');
+    } catch { toast('Couldn’t save the switch'); }
+  };
+  musicPlayer.radioOn(radioSwitch.checked);
+  if (radioSwitch.checked) load();
 })();
 </script>
 {% endif %}

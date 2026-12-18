@@ -1,0 +1,9 @@
+{#- Radio after the album: the switch at the top of an album you have (album.html).
+    The "Up next on Radio" list under the songs is filled in by the album page's script. -#}
+<div class="radio-card">
+  <div class="radio-card-text">
+    <b>📻 Radio after the album</b>
+    <span class="muted small">When the album ends, similar songs keep playing. They come from YouTube through your NAS and aren't kept unless you tap +.</span>
+  </div>
+  <label class="switch" title="Radio after the album"><input type="checkbox" id="radio-on" {% if radio_on %}checked{% endif %} aria-label="Radio after the album"><span></span></label>
+</div>

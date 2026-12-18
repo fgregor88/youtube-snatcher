@@ -21,7 +21,7 @@ from jinja2 import pass_context
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, music_recs as music_recs_mod, picks as picks_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, music_recs as music_recs_mod, picks as picks_mod, radio as radio_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -96,6 +96,7 @@ templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
 playlists = playlists_mod.Playlists(DATA_DIR)
 music = music_mod.Music(DATA_DIR, playlists)
+radio = radio_mod.Radio(DATA_DIR)  # Radio after the album: similar songs, fetched only to play
 music.may_auto = download_manager.auto_window_open  # new releases of bands you follow wait for the night window
 follows = follows_mod.Follows(DATA_DIR)
 backups = backup_mod.Backups(DATA_DIR, music.root, music.place, lambda: youtube.LOCAL_TZ, APP_VERSION)
@@ -1453,7 +1454,7 @@ async def music_album_page(request: Request, aid: str):
             error = "Couldn't reach YouTube for this album right now."
     return templates.TemplateResponse(request, "album.html", {
         "aid": aid, "album": album, "error": error, "place": _music_place(), "folder_ok": music.folder_ready(),
-        "mixes": music.mix_list()})
+        "mixes": music.mix_list(), "radio_on": music.radio_on()})
 
 
 @app.post("/api/music/album/{aid}/download")
@@ -1653,6 +1654,62 @@ async def music_cover(request: Request, pid: str):
     if url.startswith("https://"):
         return RedirectResponse(url, status_code=302)
     return JSONResponse({"error": "no cover"}, status_code=404)
+
+
+# ---------------------------------------------------------------- music: radio after the album
+
+
+@app.get("/api/music/radio")
+async def music_radio(request: Request, seed: str = "", skip: str = "", titles: str = ""):
+    """Similar songs to keep playing after an album ends (seed: the album's last song;
+    skip: the album's songs, comma-separated; titles: their names, separated by |)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not music_mod.VIDEO_ID_RE.fullmatch(seed):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    on = music.radio_on()
+    try:
+        songs = await asyncio.wait_for(asyncio.to_thread(
+            radio.up_next, seed, skip.split(",")[:200], titles.split("|")[:200]), PLAYLIST_TIMEOUT * 2)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"on": on, "songs": [], "error": "youtube"}, status_code=502)
+    return JSONResponse({"on": on, "songs": songs}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/music/radio/switch")
+async def music_radio_switch(request: Request):
+    """The album page's "Radio after the album" switch (one setting for all albums)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    await asyncio.to_thread(music.set_radio, bool(body.get("on")))
+    return {"on": music.radio_on()}
+
+
+@app.post("/api/music/radio/prefetch/{vid}")
+async def music_radio_prefetch(request: Request, vid: str):
+    """The music bar asks for the next radio song a little early, so it starts without a wait."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not music_mod.VIDEO_ID_RE.fullmatch(vid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    radio.prefetch(vid)
+    return {"ok": True}
+
+
+@app.get("/music/radio/file/{vid}")
+async def music_radio_file(request: Request, vid: str):
+    """A radio song's sound, fetched from YouTube by the NAS (not kept in your music)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not music_mod.VIDEO_ID_RE.fullmatch(vid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        path = await asyncio.wait_for(asyncio.to_thread(radio.file, vid), 200)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"error": "youtube"}, status_code=502)
+    return FileResponse(path, media_type="audio/webm" if path.suffix.lower() == ".webm" else "audio/mp4",
+                        headers={"Cache-Control": "private, max-age=3600"})
 
 
 def _music_tab() -> dict:
