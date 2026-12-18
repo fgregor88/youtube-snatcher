@@ -2,6 +2,42 @@
 {% if not music_ok %}<div class="notice error">The music folder can't be read or written right now. <a class="link" href="/settings#music">Check Settings › Music</a></div>{% endif %}
 {% if music_groups %}
 <p class="tab-hint muted">Saved in {{ music_where }}, in Artist › Album folders. Music is never cleaned up automatically. Listen in Audio Station, Plex or any music player. <a class="link" href="/settings#music">Settings</a></p>
+{% if music_recs %}
+<div id="music-recs">
+  <section class="music-recs">
+    <h2 class="section-title">For you <span class="title-note">· from what you play, changes every night</span></h2>
+    {% if music_recs.for_you %}
+    <div class="rec-row">
+      {% for a in music_recs.for_you %}
+      <a class="album-tile rec-tile" href="{{ via('/music/album/' ~ a.id) }}">
+        <div class="album-cover">{% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}</div>
+        <h3 class="card-title">{{ a.title }}</h3>
+        <div class="card-meta">{{ a.artist }}<br><span class="rec-why">For you · {{ a.why }}</span></div>
+      </a>
+      {% endfor %}
+    </div>
+    {% elif music_recs.running or not music_recs.made %}
+    <p class="muted small rec-empty">Getting your first suggestions from YouTube Music. They show here in a few minutes.</p>
+    {% else %}
+    <p class="muted small rec-empty">Nothing to suggest right now. YouTube Music didn't answer, or the bands it links to are already in your music. New ones come tonight.</p>
+    {% endif %}
+  </section>
+  {% if music_recs.new %}
+  <section class="music-recs">
+    <h2 class="section-title">New from artists you play <span class="title-note">· {{ music_recs.new|length }}</span></h2>
+    <div class="rec-row">
+      {% for a in music_recs.new %}
+      <a class="album-tile rec-tile" href="{{ via('/music/album/' ~ a.id) }}">
+        <div class="album-cover">{% if a.cover %}<img src="{{ a.cover }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<svg><use href="#i-music"/></svg>{% endif %}</div>
+        <h3 class="card-title">{{ a.title }}</h3>
+        <div class="card-meta">{{ a.artist }}<br><span class="rec-why">New{% if a.kind and a.kind != "Album" %} {{ "EP" if a.kind == "EP" else a.kind|lower }}{% endif %} · {{ a.when }}</span></div>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
 {% if music_mixes %}
 <section class="music-mixes" data-artist>
   <h2 class="section-title">Your playlists <span class="title-note">· {{ music_mixes|length }}</span></h2>
@@ -89,6 +125,8 @@
       any = any || shown > 0;
     });
     document.getElementById('music-none').hidden = any;
+    const recs = document.getElementById('music-recs');
+    if (recs) recs.hidden = want.length > 0;
   });
 })();
 </script>

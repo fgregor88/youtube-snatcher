@@ -3,6 +3,15 @@
 {% block title %}{{ artist.name if artist else "Artist" }} · YT Snatcher{% endblock %}
 
 {% block scripts %}
+<script>
+// Fans also like: related artists from YouTube Music, fetched after the page shows (the row stays away if it fails).
+(async function () {
+  try {
+    const r = await fetch('/api/music/fans/{{ cid }}');
+    if (r.ok) document.getElementById('fans-also-like').innerHTML = await r.text();
+  } catch {}
+})();
+</script>
 {% if artist %}
 <script>
 (function () {
@@ -66,5 +75,6 @@
   <div class="empty"><svg><use href="#i-music"/></svg><h3>No releases found</h3><p>YouTube lists no albums or singles for this artist.</p></div>
   {% endif %}
   {% endif %}
+  <div id="fans-also-like"></div>
 </div>
 {% endblock %}

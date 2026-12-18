@@ -21,7 +21,7 @@ from jinja2 import pass_context
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, picks as picks_mod, radio as radio_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, music_recs as music_recs_mod, picks as picks_mod, radio as radio_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -352,6 +352,7 @@ async def _start_refresher():
     _spawn(_follow_loop())
     _spawn(_auto_loop())
     _spawn(_picks_loop())
+    _spawn(_music_recs_loop())
     if not history.backfilled:
         jobs = {j["video_id"]: j for j in [*download_manager.deleted, *download_manager.list()]}
         await asyncio.to_thread(history.backfill, usage.days, jobs)
@@ -1497,6 +1498,20 @@ async def music_artist_page(request: Request, cid: str, name: str = ""):
         "following": cid in music.follows, "auto_on": settings["auto_enabled"], "window": _window_label()})
 
 
+@app.get("/api/music/fans/{cid}", response_class=HTMLResponse)
+async def music_fans_also_like(request: Request, cid: str):
+    """Fans also like (related artists on YouTube Music), loaded into an artist page after it shows."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not music_mod.CHANNEL_RE.fullmatch(cid):
+        return HTMLResponse("")
+    try:
+        fans = await asyncio.wait_for(asyncio.to_thread(music_recs.fans_also_like, cid), PLAYLIST_TIMEOUT)
+    except Exception:  # noqa: BLE001 - the row just stays away
+        fans = []
+    return templates.TemplateResponse(request, "_fans_also_like.html", {"fans": fans})
+
+
 @app.get("/music/file/{pid}/{pos}")
 async def music_file(request: Request, pid: str, pos: int):
     """One song of an album in your music, for the album player (streams, so seeking works)."""
@@ -1707,6 +1722,7 @@ def _music_tab() -> dict:
         "music_count": len(albums),
         "music_groups": sorted(groups.items(), key=lambda g: g[0].casefold()),
         "music_mixes": music.mix_list(),
+        "music_recs": music_recs.rows(music.have(), music_recs_mod.owned_artists(music)) if albums else None,
         "music_artists": len(groups),
         "music_ok": music.folder_ready(),
         "music_where": _music_place(),
@@ -4273,3 +4289,22 @@ async def picks_hide(request: Request):
     else:
         await asyncio.to_thread(picks.hide, vid, cid, str(body.get("name") or ""))
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ music recommendations
+# For you and New from artists you play (Snatched › Music) are made at night from the artists you
+# play; Fans also like is read when an artist page opens. Only YouTube Music is asked (music_recs.py).
+
+music_recs = music_recs_mod.MusicRecs(DATA_DIR / "music-recs.json", lambda: youtube.LOCAL_TZ)
+
+
+async def _music_recs_loop():
+    await asyncio.sleep(music_recs_mod.FIRST_WAIT)
+    while True:
+        try:
+            artists = await asyncio.to_thread(music_recs_mod.your_artists, music, history)
+            if music_recs.due(reminders._now(), len(artists)):
+                await asyncio.to_thread(music_recs.make, artists, music.have(), music._remember)
+        except Exception as e:  # noqa: BLE001 - try again next round
+            log.warning("music recs round failed: %s", e)
+        await asyncio.sleep(music_recs_mod.LOOP_SECONDS)
