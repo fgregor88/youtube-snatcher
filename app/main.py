@@ -4259,7 +4259,11 @@ async def more_like_this(request: Request, video_id: str, mood: str = ""):
     exclude |= {r["vid"] for r in history.videos} | set(usage.ratings) | set(picks.hidden) | {video_id}
     error = False
     try:
-        found = await asyncio.to_thread(picks_mod.more_like, video_id, exclude, subscribed, set(picks.never))
+        caught: dict = {}
+        found = await asyncio.to_thread(picks_mod.more_like, video_id, exclude, subscribed,
+                                        set(picks.never) | set(picks.political), caught)
+        if caught:
+            await asyncio.to_thread(picks.mark_political, caught)
     except Exception as e:  # noqa: BLE001 - YouTube couldn't be reached
         log.info("more like %s failed: %s", video_id, e)
         found, error = [], True

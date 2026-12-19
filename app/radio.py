@@ -55,7 +55,7 @@ def pick_songs(entries: list[dict], skip: set[str], skip_names: set[str]) -> lis
             continue
         raw_title = str(e.get("title") or "")
         channel = str(e.get("channel") or e.get("uploader") or "")
-        if not raw_title or picks.looks_political({"title": raw_title, "channel": channel}):
+        if not raw_title or picks.looks_political({"title": raw_title, "channel": channel}, music=True):
             continue
         if any(w in raw_title.casefold() for w in _NOT_SONGS):
             continue
