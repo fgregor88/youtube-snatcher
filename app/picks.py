@@ -16,8 +16,10 @@ Sealed weekly picks: once a week (Monday night) a separate short list of about 8
 the same way, from the most recent things you kept, finished or rated worth it. It stays sealed:
 the Monday weekly review card only says it's there, and the picks show only if you tap
 "Open picks". Unopened picks are replaced the next Monday and never shown.
-Never politics or news: a pick whose title or channel sounds like it is dropped, and every pick's
-YouTube category is checked before it's kept ("News & Politics" is dropped, with its channel).
+Never politics or news: a pick whose title or channel sounds like it (in English, Slovene,
+Croatian, Serbian, Bosnian or German), or whose channel is a news broadcaster, is dropped. Every
+pick's video page is read before it's kept: its YouTube category ("News & Politics"), tags and
+description. A channel caught once is never suggested again, in any of the picks.
 """
 
 import json
@@ -56,15 +58,60 @@ COOKIES = "SOCS=CAI; CONSENT=YES+cb"
 CHANNEL_RE = re.compile(r"UC[0-9A-Za-z_-]{22}")
 VIDEO_RE = re.compile(r"[0-9A-Za-z_-]{11}")
 DURATION_RE = re.compile(r"^\d{1,2}(:\d\d){1,2}$")
-# Never politics or news (Filip searches for news himself). A quick word check first, then
-# YouTube's own category label from the video's page.
+# Never politics or news (Filip searches for news himself). Several checks, any one is enough:
+# 1. words in the title or channel name (English, Slovene, Croatian, Serbian, Bosnian, German),
+# 2. news broadcasters by channel name (they post politics and news even outside "News & Politics"),
+# 3. YouTube's own category label from the video's page,
+# 4. the video's tags and the start of its description, from the same page.
+# A channel caught once is remembered and never suggested again (Picks.political).
 BLOCKED_CATEGORIES = {"News & Politics"}
-POLITICS_RE = re.compile(
-    r"\b(news|politic\w*|election\w*|elect|vote|voters?|voting|president\w*|prime minister|parliament\w*|congress\w*|"
-    r"senat\w*|government|minister|campaign|democrat\w*|republican\w*|liberal|conservative|left[- ]wing|right[- ]wing|"
-    r"trump|biden|harris|putin|zelensk\w*|netanyahu|white house|kremlin|brexit|nato|geopolitic\w*|propaganda|"
-    r"protest\w*|war in|breaking|headlines|debate)\b", re.I)
+_POLITICS_WORDS = (
+    # English
+    r"news|newsroom|politic\w*|election\w*|elect|vote|voters?|voting|president\w*|prime minister|parliament\w*|"
+    r"congress\w*|senat\w*|government\w*|minister\w*|ministry|campaign|democrat\w*|republican\w*|liberal|conservative|"
+    r"left[- ]wing|right[- ]wing|geopolitic\w*|protest\w*|war in|breaking news|headlines?|"
+    r"debate\w*|white house|kremlin|brexit|nato|sanction\w*|tariff\w*|hamas|hezbollah|"
+    r"trump|biden|putin|zelensk\w*|netanyahu|macron|erdogan|orban|xi jinping|starmer|scholz|merz|"
+    # Slovene / Croatian / Serbian / Bosnian (Latin and Cyrillic)
+    r"vijesti|vesti|вести|vijest|poročil\w*|porocil\w*|tv dnevnik|dnevnik hrt|dnevnik nove tv|odmevi|informativn\w*|24ur|24 ur|"
+    r"politik\w*|politič\w*|politick\w*|политик\w*|vlad[aeiu]|vladom|влад[аеиу]|"
+    r"volitv\w*|voliln\w*|izbori|izborima|izborn\w*|избори\w*|"
+    r"parlament\w*|hrvatski sabor|saboru|sabora|skupščin\w*|skupštin\w*|скупштин\w*|državn\w* zbor|poslan(?:ec|ci|cev|ka|ke|sk)\w*|zastupni\w*|"
+    r"ministr\w*|ministar\w*|министар\w*|predsedn\w*|predsjedn\w*|председни\w*|premierk\w*|premijer\w*|"
+    r"strank\w*|soočenj\w*|soocenj\w*|sučeljavanj\w*|sucelj\w*|debat\w*|stanje nacije|"
+    r"janša|jansa|plenković|plenkovic|vučić|vucic|"
+    r"milanović|milanovic|pahor|musar|dodik|"
+    # German
+    r"nachrichten|tagesschau|regierung|bundestag|bundesregierung|wahlkampf|wahlen|kanzler\w*"
+)
+POLITICS_RE = re.compile(rf"(?<!\w)({_POLITICS_WORDS})(?!\w)", re.I)
+# World affairs: wars, countries at war, the economy doom kind. Checked for videos only, not for
+# music, where they are band or song names ("Russian Circles", "Propaganda", "World War").
+WORLD_RE = re.compile(
+    r"(?<!\w)(propaganda|world war|warfare|military|missile\w*|troops|world order|post-1945|stock market crash|"
+    r"recession|economic collapse|dictator\w*|regime|russia\w*|ukrain\w*|gaza|israel\w*|palestin\w*|"
+    r"rusij\w*|ukrajin\w*|izrael\w*|vojsk\w*)(?!\w)", re.I)
+# Channels that are news broadcasters, news sites or politics commentators (matched on the channel name).
+NEWS_CHANNEL_RE = re.compile(
+    r"(?<!\w)(nova s|n1|n1 info|rtl|pop tv|popoln\w*|24ur\w*|rtv\w*|hrt|rts|nova tv|nova24\w*|planet tv|"
+    r"kurir|blic|index\.hr|jutarnji|večernji|vecernji|24sata|siol|bbc news|cnn|fox news|al jazeera|aljazeera|euronews|"
+    r"sky news|dw news|msnbc|cnbc|bloomberg\w*|reuters|associated press|nbc news|abc news|cbs news|guardian news|"
+    r"france 24|tvn24|zdf|welt nachrichten|n-tv|times radio|gb news|lbc|newsmax|the young turks|"
+    r"democracy now|glenn diesen|judging freedom|redacted|breaking points)(?!\w)", re.I)
+# For tags and descriptions only clear words (no "vote", "campaign" and such, which can turn up in
+# guitar lessons too: "vote for the next song"). Slovene "novice" (news) is left out everywhere:
+# in English it means a beginner ("riffs for novice players").
+_STRONG_WORDS = (
+    r"news|politic\w*|election\w*|parliament\w*|geopolitic\w*|white house|kremlin|"
+    r"trump|biden|putin|zelensk\w*|netanyahu|russia|ukraine|gaza|israel|palestin\w*|nato|"
+    r"vijesti|vesti|вести|poročila|24ur|politik\w*|politič\w*|politick\w*|политик\w*|"
+    r"volitve|izbori|parlament\w*|skupščin\w*|skupštin\w*|predsednik|predsjednik|premijer|"
+    r"vlada|ukrajina|rusija|nachrichten|regierung"
+)
+STRONG_RE = re.compile(rf"(?<!\w)({_STRONG_WORDS})(?!\w)", re.I)
 _CATEGORY_RE = re.compile(r'"category":"((?:[^"\\]|\\.)*)"')
+_KEYWORDS_RE = re.compile(r'"keywords":\[((?:"(?:[^"\\]|\\.)*",?)*)\]')
+_DESCRIPTION_RE = re.compile(r'"shortDescription":"((?:[^"\\]|\\.)*)"')
 
 
 # ------------------------------------------------------------------ reading YouTube pages
@@ -191,23 +238,53 @@ def featured_from_html(html: str, own: str) -> list[dict]:
     return out
 
 
-def looks_political(v: dict) -> bool:
-    return bool(POLITICS_RE.search(f"{v.get('title', '')} {v.get('channel', '')}"))
+def looks_political(v: dict, music: bool = False) -> bool:
+    """Title or channel name sounds like politics or news, or the channel is a news broadcaster.
+    music=True skips the world-affairs words, which are often band or song names."""
+    channel = v.get("channel", "") or ""
+    text = f"{v.get('title', '')} {channel}"
+    if POLITICS_RE.search(text) or (channel and NEWS_CHANNEL_RE.search(channel)):
+        return True
+    return not music and bool(WORLD_RE.search(text))
+
+
+def _unescape(s: str) -> str:
+    try:
+        return json.loads(f'"{s}"')
+    except ValueError:
+        return s
 
 
 def category_from_html(html: str) -> str:
     """YouTube's category label for the video ("Education", "News & Politics", ...)."""
     m = _CATEGORY_RE.search(html)
-    if not m:
-        return ""
-    try:
-        return json.loads(f'"{m.group(1)}"')
-    except ValueError:
-        return m.group(1)
+    return _unescape(m.group(1)) if m else ""
+
+
+def info_from_html(html: str) -> dict:
+    """What a watch page says about the video: its category (every label found on the page, so a
+    blocked one is never missed), its tags and the start of its description."""
+    cats = [_unescape(c) for c in _CATEGORY_RE.findall(html)]
+    km = _KEYWORDS_RE.search(html)
+    tags = [_unescape(t) for t in re.findall(r'"((?:[^"\\]|\\.)*)"', km.group(1))] if km else []
+    dm = _DESCRIPTION_RE.search(html)
+    return {"category": cats[0] if cats else "", "categories": cats, "tags": tags,
+            "description": _unescape(dm.group(1))[:600] if dm else ""}
+
+
+def info_blocked(info: dict) -> bool:
+    """True when the page shows politics or news: its category, its tags or its description."""
+    if any(c in BLOCKED_CATEGORIES for c in info.get("categories") or [info.get("category", "")]):
+        return True
+    return bool(STRONG_RE.search(" | ".join(info.get("tags") or [])) or STRONG_RE.search(info.get("description", "")))
+
+
+def fetch_info(vid: str) -> dict:
+    return info_from_html(_get(f"https://www.youtube.com/watch?v={vid}"))
 
 
 def fetch_category(vid: str) -> str:
-    return category_from_html(_get(f"https://www.youtube.com/watch?v={vid}"))
+    return fetch_info(vid)["category"]
 
 
 def fetch_related(vid: str) -> list[dict]:
@@ -284,6 +361,8 @@ class Picks:
         self.seen_channels: dict[str, float] = data.get("seen_channels") or {}  # new channel id -> when shown
         self.hidden: list[str] = data.get("hidden") or []  # "Not for me" videos
         self.never: dict[str, str] = data.get("never") or {}  # channel id -> name: never suggest
+        # channel id -> name: caught posting politics or news once, so never suggested again
+        self.political: dict[str, str] = data.get("political") or {}
         self.last_error: str = data.get("last_error") or ""
         # Sealed weekly picks: {"week": Monday "YYYY-MM-DD", "made_at", "picks": [...], "opened_at": 0}
         self.weekly: dict = data.get("weekly") or {}
@@ -296,7 +375,8 @@ class Picks:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"made_at": self.made_at, "moods": self.moods, "shown": self.shown, "seen": self.seen,
                                    "seen_channels": self.seen_channels, "hidden": self.hidden, "never": self.never,
-                                   "last_error": self.last_error, "weekly": self.weekly}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                                   "last_error": self.last_error, "weekly": self.weekly,
+                                   "political": self.political}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         tmp.replace(self.path)
 
     def _today(self) -> str:
@@ -338,7 +418,8 @@ class Picks:
         if not self.weekly or self.weekly.get("week") != self._monday():
             return []
         return [p for p in self.weekly.get("picks") or []
-                if p["id"] not in hidden and p["channel_id"] not in self.never and not looks_political(p)]
+                if p["id"] not in hidden and p["channel_id"] not in self.never
+                and p["channel_id"] not in self.political and not looks_political(p)]
 
     def open_weekly(self) -> list[dict]:
         """Unseal this week's picks: from now on they count as shown."""
@@ -364,7 +445,8 @@ class Picks:
     def available(self, mood: str) -> list[dict]:
         hidden = set(self.hidden)
         return [p for p in self.moods.get(mood) or []
-                if p["id"] not in hidden and p["channel_id"] not in self.never and not looks_political(p)]
+                if p["id"] not in hidden and p["channel_id"] not in self.never
+                and p["channel_id"] not in self.political and not looks_political(p)]
 
     def shown_today(self, mood: str) -> int:
         return int(self.shown.get(mood, 0)) if self.shown.get("day") == self._today() else 0
@@ -415,6 +497,16 @@ class Picks:
             if cid:
                 self.never[cid] = channel[:200] or cid
             self._save()
+
+    def mark_political(self, channels: dict[str, str]):
+        """Remember channels caught posting politics or news: {channel id: name}. Never suggested again."""
+        new = {c: (n or c)[:200] for c, n in channels.items() if c and c not in self.political}
+        if not new:
+            return
+        with self._lock:
+            self.political.update(new)
+            self._save()
+        log.info("picks: never suggesting %d more news/politics channel(s): %s", len(new), ", ".join(new.values()))
 
     def unhide(self, vid: str, cid: str = ""):
         with self._lock:
@@ -522,13 +614,13 @@ class Picks:
         names: dict = ctx.get("names") or {}
         hidden = set(self.hidden)
         exclude = set(ctx["exclude"]) | set(self.seen) | hidden | skip_vids
-        rested = set(self.seen_channels) | set(self.never) | skip_chans
+        rested = set(self.seen_channels) | set(self.never) | set(self.political) | skip_chans
         used_vids: set = set()
         used_chans: set = set()  # one pick per channel across all moods tonight
         result: dict[str, list[dict]] = {}
         moods = ctx["moods"]
 
-        political: set = set()  # channels dropped tonight for politics or news
+        political: dict[str, str] = {}  # channel id -> name: dropped tonight for politics or news
         checks = [0]
 
         def fresh(v: dict) -> bool:
@@ -539,20 +631,21 @@ class Picks:
             if not fresh(v):
                 return False
             if looks_political(v):
-                political.add(v["channel_id"])
+                political[v["channel_id"]] = v.get("channel", "")
                 return False
             if checks[0] >= MAX_CATEGORY_CHECKS:
                 return False
             checks[0] += 1
             try:
-                cat = fetch_category(v["id"])
+                info = fetch_info(v["id"])
             except Exception as e:  # noqa: BLE001 - can't check it: leave it out to be safe
                 log.info("category of %s failed: %s", v["id"], e)
                 return False
             finally:
                 time.sleep(PAUSE)
-            if cat in BLOCKED_CATEGORIES:
-                political.add(v["channel_id"])
+            if not info["category"] or info_blocked(info):  # unreadable page: left out to be safe
+                if info["category"]:
+                    political[v["channel_id"]] = v.get("channel", "")
                 return False
             return True
 
@@ -679,6 +772,7 @@ class Picks:
             log.info("picks for %s: %d (%d from new channels)", mood, len(result[mood]),
                      sum(1 for p in result[mood] if p["new_channel"]))
 
+        self.mark_political(political)
         return result
 
     def channel_ids(self) -> set[str]:
@@ -693,7 +787,7 @@ MORE_FOLLOWED = 2  # at most this many from channels you already follow, so most
 MORE_CHECKS = 14  # related videos whose category is checked (for politics), at most
 MORE_CACHE_SECONDS = 6 * 3600
 _more_cache: dict[str, tuple[float, list[dict]]] = {}  # video id -> (when, related videos)
-_category_cache: dict[str, str] = {}  # video id -> YouTube category ("" = couldn't be read)
+_info_cache: dict[str, dict] = {}  # video id -> what its page says (category, tags, description)
 _more_lock = threading.Lock()
 
 
@@ -710,37 +804,50 @@ def _related_cached(vid: str) -> list[dict]:
     return related
 
 
-def _category_cached(vid: str) -> str:
-    if vid in _category_cache:
-        return _category_cache[vid]
+def _info_cached(vid: str) -> dict:
+    """The video page's category, tags and description; {} when it couldn't be read."""
+    if vid in _info_cache:
+        return _info_cache[vid]
     try:
-        cat = fetch_category(vid)
+        info = fetch_info(vid)
     except Exception as e:  # noqa: BLE001 - can't check it: it's left out to be safe
         log.info("category of %s failed: %s", vid, e)
-        return ""
-    if len(_category_cache) > 3000:
-        _category_cache.clear()
-    _category_cache[vid] = cat
-    return cat
+        return {}
+    if len(_info_cache) > 3000:
+        _info_cache.clear()
+    _info_cache[vid] = info
+    return info
 
 
-def more_like(vid: str, exclude: set, subscribed: set, never: set) -> list[dict]:
+def more_like(vid: str, exclude: set, subscribed: set, never: set, caught: dict | None = None) -> list[dict]:
     """Videos like this one, read from YouTube now (only when you tap More like this).
 
     Leaves out anything in exclude (feed, Snatched, history, "Not for me"), channels you said
     "Never suggest", and politics or news. Mostly from channels you don't follow: at most
-    MORE_FOLLOWED from your own channels, after the new ones."""
+    MORE_FOLLOWED from your own channels, after the new ones. Channels caught posting politics
+    or news are added to caught ({channel id: name}), so they can be left out for good."""
+    caught = {} if caught is None else caught
     related = _related_cached(vid)
     new, followed, chans = [], [], set()
     for v in related:
-        if v["id"] in exclude or v["channel_id"] in never or v["channel_id"] in chans or looks_political(v):
+        if v["id"] in exclude or v["channel_id"] in never or v["channel_id"] in chans:
+            continue
+        if looks_political(v):
+            caught[v["channel_id"]] = v.get("channel", "")
             continue
         chans.add(v["channel_id"])  # one video per channel
         (followed if v["channel_id"] in subscribed else new).append(v)
     cands = new[:MORE_CHECKS - MORE_FOLLOWED] + followed[:MORE_FOLLOWED]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        cats = list(pool.map(lambda v: _category_cached(v["id"]), cands))
-    ok = [v for v, cat in zip(cands, cats) if cat and cat not in BLOCKED_CATEGORIES]  # unreadable: left out to be safe
+        infos = list(pool.map(lambda v: _info_cached(v["id"]), cands))
+    ok = []
+    for v, info in zip(cands, infos):
+        if not info.get("category"):  # unreadable: left out to be safe
+            continue
+        if info_blocked(info):
+            caught[v["channel_id"]] = v.get("channel", "")
+            continue
+        ok.append(v)
     out_new = [v for v in ok if v["channel_id"] not in subscribed]
     out_old = [v for v in ok if v["channel_id"] in subscribed]
     n_old = min(len(out_old), 1 if len(out_new) >= MORE_MAX - 1 else MORE_FOLLOWED)

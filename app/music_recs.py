@@ -148,11 +148,11 @@ def fetch_artist(cid: str) -> dict:
 
 
 def _clean_related(rel: list[dict]) -> list[dict]:
-    return [r for r in rel if r.get("name") and not looks_political({"title": r["name"]})]
+    return [r for r in rel if r.get("name") and not looks_political({"title": r["name"]}, music=True)]
 
 
 def _clean_album(a: dict) -> bool:
-    return not looks_political({"title": a.get("title", ""), "channel": a.get("artist", "")})
+    return not looks_political({"title": a.get("title", ""), "channel": a.get("artist", "")}, music=True)
 
 
 # ------------------------------------------------------------------ the store
