@@ -4098,6 +4098,10 @@ async def _make_weekly_picks():
 
 async def _picks_loop():
     await asyncio.sleep(PICKS_FIRST_WAIT)
+    try:
+        await asyncio.to_thread(picks.recheck_saved)  # once, after the politics rules got stricter
+    except Exception as e:  # noqa: BLE001
+        log.warning("picks recheck failed: %s", e)
     while True:
         try:
             if channel_store.all() and _feed["loaded_at"] and picks.due(reminders._now()):
@@ -4261,7 +4265,7 @@ async def more_like_this(request: Request, video_id: str, mood: str = ""):
     try:
         caught: dict = {}
         found = await asyncio.to_thread(picks_mod.more_like, video_id, exclude, subscribed,
-                                        set(picks.never) | set(picks.political), caught)
+                                        set(picks.never) | set(picks.political), caught, picks.channel_ok)
         if caught:
             await asyncio.to_thread(picks.mark_political, caught)
     except Exception as e:  # noqa: BLE001 - YouTube couldn't be reached
