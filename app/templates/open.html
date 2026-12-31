@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% set section = "library" %}
+{% block title %}Opening video · YT Snatcher{% endblock %}
+{% block body_class %}watching{% endblock %}
+{% block content %}
+<div class="watch">
+  <a class="back" href="/library"><svg><use href="#i-back"/></svg>Snatched</a>
+  <div class="player open-wait">
+    <img src="https://i.ytimg.com/vi/{{ vid }}/hqdefault.jpg" alt="" referrerpolicy="no-referrer">
+    <div class="open-cover" role="status">
+      <b id="open-head">Asking YouTube…</b>
+      <div class="bar" id="open-bar"><div style="width: 0%"></div></div>
+      <span id="open-sub">Opens here as soon as it’s ready{% if start %}, at {{ start_text }}{% endif %}</span>
+    </div>
+  </div>
+  <h1 id="open-title">{{ job.title if job and job.title != vid else "Your video" }}</h1>
+  <div class="muted" id="open-channel">{{ job.channel if job }}</div>
+  <div class="actions">
+    <button type="button" class="btn-keep" id="keep-btn" hidden><svg><use href="#i-star"/></svg><span>Keepers</span></button>
+    <button type="button" class="btn-primary" id="open-retry" hidden><svg><use href="#i-refresh"/></svg>Try again</button>
+    <a class="btn" href="https://www.youtube.com/watch?v={{ vid }}{% if start %}&amp;t={{ start }}s{% endif %}" target="_blank" rel="noopener"><svg><use href="#i-external"/></svg>YouTube</a>
+    <form method="post" id="open-cancel" style="margin:0" hidden><input type="hidden" name="back" value="/downloading"><button class="btn-danger"><svg><use href="#i-x"/></svg>Cancel</button></form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% include "_keep_sheet.html" %}
+<script>
+// A video opened from a link: ask for the download, show how far it is, then go to the player.
+(function () {
+  const $ = id => document.getElementById(id);
+  const api = '/api/open/{{ vid }}', start = {{ start|tojson }}, sub = $('open-sub').textContent;
+  let job = null, timer, misses = 0;
+
+  function say(head, text, pct) {
+    $('open-head').textContent = head;
+    $('open-sub').textContent = text;
+    $('open-bar').hidden = pct == null;
+    if (pct != null) $('open-bar').firstElementChild.style.width = pct + '%';
+  }
+  function show(j) {
+    job = j;
+    if (j.named) { $('open-title').textContent = j.title; document.title = j.title + ' · YT Snatcher'; }
+    $('open-channel').textContent = [j.channel, j.duration].filter(Boolean).join(' · ');
+    const failed = j.status === 'failed';
+    $('keep-btn').hidden = failed; $('open-retry').hidden = !failed;
+    $('open-cancel').hidden = failed; $('open-cancel').action = `/downloads/${j.id}/delete`;
+    keepLook(j.kept);
+    if (j.status === 'done') {
+      say('Ready', 'Opening…', 100);
+      if ($('keep-sheet').open) return;  // still filing it: opens when the panel closes
+      location.replace(j.url + (start ? '&t=' + start : ''));
+      return;
+    }
+    if (failed) { say('Couldn’t download this video', j.error || 'YouTube didn’t say why.'); return; }
+    if (j.status === 'premiere') say('Not out yet', j.premiere + '. It downloads by itself.');
+    else if (j.status === 'queued') say(j.ahead ? `Waiting for ${j.ahead} other download${j.ahead === 1 ? '' : 's'}` : 'Starting…', sub, 0);
+    else say(j.progress ? `Getting your video… ${Math.floor(j.progress)}%` : 'Getting your video…', sub, j.progress || 0);
+    timer = setTimeout(poll, j.status === 'premiere' ? 30000 : 1500);
+  }
+  async function poll() {
+    try {
+      const r = await fetch(api, {cache: 'no-store'});
+      if (r.status === 401) { location.reload(); return; }  // logs in, then comes back here
+      if (r.status === 404) { say('Download cancelled', 'Tap Try again to download it after all.'); $('open-retry').hidden = false; $('open-cancel').hidden = $('keep-btn').hidden = true; return; }
+      if (!r.ok) throw new Error();
+      misses = 0; show(await r.json());
+    } catch { if (++misses > 3) say('Can’t reach the app', 'Trying again…'); timer = setTimeout(poll, 4000); }
+  }
+  async function begin() {
+    clearTimeout(timer);
+    $('open-retry').hidden = true;
+    say('Asking YouTube…', sub, 0);
+    try {
+      const r = await fetch(api, {method: 'POST'});
+      if (r.status === 401) { location.reload(); return; }
+      if (r.status === 404) { say('This video isn’t on YouTube', 'The link may be wrong, or the video was deleted.'); $('open-title').textContent = 'Video not found'; return; }
+      if (!r.ok) throw new Error();
+      show(await r.json());
+    } catch { say('Couldn’t start the download', 'Check your connection and try again.'); $('open-retry').hidden = false; }
+  }
+  function keepLook(on) {
+    const b = $('keep-btn');
+    b.classList.toggle('on', !!on);
+    b.querySelector('use').setAttribute('href', on ? '#i-star-fill' : '#i-star');
+    b.querySelector('span').textContent = on ? 'In Keepers' : 'Keepers';
+  }
+  $('keep-btn').onclick = () => openKeepSheet(job.id, {keep: !job.kept});
+  $('keep-sheet').addEventListener('close', () => { clearTimeout(timer); poll(); });
+  $('open-retry').onclick = begin;
+  // iPhone pauses timers in the background: look again right away when you come back.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && job && !['failed', 'done'].includes(job.status)) { clearTimeout(timer); poll(); } });
+  begin();
+})();
+</script>
+{% endblock %}

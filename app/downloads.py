@@ -203,6 +203,33 @@ class DownloadManager:
         self._wake.set()
         return jobs
 
+    def add_list(self, videos: list[dict], list_id: str, title: str) -> list[dict]:
+        """Queue and keep the videos of a list that came from a link, in the list's order.
+
+        videos: [{"id", "title", "channel", "t": start time}]. A later link with the same title adds
+        its videos at the end. A video that already belongs to another playlist stays part of that one.
+        """
+        with self._lock:
+            jobs = []
+            last = max((j.get("playlist_pos") or 0 for j in self.jobs.values() if j.get("playlist_id") == list_id), default=0)
+            for v in videos:
+                job = self._add_locked(v["id"], v.get("title", ""), v.get("channel", ""), "")
+                if not job.get("playlist_id"):
+                    last += 1
+                    job.update(playlist_id=list_id, playlist_title=title, playlist_pos=last)
+                if v.get("t"):
+                    job["start_at"] = v["t"]
+                if not job.get("kept"):
+                    job["kept"] = True
+                    job["kept_at"] = time.time()
+                jobs.append(job)
+            for job in self.jobs.values():
+                if job.get("playlist_id") == list_id:
+                    job["playlist_count"] = last
+            self._save()
+        self._wake.set()
+        return jobs
+
     def add_auto(self, video: dict, channel_id: str, keep: bool = False, max_height: int = 0) -> dict:
         """Queue a video that a channel's Auto-download picked. It lands in Watch once, or is kept
         (main.py files it in the channel's Library category). max_height: smaller files (720p)."""

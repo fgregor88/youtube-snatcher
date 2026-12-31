@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_keep.html" import trail %}
+{% set section = "library" %}
+{% block title %}{{ name }} · YT Snatcher{% endblock %}
+{% block content %}
+<div class="open-list">
+  <div class="page-head"><div>
+    <h1>{{ name }}</h1>
+    <div class="sub muted">{{ videos|length }} video{{ "s" if videos|length != 1 }} from a link{% if have %} · {{ have }} already in Snatched{% endif %}</div>
+  </div></div>
+  {% if bad %}<div class="notice error">Not a YouTube video: {{ bad[:3]|join(", ") }}</div>{% endif %}
+  {% if videos %}
+  <div class="jobs" id="ol-rows">
+    {% for v in videos %}
+    <label class="job open-row" data-id="{{ v.id }}" data-t="{{ v.t }}"{% if v.job %} data-have="{{ v.job.status }}"{% endif %}>
+      <img src="https://i.ytimg.com/vi/{{ v.id }}/mqdefault.jpg" alt="" loading="lazy" referrerpolicy="no-referrer">
+      <span class="job-info">
+        <span class="job-title">{{ v.job.title if v.job else "Getting video details…" }}</span>
+        <span class="job-sub">{% if v.job %}{{ v.job.channel }}{% if v.job.duration %} · {{ v.job.duration }}{% endif %}{% endif %}</span>
+        {% if v.job or v.at %}<span class="job-sub open-note">{{ ("In Snatched" if v.job.status == "done" else "On its way") if v.job }}{{ " · " if v.job and v.at }}{% if v.at %}Starts at {{ v.at }}{% endif %}</span>{% endif %}
+      </span>
+      {% if v.job and v.job.status == "done" %}<a class="icon-btn" href="/watch/{{ v.job.id }}{% if v.t %}?t={{ v.t }}{% endif %}" title="Play" aria-label="Play"><svg><use href="#i-play"/></svg></a>{% endif %}
+      <input type="checkbox" checked aria-label="Include this video">
+    </label>
+    {% endfor %}
+  </div>
+  <p class="muted open-where">Goes to <b>Keepers › {{ trail(crumbs) }}</b></p>
+  <div class="actions">
+    <button type="button" class="btn-primary" id="ol-go"><svg><use href="#i-download"/></svg><span>Download</span></button>
+  </div>
+  {% else %}
+  <div class="empty"><svg><use href="#i-list"/></svg><h3>No videos in this link</h3><p>The link should have YouTube video IDs after <b>v=</b>, separated by commas.</p></div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if videos %}
+<script>
+(function () {
+  const rows = [...document.querySelectorAll('.open-row')], go = document.getElementById('ol-go'), text = go.querySelector('span');
+  const ticked = () => rows.filter(r => r.querySelector('input').checked);
+  let busy = false;
+  function refresh() {
+    const on = ticked(), fresh = on.filter(r => !r.dataset.have).length;
+    text.textContent = fresh ? `Download ${fresh} video${fresh === 1 ? '' : 's'}` : on.length ? 'Add to Keepers' : 'Nothing ticked';
+    go.disabled = busy || !on.length;
+  }
+  document.getElementById('ol-rows').addEventListener('change', refresh);
+  refresh();
+
+  // Titles and lengths come from YouTube, a few at a time. A video that doesn't exist is unticked.
+  const todo = rows.filter(r => !r.dataset.have);
+  async function details() {
+    for (let r; (r = todo.shift());) {
+      const title = r.querySelector('.job-title'), sub = r.querySelector('.job-sub');
+      try {
+        const res = await fetch('/api/open-list/info/' + r.dataset.id);
+        if (res.status === 401) { location.reload(); return; }
+        if (!res.ok) throw new Error();
+        const d = await res.json();
+        title.textContent = d.title || (d.missing ? 'This video isn’t on YouTube' : 'No details from YouTube');
+        sub.textContent = d.missing ? 'The link may be wrong, or it was deleted' : [d.channel, d.duration].filter(Boolean).join(' · ');
+        if (d.missing) { const box = r.querySelector('input'); box.checked = false; box.disabled = true; r.classList.add('missing'); refresh(); }
+      } catch { title.textContent = 'No details from YouTube'; }
+    }
+  }
+  for (let i = 0; i < 4; i++) details();
+
+  go.onclick = async () => {
+    busy = true; go.disabled = true; text.textContent = 'Starting…';
+    try {
+      const r = await fetch('/api/open-list', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: {{ name|tojson }}, videos: ticked().map(x => ({id: x.dataset.id, t: x.dataset.t}))})});
+      if (r.status === 401) { location.reload(); return; }
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      location.href = d.added.length ? '/downloading?' + new URLSearchParams({msg: `Downloading ${d.added.length} video${d.added.length === 1 ? '' : 's'} into Keepers.`}) : d.url;
+    } catch { busy = false; refresh(); text.textContent = 'Couldn’t start · Try again'; }
+  };
+})();
+</script>
+{% endif %}
+{% endblock %}
