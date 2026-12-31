@@ -126,6 +126,23 @@ Settings › Backup keeps your Keepers and Music safe from a disaster (NAS broke
 - **Snatched** has three halves: **⏳ Temps**, **⭐ Keepers** and **🎵 Music**. The tab shows a count of new downloads you haven't seen yet.
 - Downloaded videos play in the browser. Where you stopped is saved on the NAS, so a video resumes at the same spot on the iPhone and the PC. The player also shows the YouTube description and links to the channel.
 
+## Links that open videos
+
+Another tool (or an AI that recommends videos) can write links that open straight in the app. Replace `APP` with the address you use, for example `http://192.168.0.53:8080`.
+
+**One video**: `APP/open?url=https://www.youtube.com/watch?v=VIDEO_ID&t=2:05`
+
+- Downloads the video into Temps and plays it when it's ready. One you already have plays right away.
+- `t` (optional) is the start time: `125`, `2:05` or `2m5s`.
+
+**A list**: `APP/open-list?name=Ledge%20training&v=VIDEO_ID1,VIDEO_ID2@2:05,VIDEO_ID3`
+
+- Shows the videos with ticks. **Download** saves the ticked ones to Keepers, in a category named after the list, in the list's order.
+- `name` is the list's title. A later link with the same title adds to the same category.
+- `v` is up to 50 video IDs separated by commas; `@2:05` after an ID sets where that video starts.
+
+Links only work for someone logged in to the app; after logging in you land on the video. Nothing starts from a link preview.
+
 ## Temps vs. Keepers
 
 Every download starts in **Temps** and cleans itself up: by default 7 days after you finish it, 14 days after you last played it if you stopped partway, and 30 days after download if you never started it (change these under Settings → Auto-cleanup). Tap **☆ Keepers** in the player or in Snatched and a video is kept for good. Anything due within 3 days shows under **Leaving soon**. Cleaned-up and deleted videos stay in **Recently deleted** for 30 days (only the YouTube link, title and description are kept, the file is gone), so you can download them again with one tap.

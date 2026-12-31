@@ -21,7 +21,7 @@ from jinja2 import pass_context
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, music_recs as music_recs_mod, picks as picks_mod, radio as radio_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, music_recs as music_recs_mod, open_links, picks as picks_mod, radio as radio_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -309,8 +309,16 @@ def _logged_in(request: Request) -> bool:
     return request.session.get("auth") is True and request.session.get("epoch", "") == settings.session_epoch
 
 
-def _login_redirect() -> RedirectResponse:
-    return RedirectResponse("/login", status_code=303)
+def _login_redirect(request: Request | None = None) -> RedirectResponse:
+    """To the login page. With request (a link that opens a video): you come back to it after logging in."""
+    if request is None:
+        return RedirectResponse("/login", status_code=303)
+    return RedirectResponse("/login?" + urlencode({"next": f"{request.url.path}?{request.url.query}"}), status_code=303)
+
+
+def _after_login(url: str) -> str:
+    """Only links that open videos are followed after logging in, never another site."""
+    return url if url.startswith(("/open?", "/open-list?")) else "/"
 
 
 @app.get("/health")
@@ -319,25 +327,25 @@ async def health():
 
 
 @app.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request):
-    return templates.TemplateResponse(request, "login.html", {"error": None})
+async def login_page(request: Request, next: str = ""):
+    return templates.TemplateResponse(request, "login.html", {"error": None, "next": next})
 
 
 @app.post("/login", response_class=HTMLResponse)
-async def login(request: Request, password: str = Form(...)):
+async def login(request: Request, password: str = Form(...), next: str = Form("")):
     now = time.time()
     _failed_logins[:] = [t for t in _failed_logins if now - t < 300]
     if len(_failed_logins) >= 10:
         return templates.TemplateResponse(
-            request, "login.html", {"error": "Too many attempts. Wait a few minutes."}, status_code=429
+            request, "login.html", {"error": "Too many attempts. Wait a few minutes.", "next": next}, status_code=429
         )
     if await asyncio.to_thread(settings.check_password, password, APP_PASSWORD):
         request.session["auth"] = True
         request.session["epoch"] = settings.session_epoch
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(_after_login(next), status_code=303)
     _failed_logins.append(now)
     await asyncio.sleep(1)
-    return templates.TemplateResponse(request, "login.html", {"error": "Wrong password."}, status_code=401)
+    return templates.TemplateResponse(request, "login.html", {"error": "Wrong password.", "next": next}, status_code=401)
 
 
 @app.post("/logout")
@@ -2063,6 +2071,146 @@ async def add_from_links(request: Request, links: str = Form(...)):
     return RedirectResponse("/downloading" + ("?" + urlencode(parts) if parts else ""), status_code=303)
 
 
+# ---------------------------------------------------------------- links that open videos
+# For links made elsewhere (see README, "Links that open videos"). Opening the page changes nothing
+# by itself: its script then asks for the download, so a link preview never starts one.
+
+
+def _watch_url(job: dict, t: int = 0) -> str:
+    return f"/watch/{job['id']}?" + urlencode({"play": "1"} | ({"t": t} if t else {}))
+
+
+def _job_for(video_id: str) -> dict | None:
+    return next((j for j in download_manager.list() if j["video_id"] == video_id), None)
+
+
+@app.get("/open", response_class=HTMLResponse)
+async def open_video(request: Request, url: str = "", v: str = "", t: str = "", list: str = ""):
+    """One video: play it if you have it, otherwise download it and play it when it's ready."""
+    if not _logged_in(request):
+        return _login_redirect(request)
+    # The YouTube link may come unescaped: then its own &v=, &t= and &list= arrive as ours.
+    vid = downloads.video_id_from(url) or downloads.video_id_from(v)
+    if not vid:
+        full = f"{url}{'&' if '?' in url else '?'}list={list}" if url and list else url
+        if pid := downloads.playlist_id_from(full):
+            return RedirectResponse(f"/playlist/{pid}?download=1", status_code=303)
+        return RedirectResponse("/downloading?" + urlencode({"err": f"Not a YouTube video link: {(url or v)[:60]}"}), status_code=303)
+    start = open_links.seconds_from(t) or open_links.time_in(url)
+    job = _job_for(vid)
+    if job and job["status"] == "done":
+        return RedirectResponse(_watch_url(job, start), status_code=303)
+    return templates.TemplateResponse(request, "open.html", {
+        "vid": vid, "start": start, "start_text": open_links.clock(start), "job": job})
+
+
+@app.post("/api/open/{vid}")
+async def open_start(request: Request, vid: str):
+    """Start the download of a video opened from a link (or find the one that's already going)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not re.fullmatch(r"[0-9A-Za-z_-]{11}", vid):
+        return JSONResponse({"error": "bad video id"}, status_code=400)
+    job = _job_for(vid)
+    if not job or job["status"] == "failed":
+        info = await asyncio.to_thread(open_links.video_info, vid)
+        if info["missing"]:
+            return JSONResponse({"error": "missing"}, status_code=404)
+        job = download_manager.add(vid, info["title"], info["channel"])
+        usage.picked_download()
+        reminders.picked()
+    return _open_state(job)
+
+
+@app.get("/api/open/{vid}")
+async def open_progress(request: Request, vid: str):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    job = _job_for(vid)
+    return _open_state(job) if job else JSONResponse({"error": "not found"}, status_code=404)
+
+
+def _open_state(job: dict) -> dict:
+    waiting = 0
+    if job["status"] == "queued":
+        waiting = next((i for i, j in enumerate(_active_jobs(download_manager.list())) if j["id"] == job["id"]), 0)
+    return _job_json(job) | {
+        "ahead": waiting,
+        "premiere": _premiere_label(job) if job["status"] == "premiere" else "",
+        "named": job["title"] != job["video_id"],
+        "url": _watch_url(job),
+    }
+
+
+@app.get("/open-list", response_class=HTMLResponse)
+async def open_list(request: Request, name: str = ""):
+    """Several videos with a title: tick the ones you want; they go to Keepers under that title."""
+    if not _logged_in(request):
+        return _login_redirect(request)
+    videos, bad = open_links.parse_list(request.query_params.getlist("v"))
+    emoji, title = categories_mod.split_emoji(name)
+    title = title or "My list"
+    jobs = {j["video_id"]: j for j in download_manager.list()}
+    for v in videos:
+        job = jobs.get(v["id"])
+        v["job"] = job if job and job["status"] != "failed" else None
+        v["at"] = open_links.clock(v["t"]) if v["t"] else ""
+    linked = categories.for_playlist(open_links.list_id(title))
+    return templates.TemplateResponse(request, "open_list.html", {
+        "name": f"{emoji} {title}".strip(), "videos": videos, "bad": bad,
+        "have": sum(1 for v in videos if v["job"] and v["job"]["status"] == "done"),
+        "crumbs": _crumbs(linked["id"]) if linked else [{"name": title, "emoji": emoji}],
+    })
+
+
+@app.get("/api/open-list/info/{vid}")
+async def open_list_info(request: Request, vid: str):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    if not re.fullmatch(r"[0-9A-Za-z_-]{11}", vid):
+        return JSONResponse({"error": "bad video id"}, status_code=400)
+    return await asyncio.to_thread(open_links.video_info, vid)
+
+
+@app.post("/api/open-list")
+async def open_list_download(request: Request):
+    """Download the ticked videos into the Keepers category with the list's title.
+    Send {"name": "…", "videos": [{"id", "t"}]}. Videos you already have are filed there too."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    body = await _json_body(request)
+    raw = body.get("videos")
+    wanted, seen = [], set()
+    for v in raw if isinstance(raw, list) else []:
+        vid = str(v.get("id") or "") if isinstance(v, dict) else ""
+        if re.fullmatch(r"[0-9A-Za-z_-]{11}", vid) and vid not in seen:
+            seen.add(vid)
+            wanted.append({"id": vid, "t": open_links.seconds_from(str(v.get("t") or ""))})
+    wanted = wanted[:open_links.MAX_LIST]
+    if not wanted:
+        return JSONResponse({"error": "no videos"}, status_code=400)
+    name = str(body.get("name") or "").strip() or "My list"
+    title = categories_mod.split_emoji(name)[1]
+    pid = open_links.list_id(title)
+    cat = categories.for_playlist(pid)  # used before, maybe renamed or moved since
+    if not cat:
+        cat = categories.create(name)
+        if not cat:
+            return JSONResponse({"error": "empty name"}, status_code=400)
+        if not cat.get("playlist"):  # a category of a real YouTube playlist keeps its own link
+            categories.link_playlist(cat["id"], pid)
+    infos = await asyncio.gather(*(asyncio.to_thread(open_links.video_info, v["id"]) for v in wanted))
+    wanted = [v | {"title": i["title"], "channel": i["channel"]} for v, i in zip(wanted, infos)]
+    before = download_manager.status_by_video()
+    jobs = download_manager.add_list(wanted, pid, title)
+    categories.file_many([j["video_id"] for j in jobs], cat["id"])
+    added = [v["id"] for v in wanted if before.get(v["id"]) in (None, "failed")]
+    if added:
+        usage.picked_download()  # one pick for the whole list
+        reminders.picked()
+    return {"added": added, "url": _downloads_url("keep", cat=cat["id"])}
+
+
 @app.get("/api/downloads")
 async def api_downloads(request: Request):
     if not _logged_in(request):
@@ -2572,12 +2720,13 @@ def _playlist_next(job: dict) -> dict | None:
         "count": job.get("playlist_count"),
         "title": job.get("playlist_title") or "Playlist",
         "next": nxt,
+        "from_link": pid.startswith(open_links.LIST_PREFIX),  # not on YouTube, so there's no playlist page
         "done_url": _downloads_url("keep", cat=cat["id"]) if cat else "/library",
     }
 
 
 @app.get("/watch/{job_id}", response_class=HTMLResponse)
-async def watch_page(request: Request, job_id: str):
+async def watch_page(request: Request, job_id: str, t: str = "", play: str = ""):
     if not _logged_in(request):
         return _login_redirect()
     job = download_manager.get(job_id)
@@ -2585,9 +2734,12 @@ async def watch_page(request: Request, job_id: str):
         return RedirectResponse("/library", status_code=303)
     description = download_manager.description(job)
     keep_state = _keep_state(job)
+    # Start time from the link; one from a list only counts until you've played the video.
+    start_at = open_links.seconds_from(t) or (0 if job.get("position_at") else job.get("start_at") or 0)
     return templates.TemplateResponse(
         request, "watch.html",
-        {"job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
+        {"start_at": start_at, "play_now": play == "1",
+         "job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
          "filed": keep_state["filed"], "practice": keep_state["practice"], "types": video_types.all(), **_video_type_info(job),
          "worth_ask": bool(settings["worth_it"]) and job["video_id"] not in usage.ratings,
          "pl_next": _playlist_next(job)},
