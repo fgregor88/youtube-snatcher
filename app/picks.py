@@ -74,7 +74,16 @@ BLOCKED_CATEGORIES = {"News & Politics", "Nonprofits & Activism"}
 CHANNEL_CHECK_VIDEOS = "1-15"  # latest uploads read to judge a channel
 CHANNEL_POLITICAL_MIN = 2  # this many political titles among them make it a political channel
 CHANNEL_CLEAN_DAYS = 30  # a channel found clean isn't read again for this long
-FILTER_VERSION = 2  # bump when the rules get stricter: saved picks are checked again once
+# A related video has to be about the same thing as the video it's credited to: YouTube's
+# related list (without a login) also holds whatever is popular in your region.
+SPECIFIC_CATEGORIES = {"Education", "Science & Technology", "Music", "Howto & Style", "Gaming", "Sports",
+                       "Autos & Vehicles", "Pets & Animals", "Travel & Events", "Film & Animation"}
+_STOP = set("""a an and are as at be but by can do does for from get got has have how i if in into is it its just
+like make makes me more most my new no not of on one or our out so than that the their them then there these they
+this to too up us vs was we what when where which who why will with you your all any also about after again ever
+video videos official full part episode ep live best top guide review explained explain actually really
+watch shorts channel guest feat ft""".split())
+FILTER_VERSION = 3  # bump when the rules get stricter: saved picks are checked again once
 _POLITICS_WORDS = (
     # English
     r"news|newsroom|politic\w*|election\w*|elect|vote|voters?|voting|president\w*|prime minister|parliament\w*|"
@@ -91,7 +100,7 @@ _POLITICS_WORDS = (
     r"strank\w*|soočenj\w*|soocenj\w*|sučeljavanj\w*|sucelj\w*|debat\w*|stanje nacije|"
     r"janša|jansa|plenković|plenkovic|vučić|vucic|"
     r"milanović|milanovic|pahor|musar|dodik|tuđman\w*|tudjman\w*|tudman\w*|hebrang|milošević\w*|milosevic\w*|"
-    r"ustaš\w*|ustas[ae]\w*|četni\w*|cetnik\w*|domovinsk\w* rat\w*|jasenovac|bleiburg|"
+    r"utisak nedelje|insajder|hit tvit|ćirilica|cirilica|ustaš\w*|ustas[ae]\w*|četni\w*|cetnik\w*|domovinsk\w* rat\w*|jasenovac|bleiburg|"
     # US politics and political comedy
     r"epstein|maga|gop|jon stewart|daily show|last week tonight|colbert|seth meyers|bill maher|tucker carlson|"
     # German
@@ -127,6 +136,8 @@ _STRONG_WORDS = (
 STRONG_RE = re.compile(rf"(?<!\w)({_STRONG_WORDS})(?!\w)", re.I)
 _CATEGORY_RE = re.compile(r'"category":"((?:[^"\\]|\\.)*)"')
 _KEYWORDS_RE = re.compile(r'"keywords":\[((?:"(?:[^"\\]|\\.)*",?)*)\]')
+_OWNER_RE = re.compile(r'"ownerChannelName":"((?:[^"\\]|\\.)*)"')
+_TITLE_RE = re.compile(r'"videoDetails":\{"videoId":"[^"]*","title":"((?:[^"\\]|\\.)*)"')
 _DESCRIPTION_RE = re.compile(r'"shortDescription":"((?:[^"\\]|\\.)*)"')
 
 
@@ -284,15 +295,39 @@ def info_from_html(html: str) -> dict:
     km = _KEYWORDS_RE.search(html)
     tags = [_unescape(t) for t in re.findall(r'"((?:[^"\\]|\\.)*)"', km.group(1))] if km else []
     dm = _DESCRIPTION_RE.search(html)
+    om = _OWNER_RE.search(html)
+    tm = _TITLE_RE.search(html)
     return {"category": cats[0] if cats else "", "categories": cats, "tags": tags,
-            "description": _unescape(dm.group(1))[:600] if dm else ""}
+            "description": _unescape(dm.group(1))[:600] if dm else "",
+            "channel": _unescape(om.group(1)) if om else "", "title": _unescape(tm.group(1)) if tm else ""}
 
 
 def info_blocked(info: dict) -> bool:
-    """True when the page shows politics or news: its category, its tags or its description."""
+    """True when the page shows politics or news: its category, full title, channel name, tags or
+    description."""
     if any(c in BLOCKED_CATEGORIES for c in info.get("categories") or [info.get("category", "")]):
         return True
+    if looks_political({"title": info.get("title", ""), "channel": info.get("channel", "")}):
+        return True
     return bool(STRONG_RE.search(" | ".join(info.get("tags") or [])) or STRONG_RE.search(info.get("description", "")))
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", text.casefold()) if len(w) >= 3 and not w.isdigit() and w not in _STOP}
+
+
+def related_enough(v: dict, info: dict, seed_info: dict) -> bool:
+    """Is this related video really about the same thing as the one it's credited to? Same specific
+    YouTube category (not a catch-all like Entertainment or People & Blogs), or a shared word in
+    their titles and tags. Unknown seed: yes."""
+    if not seed_info or not seed_info.get("category"):
+        return True
+    cat = info.get("category", "")
+    if cat and cat == seed_info.get("category") and cat in SPECIFIC_CATEGORIES:
+        return True
+    mine = _words(" ".join([v.get("title", ""), info.get("title", ""), *(info.get("tags") or [])]))
+    theirs = _words(" ".join([seed_info.get("title", ""), *(seed_info.get("tags") or [])]))
+    return bool(mine & theirs)
 
 
 def fetch_info(vid: str) -> dict:
@@ -389,6 +424,7 @@ class Picks:
         self.political: dict[str, str] = data.get("political") or {}
         self.clean_channels: dict[str, float] = data.get("clean_channels") or {}  # channel id -> when found clean
         self.filter_version: int = data.get("filter_version") or 1
+        self.name_of = lambda cid: ""  # channel id -> channel name the app knows (set by main)
         self.last_error: str = data.get("last_error") or ""
         # Sealed weekly picks: {"week": Monday "YYYY-MM-DD", "made_at", "picks": [...], "opened_at": 0}
         self.weekly: dict = data.get("weekly") or {}
@@ -440,13 +476,17 @@ class Picks:
         return {"count": len(picks), "new_count": len(new), "new_channels": len({p["channel_id"] for p in new}),
                 "opened": bool(w.get("opened_at")), "week": w["week"]}
 
+    def _showable(self, p: dict, hidden: set) -> bool:
+        if p["id"] in hidden or p["channel_id"] in self.never or p["channel_id"] in self.political:
+            return False
+        # Also by the channel name the app knows: a saved pick can have an empty one.
+        return not (looks_political(p) or looks_political({"title": "", "channel": self.name_of(p["channel_id"]) or ""}))
+
     def weekly_available(self) -> list[dict]:
         hidden = set(self.hidden)
         if not self.weekly or self.weekly.get("week") != self._monday():
             return []
-        return [p for p in self.weekly.get("picks") or []
-                if p["id"] not in hidden and p["channel_id"] not in self.never
-                and p["channel_id"] not in self.political and not looks_political(p)]
+        return [p for p in self.weekly.get("picks") or [] if self._showable(p, hidden)]
 
     def open_weekly(self) -> list[dict]:
         """Unseal this week's picks: from now on they count as shown."""
@@ -471,9 +511,7 @@ class Picks:
 
     def available(self, mood: str) -> list[dict]:
         hidden = set(self.hidden)
-        return [p for p in self.moods.get(mood) or []
-                if p["id"] not in hidden and p["channel_id"] not in self.never
-                and p["channel_id"] not in self.political and not looks_political(p)]
+        return [p for p in self.moods.get(mood) or [] if self._showable(p, hidden)]
 
     def shown_today(self, mood: str) -> int:
         return int(self.shown.get(mood, 0)) if self.shown.get("day") == self._today() else 0
@@ -560,8 +598,8 @@ class Picks:
             if not cid or cid in done or cid in self.political:
                 continue
             done.add(cid)
-            if looks_political(p):
-                caught[cid] = p.get("channel", "")
+            if looks_political(p) or looks_political({"title": "", "channel": self.name_of(cid) or ""}):
+                caught[cid] = p.get("channel", "") or self.name_of(cid)
                 continue
             try:
                 if info_blocked(fetch_info(p["id"])):
@@ -706,8 +744,9 @@ class Picks:
         def fresh(v: dict) -> bool:
             return not (v["id"] in exclude or v["id"] in used_vids or v["channel_id"] in used_chans or v["channel_id"] in political)
 
-        def ok(v: dict) -> bool:
-            """Not seen, not political. Asks YouTube for the category, so call it only on a likely pick."""
+        def ok(v: dict, seed_info: dict | None = None) -> bool:
+            """Not seen, not political, and (with seed_info) about the same thing as the video it's
+            credited to. Asks YouTube for the category, so call it only on a likely pick."""
             if not fresh(v):
                 return False
             if looks_political(v):
@@ -725,7 +764,12 @@ class Picks:
                 time.sleep(PAUSE)
             if not info["category"] or info_blocked(info):  # unreadable page: left out to be safe
                 if info["category"]:
-                    political[v["channel_id"]] = v.get("channel", "")
+                    political[v["channel_id"]] = v.get("channel", "") or info.get("channel", "")
+                return False
+            if not v.get("channel") and info.get("channel"):
+                v["channel"] = info["channel"]
+            if not related_enough(v, info, seed_info or {}):
+                log.info("picks: %r left out, not about %r", v["title"], (seed_info or {}).get("title", ""))
                 return False
             fresh_check = time.time() - self.clean_channels.get(v["channel_id"], 0) >= CHANNEL_CLEAN_DAYS * 86400
             good = self.channel_ok(v["channel_id"], v.get("channel", ""))
@@ -764,20 +808,28 @@ class Picks:
                     log.info("related videos for %s failed: %s", seed["vid"], e)
                     related = []
                 why = {"kind": seed["kind"], "title": seed["title"][:200]}
+                time.sleep(PAUSE)
+                try:  # what the seed is about, to check that a related video really is related
+                    seed_info = fetch_info(seed["vid"]) if related else {}
+                except Exception as e:  # noqa: BLE001
+                    log.info("page of %s failed: %s", seed["vid"], e)
+                    seed_info = {}
+                seed_info = {**seed_info, "title": seed_info.get("title") or seed["title"]}
+                if related:
+                    time.sleep(PAUSE)
                 mine = []
                 for v in related:
                     if v["channel_id"] in subscribed:
-                        followed_related.append((v, why))
+                        followed_related.append((v, why, seed_info))
                     elif v["channel_id"] not in rested:
-                        mine.append((v, why))
+                        mine.append((v, why, seed_info))
                 per_seed.append(mine)
-                time.sleep(PAUSE)
             # Take turns between seeds, so one video doesn't fill the whole list.
             while len(new_picks) < want_new and any(per_seed):
                 for lst in per_seed:
                     while lst:
-                        v, why = lst.pop(0)
-                        if ok(v):
+                        v, why, seed_info = lst.pop(0)
+                        if ok(v, seed_info):
                             new_picks.append(take(v, True, why))
                             break
                     if len(new_picks) >= want_new:
@@ -819,10 +871,10 @@ class Picks:
 
             # 3. Older popular videos from channels you watch a lot.
             want_old = PER_MOOD - len(new_picks)
-            for v, why in followed_related:
+            for v, why, seed_info in followed_related:
                 if len(older) >= min(OLDER_PER_PAGE * 2, want_old):
                     break
-                if ok(v):
+                if ok(v, seed_info):
                     older.append(take(v, False, why))
             for cid in watched[:OLDER_CHANNELS]:
                 if len(older) >= want_old:
@@ -918,6 +970,7 @@ def more_like(vid: str, exclude: set, subscribed: set, never: set, caught: dict 
     channel_ok(cid, name) -> bool, when given, also judges each channel by its latest uploads."""
     caught = {} if caught is None else caught
     related = _related_cached(vid)
+    source = _info_cached(vid)  # what this video is about, so only really related ones are shown
     new, followed, chans = [], [], set()
     for v in related:
         if v["id"] in exclude or v["channel_id"] in never or v["channel_id"] in chans:
@@ -936,8 +989,12 @@ def more_like(vid: str, exclude: set, subscribed: set, never: set, caught: dict 
         if not info.get("category"):  # unreadable: left out to be safe
             continue
         if info_blocked(info) or not good:
-            caught[v["channel_id"]] = v.get("channel", "")
+            caught[v["channel_id"]] = v.get("channel", "") or info.get("channel", "")
             continue
+        if not related_enough(v, info, source):
+            continue
+        if not v.get("channel") and info.get("channel"):
+            v["channel"] = info["channel"]
         ok.append(v)
     out_new = [v for v in ok if v["channel_id"] not in subscribed]
     out_old = [v for v in ok if v["channel_id"] in subscribed]

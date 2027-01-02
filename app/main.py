@@ -4175,6 +4175,7 @@ def _remove_item(request: Request, table: str, item_id: str):
 
 PICK_MOODS = ("learn", "hobby", "fun")
 picks = picks_mod.Picks(DATA_DIR / "picks.json", lambda: youtube.LOCAL_TZ)
+picks.name_of = lambda cid: channel_meta.get(cid).get("title") or ""
 PICKS_FIRST_WAIT = 180  # after a start, give the feed a moment before the very first picks
 PICKS_LOOP_SECONDS = 600
 
