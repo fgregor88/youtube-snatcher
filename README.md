@@ -126,6 +126,10 @@ Settings › Backup keeps your Keepers and Music safe from a disaster (NAS broke
 - **Snatched** has three halves: **⏳ Temps**, **⭐ Keepers** and **🎵 Music**. The tab shows a count of new downloads you haven't seen yet.
 - Downloaded videos play in the browser. Where you stopped is saved on the NAS, so a video resumes at the same spot on the iPhone and the PC. The player also shows the YouTube description and links to the channel.
 
+## Very long videos on iPhone
+
+An MP4 starts with a table of every picture in it, about 65 MB for a 10-hour video, which the player has to load before it can start. For downloaded videos of 2 hours or more the app therefore gives the iPhone and iPad short pieces of about 6 seconds instead (HLS, made on the fly from the same file, no conversion). It prepares a small side file for each one in `data/pieces` (usually under 1% of the video's size, removed with the video), by itself after the download and for videos you already have. Until that is ready, and on the PC, in ⌛ Practice, for videos that aren't H.264, and when Boost is on, the whole file plays as before.
+
 ## Links that open videos
 
 Another tool (or an AI that recommends videos) can write links that open straight in the app. Replace `APP` with the address you use, for example `http://192.168.0.53:8080`.

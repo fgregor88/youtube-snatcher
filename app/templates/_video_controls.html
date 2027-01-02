@@ -186,6 +186,8 @@
   }
   async function makeAudio() {
     try {
+      // Safari gives no sound to the audio engine when a long video plays in pieces.
+      if (window.inPieces) { toast('Boost needs the whole video. Loading it can take a moment.'); window.playWholeFile(); }
       const AC = window.AudioContext || window.webkitAudioContext;
       const ctx = new AC();
       if (ctx.state !== 'running') { try { await ctx.resume(); } catch {} }
@@ -222,6 +224,7 @@
   $('vc-even').addEventListener('change', e => setBoost({even: e.target.checked}));
   // Remembered boost for this channel: switch it on at the first tap or key press on the page.
   if (boosting()) {
+    window.playWholeFile?.();  // a long video can't be boosted in pieces
     const unlock = async () => {
       if (await startAudio() || audioFailed) for (const ev of ['pointerdown', 'touchend', 'keydown', 'play']) document.removeEventListener(ev, unlock, true);
     };
@@ -241,12 +244,18 @@
     if (!v.videoWidth) { toast('The picture isn’t ready yet. Try again in a moment.'); return; }
     const c = document.createElement('canvas');
     c.width = v.videoWidth; c.height = v.videoHeight;
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+    const at = v.currentTime;
+    let blob = null;
+    if (window.inPieces) {  // a long video played in pieces: Safari may draw it black, so the app makes the picture
+      try { const r = await fetch(`/media/{{ job.id }}/picture?t=${at}`); if (r.ok) blob = await r.blob(); } catch {}
+    } else {
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+    }
     if (!blob) { toast('Couldn’t take the screenshot.'); return; }
     if (shotUrl) URL.revokeObjectURL(shotUrl);
     shotBlob = blob; shotUrl = URL.createObjectURL(blob);
-    const t = v.currentTime, stamp = fmtTime(t);
+    const stamp = fmtTime(at);
     const name = `${safeName(title)} @ ${stamp.replace(/:/g, '-')}.jpg`;
     $('vc-shot-img').src = shotUrl;
     $('vc-shot-title').textContent = `📷 Screenshot at ${stamp}`;
