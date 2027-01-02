@@ -21,7 +21,7 @@ from jinja2 import pass_context
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, music_recs as music_recs_mod, open_links, picks as picks_mod, radio as radio_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
+from . import autodl as autodl_mod, backup as backup_mod, history as history_mod, categories as categories_mod, channel_meta as channel_meta_mod, description as description_mod, downloads, favourites as favourites_mod, follows as follows_mod, music as music_mod, music_recs as music_recs_mod, open_links, picks as picks_mod, pieces as pieces_mod, radio as radio_mod, playlists as playlists_mod, reminders as reminders_mod, search as search_mod, settings as settings_mod, unsubscribe, usage as usage_mod, youtube
 
 BASE_DIR = Path(__file__).parent
 log = logging.getLogger("uvicorn.error")
@@ -91,6 +91,7 @@ unsubs = unsubscribe.Unsubscribes(DATA_DIR)
 if settings["cleanup_floor"] is None:
     settings.update({"cleanup_floor": time.time()})
 download_manager = downloads.DownloadManager(DATA_DIR, DOWNLOAD_DIR, settings)
+pieces = pieces_mod.Pieces(DATA_DIR, download_manager)  # quick start of very long videos on iPhone
 categories = categories_mod.Categories(DATA_DIR / "categories.json")
 templates.env.globals["theme"] = lambda: settings["theme"]
 channel_meta = channel_meta_mod.ChannelMeta(DATA_DIR)
@@ -2740,6 +2741,8 @@ async def watch_page(request: Request, job_id: str, t: str = "", play: str = "")
         request, "watch.html",
         {"start_at": start_at, "play_now": play == "1",
          "job": job, "description": description, "cleanup": download_manager.cleanup_info(job),
+         # Not for Practice: its seamless loop needs the whole file.
+         "pieces": not keep_state["practice"] and bool(pieces.get(job, download_manager.file_path(job))),
          "filed": keep_state["filed"], "practice": keep_state["practice"], "types": video_types.all(), **_video_type_info(job),
          "worth_ask": bool(settings["worth_it"]) and job["video_id"] not in usage.ratings,
          "pl_next": _playlist_next(job)},
@@ -2787,6 +2790,48 @@ async def media(request: Request, job_id: str, save: bool = False):
         filename=path.name,
         content_disposition_type="attachment" if save else "inline",
     )
+
+
+def _pieces_of(job_id: str):
+    job = download_manager.get(job_id)
+    path = download_manager.file_path(job) if job else None
+    return pieces.get(job, path), path
+
+
+@app.get("/media/{job_id}/pieces.m3u8")
+def media_pieces(request: Request, job_id: str):
+    """A very long video as a list of short pieces, so the iPhone can start it quickly (see pieces.py)."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    side, _ = _pieces_of(job_id)
+    if not side:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return Response(side.playlist(), media_type="application/vnd.apple.mpegurl")
+
+
+@app.get("/media/{job_id}/pieces/{name}")
+def media_piece(request: Request, job_id: str, name: str):
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    side, path = _pieces_of(job_id)
+    if side and name == "init.mp4":
+        return Response(side.init, media_type="video/mp4")
+    m = re.fullmatch(r"(\d{1,6})\.m4s", name)
+    if not side or not m or int(m[1]) >= len(side.pieces):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return Response(side.piece(path, int(m[1])), media_type="video/mp4")
+
+
+@app.get("/media/{job_id}/picture")
+def media_picture(request: Request, job_id: str, t: float = 0):
+    """Screenshot of a video played in pieces: Safari can't always take those itself."""
+    if not _logged_in(request):
+        return JSONResponse({"error": "login"}, status_code=401)
+    side, path = _pieces_of(job_id)
+    picture = side.picture(path, t) if side else None
+    if not picture:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return Response(picture, media_type="image/jpeg")
 
 
 # ---------------------------------------------------------------- settings

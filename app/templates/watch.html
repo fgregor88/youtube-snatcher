@@ -9,7 +9,29 @@
 <div class="watch">
   <a class="back" href="/library"><svg><use href="#i-back"/></svg>Snatched</a>
   <div class="player">
-    <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}" src="/media/{{ job.id }}"></video>
+    <video id="player" controls playsinline preload="metadata" poster="{{ job.thumbnail }}"{% if not pieces %} src="/media/{{ job.id }}"{% endif %}></video>
+    {% if pieces %}
+    <script>
+    // A very long video: iPhone and iPad play it in short pieces, so it starts quickly.
+    // Everything else, and anything the pieces can't do, plays the file itself.
+    (function () {
+      const v = document.getElementById('player'), file = '/media/{{ job.id }}';
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (!ios || !v.canPlayType('application/vnd.apple.mpegurl')) { v.src = file; return; }
+      window.inPieces = true;
+      window.playWholeFile = () => {
+        if (!window.inPieces) return;
+        window.inPieces = false;
+        const at = v.currentTime, playing = !v.paused;
+        if (at > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = at; }, {once: true});
+        v.src = file;
+        if (playing) v.play().catch(() => {});
+      };
+      v.addEventListener('error', () => window.playWholeFile());
+      v.src = file + '/pieces.m3u8';
+    })();
+    </script>
+    {% endif %}
   </div>
   {% if not practice %}{% include "_video_controls.html" %}{% endif %}
   {% if practice %}
